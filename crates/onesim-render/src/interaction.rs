@@ -431,6 +431,8 @@ impl Interaction {
         if ev.kind == PointerKind::Drag {
             if let Some(mut swipe) = Self::back_swipe_at(scene, ev.x) {
                 // A whole back swipe: start, one progress per frame, then commit or cancel where the finger lifts.
+                self.text_selection.cancel_press();
+                self.pressed = None;
                 let t0 = now_ms().max(self.clock);
                 let mut out = vec![swipe.event(BackPhase::Start, ev.x, ev.y, t0)];
                 let mut t = t0;
@@ -1089,6 +1091,8 @@ impl Interaction {
                     return None;
                 }
                 let mut swipe = Self::back_swipe_at(scene, x)?;
+                self.text_selection.cancel_press();
+                self.pressed = None;
                 let time = t.max(self.clock);
                 swipe.last = (x, y, time);
                 if let Some(mut touch) = self.touch.take() {

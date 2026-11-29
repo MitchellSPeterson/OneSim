@@ -1537,6 +1537,40 @@ mod tests {
     }
 
     #[test]
+    fn android_back_swipe_cancels_pending_text_selection() {
+        use crate::{DragPhase, Effect, Interaction};
+        use onesim_protocol::{BackPhase, PointerEvent, PointerKind};
+        let scene = android_scene(json!({
+            "kind":"compose","id":"group","component":"Box","props":{"selectionContainer":true},
+            "children":[{"kind":"compose","id":"text","component":"Text","props":{
+                "text":"alpha","selectionColor":[0.3,0.2,0.5,0.4]
+            }}]
+        }));
+        for (end_x, release) in [(20.0, BackPhase::Cancel), (80.0, BackPhase::Commit)] {
+            let mut input = Interaction::default();
+            assert_eq!(input.pointer(&scene, PointerEvent::new(PointerKind::Down, 8.0, 8.0)), Effect::None);
+            assert!(input.holding());
+            assert!(matches!(input.drag(&scene, DragPhase::Begin, 8.0, 8.0, 0.0), Effect::Back(events) if events.first().is_some_and(|event| event.phase == BackPhase::Start)));
+            assert!(matches!(input.drag(&scene, DragPhase::Move, end_x, 8.0, 16.0), Effect::Back(_)));
+            assert!(!input.tick(&scene, 0.6), "the back swipe owns the touch");
+            assert!(matches!(input.drag(&scene, DragPhase::End, end_x, 8.0, 616.0), Effect::Back(events) if events.last().is_some_and(|event| event.phase == release)));
+            assert!(!input.holding());
+            let mut rendered = scene.clone();
+            input.apply_text_selection(&mut rendered);
+            let text = rendered.nodes.iter().find(|node| node.id == "text").unwrap();
+            assert!(text.compose_text.as_ref().unwrap().highlight.is_empty());
+            assert!(!rendered.nodes.iter().any(|node| node.id.starts_with("compose-selection-")));
+        }
+        let mut input = Interaction::default();
+        input.pointer(&scene, PointerEvent::new(PointerKind::Down, 8.0, 8.0));
+        assert!(input.holding());
+        let drag = PointerEvent::moved(PointerKind::Drag, 8.0, 8.0, 72.0, 0.0);
+        assert!(matches!(input.pointer(&scene, drag), Effect::Back(_)));
+        assert!(!input.holding());
+        assert!(!input.tick(&scene, 0.6));
+    }
+
+    #[test]
     fn touch_selection_toolbar_copies_selected_text_and_uses_handle_color() {
         use crate::{Effect, Interaction, SelectionOutput};
         use onesim_protocol::{PointerEvent, PointerKind};
