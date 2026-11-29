@@ -174,12 +174,27 @@ module.exports = function createMedia(rt, h, perms, notify) {
     return { id: a.id, filename: a.name, uri: 'ph://' + a.id, mediaType: mediaType(a) === 'image' ? 'photo' : mediaType(a),
       pairedVideoAsset: null, ...(a.location && { location: a.location }), mediaSubtypes: a.mediaSubtypes, width: a.width, height: a.height, creationTime: a.creationTime, modificationTime: a.modificationTime, duration: a.duration };
   }
-  function change(inserted = [], deleted = [], updated = []) {
+  function change(inserted = [], deleted = [], updated = [], previousAccess = state.limited) {
+    const deletedIds = new Set(deleted.map(a => a.id));
+    if (deletedIds.size) state.limited = state.limited.filter(id => !deletedIds.has(id));
     save();
-    const permitted = a => perms.mediaLibrary === 'granted' || (perms.mediaLibrary === 'limited' && state.limited.includes(a.id));
+    const pending = [...deleted];
+    while (pending.length) {
+      const asset = pending.pop();
+      if (asset.paired) pending.push(asset.paired);
+      try {
+        fs.rmSync(path.dirname(asset.file), { recursive: true, force: true });
+        fs.rmSync(path.join(root, 'Caches', 'MediaLibrary', asset.id), { recursive: true, force: true });
+      } catch (cause) {
+        h.log('OneSim: unable to remove deleted media files: ' + cause.message);
+      }
+    }
+    const permitted = (a, ids) => perms.mediaLibrary === 'granted' || (perms.mediaLibrary === 'limited' && ids.includes(a.id));
     for (const [module, map] of [['ExpoMediaLibrary', legacyAsset], ['ExpoMediaLibraryNext', a => 'ph://' + a.id]]) {
-      notify(module, 'mediaLibraryDidChange', { hasIncrementalChanges: true, insertedAssets: inserted.filter(permitted).map(map),
-        deletedAssets: deleted.filter(permitted).map(map), updatedAssets: updated.filter(permitted).map(map) });
+      notify(module, 'mediaLibraryDidChange', { hasIncrementalChanges: true,
+        insertedAssets: inserted.filter(a => permitted(a, state.limited)).map(map),
+        deletedAssets: deleted.filter(a => permitted(a, previousAccess)).map(map),
+        updatedAssets: updated.filter(a => permitted(a, state.limited)).map(map) });
     }
   }
   const permissions = { getPermissionsAsync: async w => permission(w), requestPermissionsAsync: async w => permission(w, true) };
@@ -268,7 +283,6 @@ module.exports = function createMedia(rt, h, perms, notify) {
     const removed = library().assets.filter(a => ids.has(a.id));
     state.assets = state.assets.filter(a => !ids.has(a.id));
     for (const album of state.albums) album.ids = album.ids.filter(id => !ids.has(id));
-    state.limited = state.limited.filter(id => !ids.has(id));
     return removed;
   }
   const albums = () => [...library().albums, ...[['Library', () => true], ['Favorites', a => a.isFavorite], ['Videos', a => mediaType(a) === 'video']].map(([title, test]) =>
@@ -439,12 +453,13 @@ module.exports = function createMedia(rt, h, perms, notify) {
     medialibrary(s, replay) {
       if (replay) return;
       const db = library();
+      const previousAccess = db.limited;
       const added = (s.add || []).map(x => input(x, true));
       const removed = resetRemove(new Set(s.reset ? db.assets.map(a => a.id) : s.remove || []));
       if (s.reset) db.albums = [];
       db.assets = added.concat(db.assets);
       if (s.limited) db.limited = s.limited.map(id => id.replace(/^ph:\/\//, ''));
-      change(added, removed);
+      change(added, removed, [], previousAccess);
     },
     documents(s, replay) { if (!replay) { library().documents = (s.files || []).map(x => input(x)); save(); } },
   };

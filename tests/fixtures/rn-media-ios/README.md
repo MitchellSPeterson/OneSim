@@ -4,4 +4,4 @@
 
 Start Metro with `npm ci --prefix examples/expo-media`, then `npm start --prefix examples/expo-media -- --localhost --port 8253`. Open the project in Expo Go with onboarding and the Tools button disabled. Capture `home` in light appearance and `home-dark` in dark appearance before using the pickers.
 
-The app-owned result cards use the Expo SDK modules. The OneSim media and document sheets use their own presentation. The guest and browser tests exercise opening, scrolling, filtering, cancelling, selecting, and reading the returned files.
+The app-owned result cards use the Expo SDK modules. The OneSim media and document sheets use their own presentation. The guest and browser tests exercise opening, filtering, cancelling, selecting, and reading the returned files.
