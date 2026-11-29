@@ -19,6 +19,7 @@ module.exports = function createMedia(rt, h, perms, notify) {
   let state;
   let action = 0x100000000;
   let documentOpen = false;
+  let legacyWriteOnly = false;
   const uri = p => pathToFileURL(p).href;
   function write(folder, name, bytes) {
     const dir = path.join(root, folder);
@@ -125,12 +126,24 @@ module.exports = function createMedia(rt, h, perms, notify) {
   }
   function accessibleUri(item) {
     // Hand the caller a readable file in its own sandbox only after Photo Library authorizes the asset.
-    const dest = path.join(root, 'Caches', 'MediaLibrary', item.id, item.name);
-    if (!fs.existsSync(dest)) write('Caches/MediaLibrary/' + item.id, item.name, fs.readFileSync(item.file));
-    return uri(dest);
+    return uri(write('Caches/MediaLibrary/' + item.id, item.name, fs.readFileSync(item.file)));
   }
-  function copy(item, folder, keepName = false) {
-    const name = keepName ? item.name : randomUUID() + path.extname(item.name);
+  function clearCopies(asset) {
+    for (let item = asset; item; item = item.paired) {
+      fs.rmSync(path.join(root, 'Caches', 'MediaLibrary', item.id), { recursive: true, force: true });
+    }
+  }
+  function copy(item, folder) {
+    const name = randomUUID() + (path.extname(item.name) || '.');
+    return uri(write(folder, name, fs.readFileSync(item.file)));
+  }
+  function inboxCopy(item) {
+    const client = rt.manifest?.extra?.expoClient;
+    const bundle = client?.ios?.bundleIdentifier;
+    const folder = 'tmp/' + (/^[a-z0-9.-]+$/i.test(bundle || '') ? bundle : 'host.exp.Exponent') + '-Inbox';
+    const ext = path.extname(item.name);
+    let name = item.name;
+    for (let i = 2; fs.existsSync(path.join(root, folder, name)); i++) name = path.basename(item.name, ext) + ' ' + i + ext;
     return uri(write(folder, name, fs.readFileSync(item.file)));
   }
   const documents = {
@@ -140,9 +153,11 @@ module.exports = function createMedia(rt, h, perms, notify) {
       documentOpen = true;
       try {
         return await present({ title: 'OneSim documents', items: library().documents, multiple: options.multiple,
-          enabled: f => filters.some(t => t === '*/*' || t === f.mimeType || (t.endsWith('/*') && f.mimeType.startsWith(t.slice(0, -1)))),
+          enabled: f => filters.some(t => t === '*/*' || t === 'application/octet-stream' || t === f.mimeType ||
+            (t.endsWith('/*') && f.mimeType.startsWith(t.slice(0, -1))) ||
+            (t === 'text/*' && /(?:\/|\+)(?:json|xml)$/.test(f.mimeType))),
           cancel: () => ({ canceled: true, assets: null }), finish: files => ({ canceled: false, assets: files.map(f => ({
-            uri: options.copyToCacheDirectory === false ? copy(f, 'tmp/' + randomUUID() + '/host.exp.Exponent-Inbox', true) : copy(f, 'Caches/DocumentPicker'),
+            uri: options.copyToCacheDirectory === false ? inboxCopy(f) : copy(f, 'Caches/DocumentPicker'),
             name: f.name, size: f.size, mimeType: f.mimeType, lastModified: Math.trunc(f.modified),
           })) }) });
       } finally { documentOpen = false; }
@@ -154,9 +169,11 @@ module.exports = function createMedia(rt, h, perms, notify) {
     if (!permissionKeys.includes(key)) return false;
     const db = library();
     if (replay && db.permissions && key in db.permissions) return true;
+    const prior = key === 'mediaLibrary' ? visible() : [];
     perms[key] = value;
     db.permissions = { ...db.permissions, [key]: value };
     save();
+    if (prior.length) revokeCopies(prior);
     return true;
   }
   function permission(writeOnly, ask = false, camera = false) {
@@ -168,11 +185,24 @@ module.exports = function createMedia(rt, h, perms, notify) {
     return { status: granted ? 'granted' : value, expires: 'never', granted, canAskAgain: value !== 'denied',
       ...(!camera && { accessPrivileges: value === 'limited' ? 'limited' : granted ? 'all' : 'none' }) };
   }
-  function requireAccess(writeOnly = false, full = false) {
+  function requireNextAccess(writeOnly = false, full = false) {
     const p = permission(writeOnly);
-    if (!p.granted || (full && p.accessPrivileges !== 'all')) throw error('ERR_NO_PERMISSIONS', 'Unable to grant permissions');
+    if (!p.granted || (full && p.accessPrivileges !== 'all')) throw error('ERR_FAILED_TO_GRANT_PERMISSIONS', 'Unable to grant permissions');
+  }
+  function requireLegacyAccess(full = false) {
+    if (full) {
+      if (permission(false).accessPrivileges !== 'all') {
+        throw error('E_NO_PERMISSIONS', 'MEDIA_LIBRARY permission is required to do this operation.');
+      }
+    } else if (!permission(legacyWriteOnly).granted) {
+      throw error('ERR_MEDIA_LIBRARY_PERMISSIONS', 'Media Library permission is required to do this operation');
+    }
   }
   const visible = () => library().assets.filter(a => perms.mediaLibrary === 'granted' || (perms.mediaLibrary === 'limited' && state.limited.includes(a.id)));
+  function revokeCopies(prior) {
+    const allowed = new Set(visible().map(a => a.id));
+    for (const asset of prior) if (!allowed.has(asset.id)) clearCopies(asset);
+  }
   const find = id => visible().find(a => a.id === String(id).replace(/^ph:\/\//, ''));
   function resolve(id) {
     const a = find(id);
@@ -200,18 +230,30 @@ module.exports = function createMedia(rt, h, perms, notify) {
       }
     }
     const permitted = (a, ids) => perms.mediaLibrary === 'granted' || (perms.mediaLibrary === 'limited' && ids.includes(a.id));
+    const visibleInserted = inserted.filter(a => permitted(a, state.limited));
+    const visibleDeleted = deleted.filter(a => permitted(a, previousAccess));
+    const visibleUpdated = updated.filter(a => permitted(a, state.limited));
     for (const [module, map] of [['ExpoMediaLibrary', legacyAsset], ['ExpoMediaLibraryNext', a => 'ph://' + a.id]]) {
+      if (!visibleInserted.length && !visibleDeleted.length && (module === 'ExpoMediaLibrary' || !visibleUpdated.length)) continue;
       notify(module, 'mediaLibraryDidChange', { hasIncrementalChanges: true,
-        insertedAssets: inserted.filter(a => permitted(a, state.limited)).map(map),
-        deletedAssets: deleted.filter(a => permitted(a, previousAccess)).map(map),
-        updatedAssets: updated.filter(a => permitted(a, state.limited)).map(map) });
+        insertedAssets: visibleInserted.map(map), deletedAssets: visibleDeleted.map(map), updatedAssets: visibleUpdated.map(map) });
     }
+  }
+  function setFavorite(asset, value) {
+    asset.isFavorite = value;
+    asset.modificationTime = Date.now();
+    change([], [], [asset]);
   }
   const permissions = { getPermissionsAsync: async w => permission(w), requestPermissionsAsync: async w => permission(w, true) };
   function limited() {
     if (perms.mediaLibrary !== 'limited') return;
     return present({ title: 'OneSim library access', items: library().assets, multiple: true, selected: state.limited,
-      finish: items => { state.limited = items.map(a => a.id); save(); for (const m of ['ExpoMediaLibrary','ExpoMediaLibraryNext']) notify(m, 'mediaLibraryDidChange', { hasIncrementalChanges: false }); },
+      finish: items => {
+        const prior = visible();
+        state.limited = items.map(a => a.id);
+        save(); revokeCopies(prior);
+        for (const m of ['ExpoMediaLibrary','ExpoMediaLibraryNext']) notify(m, 'mediaLibraryDidChange', { hasIncrementalChanges: false });
+      },
       cancel: () => undefined });
   }
   const images = {
@@ -275,16 +317,30 @@ module.exports = function createMedia(rt, h, perms, notify) {
       width, height, fileName: name, fileSize: size, mimeType,
       duration: type === 'video' ? a.duration * 1000 : null, exif: o.exif && type === 'image' ? a.exif : null,
       base64,
-      pairedVideoAsset: paired ? { ...(await pickAsset(a.paired, o)), type: 'pairedVideo' } : null };
+      pairedVideoAsset: paired ? { ...(await pickAsset(a.paired, o)), assetId: a.id, type: 'pairedVideo' } : null };
   }
-  function imported(location) {
+  function imported(location, next = false) {
     const p = path.resolve(location.startsWith('file:') ? fileURLToPath(location) : location);
-    if (!['Documents', 'Caches', 'Bundle', 'tmp'].some(dir => p.startsWith(path.join(root, dir) + '/')) ||
-        !fs.existsSync(p) || !/^(image|video|audio)\//.test(mimeOf(p))) throw error('ERR_UNABLE_TO_SAVE', 'Unable to create an asset ' + location);
+    const name = path.basename(p);
+    const mime = mimeOf(p);
+    const kind = mime.split('/')[0];
+    const fail = (code, legacyReason, nextReason) => {
+      throw next ? error('ERR_FAILED_TO_CREATE_ASSET', 'Unable to create an asset ' + nextReason) : error(code, legacyReason);
+    };
+    if (path.extname(p).length <= 1) fail('ERR_EMPTY_FILE_EXTENSION', "Could not get the file's extension - it was empty.", "File '" + name + "' has no extension");
+    if (!['image', 'video'].includes(kind)) {
+      const reason = kind === 'audio' ? 'Audio files are not supported: ' + name : "File '" + name + "' has an unknown media type";
+      fail('ERR_UNSUPPORTED_ASSET_TYPE', 'This URL does not contain a valid asset type: ' + uri(p), reason);
+    }
+    const requestFailure = 'Unable to create ' + kind + ' asset request for ' + name;
+    if (!['Documents', 'Caches', 'Bundle', 'tmp'].some(dir => p.startsWith(path.join(root, dir) + path.sep)) ||
+        !fs.existsSync(p) || !fs.statSync(p).isFile()) {
+      fail('ERR_UNREADABLE_ASSET', "File " + uri(p) + " isn't readable", requestFailure);
+    }
     const a = input({ path: p }, true);
     if (!a.size || (['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'video/quicktime'].includes(a.mimeType) && !a.width)) {
       fs.rmSync(path.dirname(a.file), { recursive: true, force: true });
-      throw error('ERR_UNABLE_TO_SAVE', 'Unable to create an asset ' + location);
+      fail('ERR_SAVE_ASSET', "Asset couldn't be saved to photo library: unspecified error", requestFailure);
     }
     return a;
   }
@@ -323,19 +379,29 @@ module.exports = function createMedia(rt, h, perms, notify) {
     MediaType: values(['all','photo','video','audio','unknown']), SortBy: values(['default','creationTime','modificationTime','duration','mediaType','width','height']),
   };
   const legacy = {
-    ...permissions, presentPermissionsPickerAsync: async () => limited(),
+    async getPermissionsAsync(writeOnly = false) { legacyWriteOnly = writeOnly; return permission(writeOnly); },
+    async requestPermissionsAsync(writeOnly = false) { legacyWriteOnly = writeOnly; return permission(writeOnly, true); },
+    presentPermissionsPickerAsync: async () => limited(),
     async createAssetAsync(location, albumId) {
-      requireAccess(true); const album = albumId && albumBy(albumId, true);
+      requireLegacyAccess(); const album = albumId && albumBy(albumId, true);
       const a = imported(location); insert(a, album); change([a]); return legacyAsset(a);
     },
-    async saveToLibraryAsync(location) { await legacy.createAssetAsync(location); },
+    async saveToLibraryAsync(location) {
+      if (!permission(true, true).granted) throw error('ERR_MEDIA_LIBRARY_PERMISSIONS', 'Media Library permission is required to do this operation');
+      const asset = imported(location); insert(asset); change([asset]);
+    },
     async getAssetInfoAsync(id) {
-      requireAccess(); const a = find(id);
-      return a ? { ...legacyAsset(a), localUri: accessibleUri(a), location: a.location, exif: a.exif, isFavorite: a.isFavorite, isNetworkAsset: false, isHidden: false, orientation: a.orientation } : null;
+      requireLegacyAccess(); const a = find(id);
+      if (!a) return null;
+      return { ...legacyAsset(a), localUri: accessibleUri(a), location: a.location, exif: a.exif, isFavorite: a.isFavorite,
+        isNetworkAsset: false, isHidden: false, orientation: a.orientation,
+        pairedVideoAsset: a.paired ? { ...legacyAsset(a.paired), uri: accessibleUri(a.paired), mediaType: 'pairedVideo',
+          creationTime: a.creationTime, modificationTime: a.modificationTime } : null };
     },
     async getAssetsAsync(o = {}) {
-      requireAccess();
-      const album = o.album && albumBy(o.album);
+      requireLegacyAccess();
+      if (o.album) requireLegacyAccess(true);
+      const album = o.album && albums().find(a => a.id === o.album || a.id.split('/')[0] === o.album);
       const items = visible().filter(a => !album || album.ids.includes(a.id)).map(legacyAsset).filter(a =>
         (!o.mediaType?.length || o.mediaType.includes('all') || o.mediaType.includes(a.mediaType)) &&
         (!o.mediaSubtypes?.length || o.mediaSubtypes.some(s => a.mediaSubtypes.includes(s))) &&
@@ -347,23 +413,23 @@ module.exports = function createMedia(rt, h, perms, notify) {
       return { assets, endCursor: assets.at(-1)?.id ?? o.after ?? null, totalCount: items.length, hasNextPage: start + assets.length < items.length };
     },
     async setAssetFavoriteAsync(id, favorite) {
-      requireAccess(); const a = find(id); if (!a) return false;
-      a.isFavorite = favorite; a.modificationTime = Date.now(); change([], [], [a]); return true;
+      requireLegacyAccess(); const a = find(id); if (!a) return false;
+      setFavorite(a, favorite); return true;
     },
     async deleteAssetsAsync(ids) {
-      requireAccess(); const removed = resetRemove(new Set(ids.filter(id => find(id)))); change([], removed); return true;
+      requireLegacyAccess(); const removed = resetRemove(new Set(ids.map(id => find(id)?.id).filter(Boolean))); change([], removed); return true;
     },
-    async getAlbumsAsync(o = {}) { requireAccess(false, true); return (o.includeSmartAlbums ? albums() : library().albums).map(albumInfo); },
-    async getAlbumAsync(title) { requireAccess(false, true); const a = library().albums.find(a => a.title === title); return a ? albumInfo(a) : null; },
-    async getMomentsAsync() { requireAccess(); return []; },
+    async getAlbumsAsync(o = {}) { requireLegacyAccess(true); return (o.includeSmartAlbums ? albums() : library().albums).map(albumInfo); },
+    async getAlbumAsync(title) { requireLegacyAccess(true); const a = library().albums.find(a => a.title === title); return a ? albumInfo(a) : null; },
+    async getMomentsAsync() { requireLegacyAccess(); return []; },
     async createAlbumAsync(title, assetId, location) {
-      requireAccess(false, true);
+      requireLegacyAccess(true);
       const refs = location ? [location] : assetId ? [new Asset('ph://' + assetId)] : [];
       return albumInfo(albumBy((await Album.create(title, refs)).id));
     },
-    async addAssetsToAlbumAsync(ids, album) { await new Album(album).add(ids.map(id => new Asset('ph://' + id))); return true; },
-    async removeAssetsFromAlbumAsync(ids, album) { await new Album(album).removeAssets(ids.map(id => new Asset('ph://' + id))); return true; },
-    async deleteAlbumsAsync(ids, remove) { await Album.delete(ids.map(id => new Album(id)), remove); return true; },
+    async addAssetsToAlbumAsync(ids, album) { requireLegacyAccess(true); await new Album(album).add(ids.map(id => new Asset('ph://' + id))); return true; },
+    async removeAssetsFromAlbumAsync(ids, album) { requireLegacyAccess(true); await new Album(album).removeAssets(ids.map(id => new Asset('ph://' + id))); return true; },
+    async deleteAlbumsAsync(ids, remove) { requireLegacyAccess(true); await Album.delete(ids.map(id => new Album(id)), remove); return true; },
   };
   function metadata(a) {
     return { id: 'ph://' + a.id, filename: a.name, mediaType: mediaType(a), mediaSubtypes: a.mediaSubtypes,
@@ -379,14 +445,23 @@ module.exports = function createMedia(rt, h, perms, notify) {
     }
     async getInfo() { const a = this.record(); return { ...metadata(a), uri: accessibleUri(a) }; }
     async getUri() { return accessibleUri(this.record()); }
-    async getShape() { const { width, height } = this.record(); return { width, height }; }
+    async getShape() { const { width, height } = this.record(); return width && height ? { width, height } : null; }
     async getLivePhotoVideoUri() { const a = this.record(); return a.paired ? accessibleUri(a.paired) : null; }
     async getIsInCloud() { this.record(); return false; }
     async getAlbums() { const a = this.record(); return library().albums.filter(b => b.ids.includes(a.id)).map(b => new Album(b.id)); }
-    async setFavorite(value) { await legacy.setAssetFavoriteAsync(this.record().id, value); }
+    async setFavorite(value) { setFavorite(this.record(), value); }
     async delete() { await Asset.delete([this]); }
-    static async create(location, album) { const a = await legacy.createAssetAsync(location, album?.id); return new Asset(a.uri); }
-    static async delete(assets) { await legacy.deleteAssetsAsync(assets.map(a => a.record().id)); }
+    static async create(location, album) {
+      requireNextAccess(true);
+      const collection = album && albumBy(album.id, true);
+      const asset = imported(location, true); insert(asset, collection); change([asset]);
+      return new Asset('ph://' + asset.id);
+    }
+    static async delete(assets) {
+      requireNextAccess();
+      const removed = resetRemove(new Set(assets.map(a => find(a.id)?.id).filter(Boolean)));
+      change([], removed);
+    }
   }
   const getters = { getCreationTime: 'creationTime', getModificationTime: 'modificationTime', getExif: 'exif', getMediaSubtypes: 'mediaSubtypes',
     getFilename: 'name', getLocation: 'location', getWidth: 'width', getHeight: 'height', getFavorite: 'isFavorite' };
@@ -396,7 +471,7 @@ module.exports = function createMedia(rt, h, perms, notify) {
   Asset.prototype.getDuration = async function() { return metadata(this.record()).duration; };
   class Album extends h.expo.SharedObject {
     constructor(id) { super(); this.id = id; }
-    record(edit = false) { requireAccess(false, true); return albumBy(this.id, edit); }
+    record(edit = false) { requireNextAccess(false, true); return albumBy(this.id, edit); }
     async getTitle() { return this.record().title; }
     async getAssets() { return this.record().ids.map(id => new Asset('ph://' + id)); }
     async getAssetCount() { return this.record().ids.length; }
@@ -404,45 +479,69 @@ module.exports = function createMedia(rt, h, perms, notify) {
     async add(refs) { const b = this.record(true); b.ids = [...new Set([...b.ids, ...refs.map(a => a.record().id)])]; save(); }
     async removeAssets(refs) { const b = this.record(true); const ids = new Set(refs.map(a => a.record().id)); b.ids = b.ids.filter(id => !ids.has(id)); save(); }
     async delete() { await Album.delete([this]); }
-    static async getAll() { requireAccess(false, true); return library().albums.map(b => new Album(b.id)); }
-    static async getSmartAlbums() { requireAccess(false, true); return albums().filter(a => a.type === 'smartAlbum').map(b => new Album(b.id)); }
-    static async getAlbumsMetadata() { requireAccess(false, true); return library().albums.map(({ id, title, type }) => ({ id, title, type })); }
-    static async get(title) { requireAccess(false, true); const a = library().albums.find(a => a.title === title); return a ? new Album(a.id) : null; }
+    static async getAll() { requireNextAccess(false, true); return library().albums.map(b => new Album(b.id)); }
+    static async getSmartAlbums() { requireNextAccess(false, true); return albums().filter(a => a.type === 'smartAlbum').map(b => new Album(b.id)); }
+    static async getAlbumsMetadata() { requireNextAccess(false, true); return library().albums.map(({ id, title, type }) => ({ id, title, type })); }
+    static async get(title) { requireNextAccess(false, true); const a = library().albums.find(a => a.title === title); return a ? new Album(a.id) : null; }
     static async create(title, refs = []) {
-      requireAccess(false, true); const added = [];
+      requireNextAccess(false, true); const added = [];
       const ids = refs.map(ref => {
         if (typeof ref !== 'string') return ref.record().id;
-        const a = imported(ref); added.push(a); return a.id;
+        const a = imported(ref, true); added.push(a); return a.id;
       });
       const b = { id: randomUUID() + '/L0/040', title, ids: [...new Set(ids)], type: 'album' };
       library().albums.push(b); for (const a of added) insert(a);
       change(added); return new Album(b.id);
     }
     static async delete(refs, remove = false) {
-      requireAccess(false, true);
+      requireNextAccess(false, true);
       const doomed = refs.map(b => b.record(true));
       state.albums = state.albums.filter(b => !doomed.includes(b));
       const removed = remove ? resetRemove(new Set(doomed.flatMap(b => b.ids))) : [];
       change([], removed);
     }
   }
+  const queryFields = new Set(['creationTime', 'modificationTime', 'mediaType', 'width', 'height', 'duration', 'isFavorite', 'mediaSubtypes']);
+  const queryMediaTypes = new Set(['image', 'video', 'audio', 'unknown']);
+  const querySubtypes = new Set(['depthEffect', 'hdr', 'highFrameRate', 'livePhoto', 'panorama', 'screenshot', 'stream', 'timelapse', 'spatialMedia', 'videoCinematic']);
+  function queryField(key) {
+    if (!queryFields.has(key)) throw error('ERR_INVALID_QUERY_ARGUMENT', 'Invalid query field: ' + key);
+    return key;
+  }
+  function queryValue(value, valid) {
+    if (!valid(value)) throw error('ERR_INVALID_QUERY_ARGUMENT', 'Invalid query value: ' + value);
+    return value;
+  }
+  const comparable = value => Number.isInteger(value) || typeof value === 'boolean' || queryMediaTypes.has(value);
   class Query extends h.expo.SharedObject {
     constructor() { super(); this.filters = []; this.sorts = []; this.start = 0; this.count = Infinity; }
-    eq(k,v) { this.filters.push(a => a[k] === v); return this; }
+    eq(k, v) { queryField(k); queryValue(v, comparable); this.filters.push(a => a[k] === v); return this; }
     within(k, vs) {
+      queryField(k);
+      queryValue(vs, value => Array.isArray(value) && value.every(comparable) && value.every(v => typeof v === typeof value[0]));
       // SDK 58's array date predicate accepts seconds, while its single-date predicates accept milliseconds.
       const values = new Set((k === 'creationTime' || k === 'modificationTime') ? vs.map(v => v * 1000) : vs);
       this.filters.push(a => values.has(a[k])); return this;
     }
-    contains(k,v) { this.filters.push(a => a[k].includes(v)); return this; }
-    gt(k,v) { this.filters.push(a => a[k] > v); return this; }
-    gte(k,v) { this.filters.push(a => a[k] >= v); return this; }
-    lt(k,v) { this.filters.push(a => a[k] < v); return this; }
-    lte(k,v) { this.filters.push(a => a[k] <= v); return this; }
+    contains(k, v) {
+      queryField(k); queryValue(v, value => querySubtypes.has(value));
+      this.filters.push(a => Array.isArray(a[k]) && a[k].includes(v)); return this;
+    }
+    compare(k, v, op) {
+      queryField(k); queryValue(v, Number.isInteger);
+      this.filters.push(a => op(a[k], v)); return this;
+    }
+    gt(k, v) { return this.compare(k, v, (a, b) => a > b); }
+    gte(k, v) { return this.compare(k, v, (a, b) => a >= b); }
+    lt(k, v) { return this.compare(k, v, (a, b) => a < b); }
+    lte(k, v) { return this.compare(k, v, (a, b) => a <= b); }
     limit(v) { this.count = this.bound('limit', v); return this; }
     offset(v) { this.start = this.bound('offset', v); return this; }
     bound(name, v) { if (!Number.isInteger(v) || v < 0) throw error('ERR_INVALID_QUERY_ARGUMENT', 'Invalid query argument: ' + name + ' must be greater than or equal to 0'); return v; }
-    orderBy(s) { this.sorts.push(typeof s === 'string' ? { key: s, ascending: true } : { ascending: true, ...s }); return this; }
+    orderBy(s) {
+      this.sorts.push(typeof s === 'string' ? { key: queryField(s), ascending: true } :
+        { key: queryField(s.key ?? 'modificationTime'), ascending: s.ascending ?? true }); return this;
+    }
     album(a) { this.collection = a; return this; }
     async exeForMetadata() {
       const ids = this.collection && new Set(this.collection.record().ids);
@@ -463,12 +562,14 @@ module.exports = function createMedia(rt, h, perms, notify) {
       if (replay) return;
       const db = library();
       const previousAccess = db.limited;
+      const prior = s.limited ? visible() : [];
       const added = (s.add || []).map(x => input(x, true));
       const removed = resetRemove(new Set(s.reset ? db.assets.map(a => a.id) : s.remove || []));
       if (s.reset) db.albums = [];
       db.assets = added.concat(db.assets);
       if (s.limited) db.limited = s.limited.map(id => id.replace(/^ph:\/\//, ''));
       change(added, removed, [], previousAccess);
+      if (prior.length) revokeCopies(prior);
     },
     documents(s, replay) { if (!replay) { library().documents = (s.files || []).map(x => input(x)); save(); } },
   };

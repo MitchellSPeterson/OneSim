@@ -152,7 +152,10 @@ const imageDone = new Map(); // uri -> info, once loaded (queryCache)
 // Pixel size + extension from the file header (PNG, JPEG, GIF, WebP); null if unrecognised.
 const imageInfo = require('./image-info.js');
 async function readUri(uri, headers) {
-  if (uri.startsWith('ph://')) return fs.readFileSync(rt.registry.resolveMedia(uri));
+  if (uri.startsWith('ph://')) {
+    if (!rt.registry.resolveMedia) throw new Error('Photo library URLs are available on iOS');
+    return fs.readFileSync(rt.registry.resolveMedia(uri));
+  }
   const d = /^data:[^,]*?(;base64)?,([\s\S]*)$/.exec(uri);
   if (d) return d[1] ? node.Buffer.from(d[2], 'base64') : node.Buffer.from(decodeURIComponent(d[2]), 'latin1');
   if (/^file:/.test(uri)) return fs.readFileSync(require('node:url').fileURLToPath(uri));
