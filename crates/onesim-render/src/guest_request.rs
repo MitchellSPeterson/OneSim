@@ -11,6 +11,7 @@ use tiny_skia::Pixmap;
 pub fn handle(fonts: &mut Fonts, method: &str, params: &Value) -> Result<Value, String> {
     let path = || params.get("path").and_then(Value::as_str).ok_or("no image path");
     match method {
+        "image.encode" => encode_picker_image(params),
         "image.blurhash" => {
             let n = |k: &str| params.get(k).and_then(Value::as_u64).unwrap_or(4) as usize;
             let (x, y) = (n("x"), n("y"));
@@ -32,6 +33,37 @@ pub fn handle(fonts: &mut Fonts, method: &str, params: &Value) -> Result<Value, 
         }
         _ => Err(format!("unknown request {method:?}")),
     }
+}
+
+/// Encode the selected raster after applying the iOS image picker's square crop.
+fn encode_picker_image(params: &Value) -> Result<Value, String> {
+    let bytes = params["data"].as_str().and_then(unbase64).ok_or("missing image data")?;
+    let source = crate::image::decode(&bytes).ok_or("cannot decode the selected image")?;
+    let cropped;
+    let image = if params["crop"] == true {
+        let side = source.width().min(source.height());
+        let rect = tiny_skia::IntRect::from_xywh(((source.width() - side) / 2) as i32, ((source.height() - side) / 2) as i32, side, side)
+            .ok_or("invalid crop rectangle")?;
+        cropped = source.clone_rect(rect).ok_or("cannot crop the selected image")?;
+        &cropped
+    } else {
+        &source
+    };
+    let data = match params["format"].as_str() {
+        Some("png") => image.encode_png().map_err(|e| e.to_string())?,
+        Some("jpeg") => {
+            let width = u16::try_from(image.width()).map_err(|_| "JPEG width exceeds the format limit")?;
+            let height = u16::try_from(image.height()).map_err(|_| "JPEG height exceeds the format limit")?;
+            let quality = params["quality"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0);
+            let mut output = Vec::new();
+            jpeg_encoder::Encoder::new(&mut output, (quality * 100.0).round().max(1.0) as u8)
+                .encode(image.data(), width, height, jpeg_encoder::ColorType::Rgba)
+                .map_err(|e| e.to_string())?;
+            output
+        }
+        _ => return Err("expected png or jpeg".into()),
+    };
+    Ok(json!({ "data": base64(&data), "width": image.width(), "height": image.height() }))
 }
 
 /// Swift's `Float.pi`, which (unlike `f32::consts::PI`) is rounded toward zero: the encoders below match expo's Swift
@@ -477,6 +509,20 @@ mod tests {
         let mut pm = Pixmap::new(w, h).unwrap();
         pm.fill(tiny_skia::Color::from_rgba8(c[0], c[1], c[2], c[3]));
         pm
+    }
+
+    #[test]
+    fn picker_crops_and_encodes_decodable_files() {
+        let input = base64(&solid(9, 5, [25, 125, 220, 255]).encode_png().unwrap());
+        let mut fonts = Fonts::with_fallback(true);
+        for format in ["png", "jpeg"] {
+            for quality in [0.0, 0.5, 1.0] {
+                let result = handle(&mut fonts, "image.encode", &json!({"data": input, "format": format, "quality": quality, "crop": true})).unwrap();
+                let output = crate::image::decode(&unbase64(result["data"].as_str().unwrap()).unwrap()).unwrap();
+                assert_eq!((output.width(), output.height()), (5, 5));
+            }
+        }
+        assert!(handle(&mut fonts, "image.encode", &json!({"data": ""})).is_err());
     }
 
     #[test]

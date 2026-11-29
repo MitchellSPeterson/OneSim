@@ -175,6 +175,7 @@ function imageInfo(b) {
   return null;
 }
 async function readUri(uri, headers) {
+  if (uri.startsWith('ph://')) return fs.readFileSync(rt.registry.resolveMedia(uri));
   const d = /^data:[^,]*?(;base64)?,([\s\S]*)$/.exec(uri);
   if (d) return d[1] ? node.Buffer.from(d[2], 'base64') : node.Buffer.from(decodeURIComponent(d[2]), 'latin1');
   if (/^file:/.test(uri)) return fs.readFileSync(require('node:url').fileURLToPath(uri));
@@ -929,7 +930,7 @@ class Runtime {
   // ---- native modules: the registry in modules.js (TurboModules, expo modules, simulated state) ----
   makeRegistry(bundleSource) {
     const ver = /ReactNativeVersion\.major = (\d+);\s*ReactNativeVersion\.minor = (\d+);\s*ReactNativeVersion\.patch = (\d+)/.exec(bundleSource) || [0, 0, 0, 0];
-    this.registry = require('./modules.js')(this, { node, log, sendError, sendEvent, unsupported, cfg, ver, insetsFor, loadImage, forgetImage, imageDone, readUri, expo: this.expoClasses() });
+    this.registry = require('./modules.js')(this, { node, log, sendError, sendEvent, unsupported, cfg, ver, insetsFor, loadImage, forgetImage, imageDone, readUri, imageInfo, expo: this.expoClasses() });
     for (const m of this.simQueue.splice(0)) this.registry.simulate(m.module, m.state, m.replay);
     return this.registry;
   }

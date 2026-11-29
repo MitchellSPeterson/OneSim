@@ -13,7 +13,7 @@ const { Buffer } = require('node:buffer');
 
 module.exports = function createFileSystem({ cfg, unsupported, expo: { SharedObject } }) {
   const dir = (n) => { const d = path.join(path.resolve(cfg.dataDir), n); fs.mkdirSync(d, { recursive: true }); return d; };
-  const [docs, caches, bundle] = ['Documents', 'Caches', 'Bundle'].map(dir);
+  const [docs, caches, bundle, tmp] = ['Documents', 'Caches', 'Bundle', 'tmp'].map(dir);
   const uriOf = (p, isDir) => pathToFileURL(p).href.replace(/\/*$/, isDir ? '/' : '');
   const within = (p, r) => p === r || p.startsWith(r + path.sep);
   const nope = (m) => unsupported('FileSystem', m, 'expo-file-system');
@@ -22,7 +22,7 @@ module.exports = function createFileSystem({ cfg, unsupported, expo: { SharedObj
   const local = (u, write) => {
     let p;
     try { p = path.resolve(fileURLToPath(u)); } catch (_) { throw new Error(`Missing permission for uri: ${u}`); }
-    if (![docs, caches, bundle].some((r) => within(p, r)) || (write && within(p, bundle))) throw new Error(`Missing permission for uri: ${u}`);
+    if (![docs, caches, bundle, tmp].some((r) => within(p, r)) || (write && within(p, bundle))) throw new Error(`Missing permission for uri: ${u}`);
     return p;
   };
   const buf = (c, enc) => (typeof c === 'string' ? Buffer.from(c, enc === 'base64' ? 'base64' : 'utf8') : ArrayBuffer.isView(c) ? Buffer.from(c.buffer, c.byteOffset, c.byteLength) : Buffer.from(c));

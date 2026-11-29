@@ -21,6 +21,7 @@ cosmic-text = "0.19"
 taffy = "0.15"
 winit = { version = "0.30", optional = true }
 softbuffer = { version = "0.4", optional = true }
+jpeg-encoder = "0.7"
 zune-jpeg = "0.5.15"
 unicode-segmentation = "1"
 gif = "0.14"

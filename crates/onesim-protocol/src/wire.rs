@@ -560,6 +560,8 @@ mod tests {
 
     #[test]
     fn request_and_response_messages() {
+        let encode: GuestMessage = serde_json::from_value(serde_json::json!({"type":"request","id":8,"method":"image.encode","params":{"format":"jpeg","quality":0,"crop":true,"data":"AA=="}})).unwrap();
+        assert!(matches!(encode, GuestMessage::Request { method, params, .. } if method == "image.encode" && params["crop"] == true));
         let r: GuestMessage = serde_json::from_str(r#"{"type":"request","id":7,"method":"image.blurhash","params":{"path":"/x.png","x":4,"y":3}}"#).unwrap();
         assert!(matches!(&r, GuestMessage::Request { id: 7, method, params } if method == "image.blurhash" && params["x"] == 4));
         let ok = serde_json::to_value(HostMessage::Response { id: 7, result: Some(serde_json::json!("LEHV6n")), error: None }).unwrap();

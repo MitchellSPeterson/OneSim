@@ -47,7 +47,7 @@ module.exports = function createRegistry(rt, h) {
   // ---- simulated platform state (host control: `simulate`) ----
   const sim = {
     clip: '', clipEm: null,
-    perms: { location: 'undetermined', tracking: 'undetermined' }, // undetermined -> granted on request (the user taps Allow); denied stays denied
+    perms: { camera: 'undetermined', mediaLibrary: 'undetermined', mediaLibraryWriteOnly: 'undetermined', location: 'undetermined', tracking: 'undetermined' }, // undetermined -> granted on request (the user taps Allow); denied stays denied
     pos: { latitude: 37.3349, longitude: -122.009, accuracy: 5, altitude: 0, heading: null, speed: null }, // Apple Park
     watchers: new Map(), // watchId -> expo-location module instance (event emitter)
     battery: { level: 1, state: 3, lowPowerMode: false }, brightness: 0.5, lock: 0, localauth: { success: true }, // expo-battery / -brightness / -screen-orientation / -local-authentication
@@ -73,7 +73,9 @@ module.exports = function createRegistry(rt, h) {
   const hash = (alg, buf) => crypto.createHash(String(alg).replace('-', '').toLowerCase()).update(buf), granted = { status: 'granted', expires: 'never', granted: true, canAskAgain: true };
   const PORTRAIT_LOCKS = [0, 2, 3], ZERO_UUID = '00000000-0000-0000-0000-000000000000'; // OrientationLock DEFAULT, PORTRAIT, PORTRAIT_UP
 
+  const media = android ? null : require('./media.js')(rt, h, sim.perms, emitOn);
   const simulators = {
+    ...media?.simulators,
     // replay = state the supervisor re-sends to a new worker: the store already holds it (and the app may have changed it since).
     securestore: (s, replay) => { if (!replay) for (const [k, v] of Object.entries(s)) { if (v == null) { const o = store.read(); delete o[storeKey(k)]; store.write(o); } else storeSet(v, k); } },
     clipboard: (s) => { setClip(s.text ?? ''); if (sim.clipEm) rt.guard(() => sim.clipEm.emit('onClipboardChanged', { contentTypes: ['plain-text'] }))(); },
@@ -86,9 +88,11 @@ module.exports = function createRegistry(rt, h) {
       for (const [k, [e, f]] of Object.entries(ev)) if (s[k] !== undefined && s[k] !== b[k]) { b[k] = s[k]; emitOn('ExpoBattery', e, { [f]: b[k] }); }
     },
     localauth: (s) => { sim.localauth = { success: s.success !== false, error: s.error }; }, // next authenticateAsync result
-    permissions: (s) => {
+    permissions: (s, replay) => {
       for (const [k, v] of Object.entries(s)) {
-        if (['granted', 'denied', 'undetermined'].includes(v)) sim.perms[k] = v; else log(`OneSim: simulate permissions: bad status ${JSON.stringify(v)} for ${k}`);
+        if (['granted', 'denied', 'undetermined'].includes(v) || (k === 'mediaLibrary' && v === 'limited')) {
+          if (!media?.setPermission(k, v, replay)) sim.perms[k] = v;
+        } else log(`OneSim: simulate permissions: bad status ${JSON.stringify(v)} for ${k}`);
       }
     },
   };
@@ -420,6 +424,11 @@ module.exports = function createRegistry(rt, h) {
         ? `Mozilla/5.0 (Linux; Android ${androidVersion}; ${androidModel}) OneSim`
         : `Mozilla/5.0 (iPhone; CPU iPhone OS ${OS_VERSION.replace('.', '_')} like Mac OS X) OneSim` } },
 
+    ...(android ? [] : [
+      { name: 'ExponentImagePicker', package: 'expo-image-picker', kind: 'expo', status: 'simulated', permissions: ['camera', 'mediaLibrary', 'mediaLibraryWriteOnly'], methods: media.images },
+      { name: 'ExpoMediaLibrary', package: 'expo-media-library', kind: 'expo', status: 'simulated', events: ['mediaLibraryDidChange'], permissions: ['mediaLibrary', 'mediaLibraryWriteOnly'], methods: media.legacy },
+      { name: 'ExpoMediaLibraryNext', package: 'expo-media-library', kind: 'expo', status: 'simulated', events: ['mediaLibraryDidChange'], permissions: ['mediaLibrary', 'mediaLibraryWriteOnly'], methods: media.next },
+      { name: 'ExpoDocumentPicker', package: 'expo-document-picker', kind: 'expo', status: 'simulated', methods: media.documents }]),
     // ---- simulated expo modules (host control through `simulate`) ----
     { name: 'ExpoClipboard', package: 'expo-clipboard', kind: 'expo', status: 'simulated', strict: true, events: ['onClipboardChanged'], constants: { isPasteButtonAvailable: false },
       methods: {
@@ -520,6 +529,7 @@ module.exports = function createRegistry(rt, h) {
   const instance = (e) => { if (!cache.has(e.name)) cache.set(e.name, build(e)); return cache.get(e.name); };
 
   return {
+    resolveMedia: media?.resolve,
     // TurboModuleRegistry / NativeModules.
     turbo: {
       absent: ABSENT,
