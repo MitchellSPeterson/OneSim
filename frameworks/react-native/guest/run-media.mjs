@@ -13,7 +13,7 @@ if (process.argv.includes('--browser')) {
     for (const steps of [
       ['--click', 'Choose photo', '--click', 'Amber ridge.jpg', '--expect', 'Photo selected'],
       ['--click', 'Choose documents', '--click', 'שלום.txt', '--click', 'Done', '--expect', '1 document selected', '--expect', 'שלום.txt'],
-      ['--click', 'Find videos', '--expect', '1 video in the library'],
+      ['--click', 'Find favorite videos', '--expect', '0 favorite videos'],
     ]) {
       const result = spawnSync(process.execPath, [join(root, 'web/test/expo.mjs'), '--metro', 'http://localhost:' + port,
         '--renderer', 'cpu', ...(process.env.SIMCORE_WEB_OUT ? ['--dir', process.env.SIMCORE_WEB_OUT] : []), ...steps], { stdio: 'inherit', timeout: 120000 });
@@ -65,6 +65,7 @@ try {
   tap('Amber ridge.jpg');
   const photo = (await pickPhoto).assets[0];
   assert.equal(photo.type, 'image');
+  assert.deepEqual([photo.width, photo.height], [120, 80]);
   const asset = await next.Asset.create(photo.uri);
   const album = await next.Album.create('旅行', [asset]);
   assert.equal(await album.getAssetCount(), 1);
@@ -160,6 +161,10 @@ try {
   const camera = await pickerImage.launchCameraAsync({ mediaTypes: ['videos'] });
   assert.equal(camera.assets[0].assetId, null);
   assert.equal(camera.assets[0].type, 'video');
+  const importedMovie = await next.Asset.create(camera.assets[0].uri);
+  assert.deepEqual(await importedMovie.getShape(), { width: 120, height: 80 });
+  assert.equal(await importedMovie.getDuration(), 1000);
+  await importedMovie.delete();
   await assert.rejects(pickerImage.launchImageLibraryAsync({ allowsEditing: true, videoMaxDuration: 601 }), /600/);
   const overlapping = pickerImage.launchImageLibraryAsync({});
   const previous = rt.alerts.at(-1);

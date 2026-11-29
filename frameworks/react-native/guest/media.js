@@ -6,6 +6,8 @@ const { randomUUID } = require('node:crypto');
 const { Buffer } = require('node:buffer');
 const { pathToFileURL, fileURLToPath } = require('node:url');
 
+const imageInfo = require('./image-info.js');
+const movieMetadata = require('./media-metadata.js');
 const mediaTypeForExtension = require('./media-types.js');
 const mimeOf = name => mediaTypeForExtension(path.extname(name).slice(1)) || 'application/octet-stream';
 const error = (code, message) => Object.assign(new Error(message), { code });
@@ -37,10 +39,10 @@ module.exports = function createMedia(rt, h, perms, notify) {
       const folder = path.dirname('/' + (spec.name || name));
       return { ...item, folder: path.normalize(folder) };
     }
-    const dims = h.imageInfo?.(bytes);
+    const dims = item.mimeType.startsWith('image/') ? imageInfo(bytes) : movieMetadata(bytes);
     return { ...item, id: id + '/L0/001', width: spec.width ?? dims?.width ?? 0, height: spec.height ?? dims?.height ?? 0,
       creationTime: spec.creationTime ?? modified, modificationTime: spec.modificationTime ?? modified,
-      duration: spec.duration ?? 0, mediaSubtypes: spec.subtypes || [], isFavorite: !!spec.favorite,
+      duration: spec.duration ?? dims?.duration ?? 0, mediaSubtypes: spec.subtypes || [], isFavorite: !!spec.favorite,
       exif: spec.exif || {}, location: spec.location ?? null, orientation: spec.orientation ?? 1,
       paired: spec.pairedVideo ? input(spec.pairedVideo, true) : null };
   }
@@ -56,7 +58,7 @@ module.exports = function createMedia(rt, h, perms, notify) {
     }
     return state;
   }
-  function present({ title, items, kind = 'media', enabled = () => true, multiple, limit = 0, selected = [], ordered, cover, finish, cancel }) {
+  function present({ title, items, kind = 'media', enabled = () => true, multiple, limit = 0, selected = [], ordered, cover, preview, finish, cancel }) {
     return new Promise((resolve, reject) => {
       let folder = '/';
       const chosen = new Set(selected);
@@ -98,7 +100,10 @@ module.exports = function createMedia(rt, h, perms, notify) {
         const close = button('Cancel', () => resolve(cancel()));
         const stack = (id, children) => ({ kind: 'vstack', id, spacing: 14, children });
         const heading = { kind: 'text', id: 'media-title', text: folder === '/' ? title : path.basename(folder), modifiers: [{ font: { style: 'title2', weight: 'bold' } }] };
-        const children = [heading, { kind: 'scroll', id: 'media-scroll', axis: 'vertical', child: stack('media-rows', links.concat(rows)) }];
+        const children = [heading];
+        if (preview) children.push({ kind: 'image', id: 'crop-preview', bitmap: preview, resizable: true, contentMode: 'fit',
+          modifiers: [{ frame: { width: 240, height: 240 } }] });
+        children.push({ kind: 'scroll', id: 'media-scroll', axis: 'vertical', child: stack('media-rows', links.concat(rows)) });
         if (multiple) children.push(button('Done', complete, !chosen.size && !selected.length));
         children.push(close);
         const content = stack('media-picker', children);
@@ -206,8 +211,10 @@ module.exports = function createMedia(rt, h, perms, notify) {
         limit: o.allowsMultipleSelection ? o.selectionLimit : 1, cover: /^(fullScreen|overFullScreen|currentContext|overCurrentContext)$/.test(o.presentationStyle),
         finish: async selected => {
           if (o.allowsEditing && !o.allowsMultipleSelection && mediaType(selected[0]) === 'image') {
-            return present({ kind: 'imagePicker', title: 'Square crop', items: [{ id: 'apply', name: 'Use square crop' }],
-              cancel: () => ({ canceled: true, assets: null }), finish: async () => ({ canceled: false, assets: [await pickAsset(selected[0], o)] }) });
+            const result = await pickAsset(selected[0], o);
+            const preview = { path: fileURLToPath(result.uri), width: result.width, height: result.height, scale: 1 };
+            return present({ kind: 'imagePicker', title: 'Square crop', preview, items: [{ id: 'apply', name: 'Use square crop' }],
+              cancel: () => ({ canceled: true, assets: null }), finish: () => ({ canceled: false, assets: [result] }) });
           }
           return { canceled: false, assets: await Promise.all(selected.map(a => pickAsset(a, o))) };
         },
@@ -250,7 +257,12 @@ module.exports = function createMedia(rt, h, perms, notify) {
     const p = path.resolve(location.startsWith('file:') ? fileURLToPath(location) : location);
     if (!['Documents', 'Caches', 'Bundle', 'tmp'].some(dir => p.startsWith(path.join(root, dir) + '/')) ||
         !fs.existsSync(p) || !/^(image|video|audio)\//.test(mimeOf(p))) throw error('ERR_UNABLE_TO_SAVE', 'Unable to create an asset ' + location);
-    return input({ path: p }, true);
+    const a = input({ path: p }, true);
+    if (!a.size || (['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'video/quicktime'].includes(a.mimeType) && !a.width)) {
+      fs.rmSync(path.dirname(a.file), { recursive: true, force: true });
+      throw error('ERR_UNABLE_TO_SAVE', 'Unable to create an asset ' + location);
+    }
+    return a;
   }
   function resetRemove(ids) {
     const removed = library().assets.filter(a => ids.has(a.id));
