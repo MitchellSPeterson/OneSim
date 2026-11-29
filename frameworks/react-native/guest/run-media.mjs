@@ -30,8 +30,9 @@ class NativeModule {
   emit(name, value) { for (const f of this.observers) f(value); }
   addListener(name, f) { this.observers.add(f); return { remove: () => this.observers.delete(f) }; }
 }
+const calls = [];
 const h = { cfg: { dataDir, platform: 'ios' }, expo: { NativeModule, SharedObject: class {}, SharedRef: class {} },
-  node: {}, log() {}, sendEvent() {} };
+  node: {}, log() {}, sendEvent(name, detail) { if (name === 'module.called') calls.push(detail); } };
 try {
   const registry = createRegistry(rt, h);
   const picker = registry.expoModules.ExpoDocumentPicker;
@@ -52,6 +53,7 @@ try {
     assert.ok(layer.run.has(id), label);
     rt.alerts.pop().run.get(id)();
   }
+  assert.ok(calls.some(c => c.module === 'ExpoDocumentPicker' && c.method === 'getDocumentAsync' && c.args[0].type[0] === 'text/*'));
   tap('שלום %.txt');
   const { assets: [file] } = await picking;
   assert.equal(file.lastModified, 0);

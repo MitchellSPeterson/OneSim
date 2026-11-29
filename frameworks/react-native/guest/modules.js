@@ -425,10 +425,10 @@ module.exports = function createRegistry(rt, h) {
         : `Mozilla/5.0 (iPhone; CPU iPhone OS ${OS_VERSION.replace('.', '_')} like Mac OS X) OneSim` } },
 
     ...(android ? [] : [
-      { name: 'ExponentImagePicker', package: 'expo-image-picker', kind: 'expo', status: 'simulated', permissions: ['camera', 'mediaLibrary', 'mediaLibraryWriteOnly'], methods: media.images },
-      { name: 'ExpoMediaLibrary', package: 'expo-media-library', kind: 'expo', status: 'simulated', events: ['mediaLibraryDidChange'], permissions: ['mediaLibrary', 'mediaLibraryWriteOnly'], methods: media.legacy },
-      { name: 'ExpoMediaLibraryNext', package: 'expo-media-library', kind: 'expo', status: 'simulated', events: ['mediaLibraryDidChange'], permissions: ['mediaLibrary', 'mediaLibraryWriteOnly'], methods: media.next },
-      { name: 'ExpoDocumentPicker', package: 'expo-document-picker', kind: 'expo', status: 'simulated', methods: media.documents }]),
+      { name: 'ExponentImagePicker', package: 'expo-image-picker', kind: 'expo', status: 'simulated', permissions: ['camera', 'mediaLibrary', 'mediaLibraryWriteOnly'], methods: called('ExponentImagePicker', media.images) },
+      { name: 'ExpoMediaLibrary', package: 'expo-media-library', kind: 'expo', status: 'simulated', events: ['mediaLibraryDidChange'], permissions: ['mediaLibrary', 'mediaLibraryWriteOnly'], constants: media.legacyConstants, methods: called('ExpoMediaLibrary', media.legacy) },
+      { name: 'ExpoMediaLibraryNext', package: 'expo-media-library', kind: 'expo', status: 'simulated', events: ['mediaLibraryDidChange'], permissions: ['mediaLibrary', 'mediaLibraryWriteOnly'], constants: media.classes, methods: called('ExpoMediaLibraryNext', media.next) },
+      { name: 'ExpoDocumentPicker', package: 'expo-document-picker', kind: 'expo', status: 'simulated', methods: called('ExpoDocumentPicker', media.documents) }]),
     // ---- simulated expo modules (host control through `simulate`) ----
     { name: 'ExpoClipboard', package: 'expo-clipboard', kind: 'expo', status: 'simulated', strict: true, events: ['onClipboardChanged'], constants: { isPasteButtonAvailable: false },
       methods: {

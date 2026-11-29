@@ -295,9 +295,12 @@ module.exports = function createMedia(rt, h, perms, notify) {
     });
   }
   const values = list => Object.fromEntries(list.map(k => [k, k]));
-  const legacy = {
-    ...permissions, presentPermissionsPickerAsync: async () => limited(), CHANGE_LISTENER_NAME: 'mediaLibraryDidChange',
+  const legacyConstants = {
+    CHANGE_LISTENER_NAME: 'mediaLibraryDidChange',
     MediaType: values(['all','photo','video','audio','unknown']), SortBy: values(['default','creationTime','modificationTime','duration','mediaType','width','height']),
+  };
+  const legacy = {
+    ...permissions, presentPermissionsPickerAsync: async () => limited(),
     async createAssetAsync(location, albumId) {
       requireAccess(true); const album = albumId && albumBy(albumId, true);
       const a = imported(location); insert(a, album); change([a]); return legacyAsset(a);
@@ -429,7 +432,7 @@ module.exports = function createMedia(rt, h, perms, notify) {
     }
     async exe() { return (await this.exeForMetadata()).map(a => new Asset(a.id)); }
   }
-  const next = { ...permissions, presentPermissionsPicker: async () => limited(), Asset, Album, Query };
+  const next = { ...permissions, presentPermissionsPicker: async () => limited() };
 
   const simulators = {
     imagepicker(s, replay) { if (!replay) { library().camera = s.camera; save(); } },
@@ -445,5 +448,5 @@ module.exports = function createMedia(rt, h, perms, notify) {
     },
     documents(s, replay) { if (!replay) { library().documents = (s.files || []).map(x => input(x)); save(); } },
   };
-  return { documents, images, legacy, next, resolve, simulators, setPermission };
+  return { documents, images, legacy, legacyConstants, next, classes: { Asset, Album, Query }, resolve, simulators, setPermission };
 };
