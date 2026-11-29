@@ -56,7 +56,7 @@ module.exports = function createMedia(rt, h, perms, notify) {
     }
     return state;
   }
-  function present({ title, items, enabled = () => true, multiple, limit = 0, selected = [], ordered, cover, finish, cancel }) {
+  function present({ title, items, kind = 'media', enabled = () => true, multiple, limit = 0, selected = [], ordered, cover, finish, cancel }) {
     return new Promise((resolve, reject) => {
       let folder = '/';
       const chosen = new Set(selected);
@@ -102,7 +102,7 @@ module.exports = function createMedia(rt, h, perms, notify) {
         if (multiple) children.push(button('Done', complete, !chosen.size && !selected.length));
         children.push(close);
         const content = stack('media-picker', children);
-        rt.alerts.push({ kind: 'media', run, layer: cover ? { kind: 'cover', content } : { kind: 'sheet', dismiss: close.action, dragIndicator: true, content } });
+        rt.alerts.push({ kind, run, layer: cover ? { kind: 'cover', content } : { kind: 'sheet', dismiss: close.action, dragIndicator: true, content } });
         rt.scheduleEmit();
       }
       draw();
@@ -200,11 +200,13 @@ module.exports = function createMedia(rt, h, perms, notify) {
       const types = [].concat(o.mediaTypes || []);
       const items = library().assets.filter(a => mediaType(a) === 'video' ? types.includes('videos') :
         mediaType(a) === 'image' && (!types.length || types.includes('images') || (types.includes('livePhotos') && a.paired)));
-      return present({ title: 'OneSim media', items, multiple: o.allowsMultipleSelection, ordered: o.orderedSelection,
+      const previous = rt.alerts.findIndex(a => a.kind === 'imagePicker');
+      if (previous >= 0) rt.alerts.splice(previous, 1);
+      return present({ kind: 'imagePicker', title: 'OneSim media', items, multiple: o.allowsMultipleSelection, ordered: o.orderedSelection,
         limit: o.allowsMultipleSelection ? o.selectionLimit : 1, cover: /^(fullScreen|overFullScreen|currentContext|overCurrentContext)$/.test(o.presentationStyle),
         finish: async selected => {
           if (o.allowsEditing && !o.allowsMultipleSelection && mediaType(selected[0]) === 'image') {
-            return present({ title: 'Square crop', items: [{ id: 'apply', name: 'Use square crop' }],
+            return present({ kind: 'imagePicker', title: 'Square crop', items: [{ id: 'apply', name: 'Use square crop' }],
               cancel: () => ({ canceled: true, assets: null }), finish: async () => ({ canceled: false, assets: [await pickAsset(selected[0], o)] }) });
           }
           return { canceled: false, assets: await Promise.all(selected.map(a => pickAsset(a, o))) };

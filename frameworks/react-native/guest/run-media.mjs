@@ -2,7 +2,26 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { cleanup, root, startMetro } from './lib.mjs';
 import createRegistry from './modules.js';
+
+if (process.argv.includes('--browser')) {
+  try {
+    const port = Number(process.env.ONESIM_MEDIA_TEST_PORT || 8256);
+    await startMetro(join(root, 'examples/expo-media'), port);
+    for (const steps of [
+      ['--click', 'Choose photo', '--click', 'Amber ridge.jpg', '--expect', 'Photo selected'],
+      ['--click', 'Choose documents', '--click', 'שלום.txt', '--click', 'Done', '--expect', '1 document selected', '--expect', 'שלום.txt'],
+      ['--click', 'Find videos', '--expect', '1 video in the library'],
+    ]) {
+      const result = spawnSync(process.execPath, [join(root, 'web/test/expo.mjs'), '--metro', 'http://localhost:' + port,
+        '--renderer', 'cpu', ...(process.env.SIMCORE_WEB_OUT ? ['--dir', process.env.SIMCORE_WEB_OUT] : []), ...steps], { stdio: 'inherit', timeout: 120000 });
+      assert.equal(result.status, 0, steps.join(' '));
+    }
+  } finally { cleanup(); }
+  process.exit(0);
+}
 
 const dataDir = mkdtempSync(join(tmpdir(), 'onesim-media-'));
 const rt = { worklets: { modules: {} }, alerts: [], scheduleEmit() {}, guard: f => f };
@@ -114,7 +133,7 @@ try {
   assert.equal(await video.getDuration(), 1000);
   assert.deepEqual(await new next.Query().within('mediaType', []).exe(), []);
   const [first] = await new next.Query().gte('width', 120).gt('height', 79).lt('height', 81).lte('width', 120)
-    .orderBy({ key: 'creationTime', ascending: false }).orderBy('filename').offset(0).exe();
+    .orderBy({ key: 'creationTime', ascending: false }).orderBy('height').offset(0).exe();
   const info = await first.getInfo();
   for (const [field, value] of [['getWidth', info.width], ['getHeight', info.height], ['getCreationTime', info.creationTime],
     ['getModificationTime', info.modificationTime], ['getMediaType', info.mediaType], ['getFilename', info.filename],
@@ -142,6 +161,19 @@ try {
   assert.equal(camera.assets[0].assetId, null);
   assert.equal(camera.assets[0].type, 'video');
   await assert.rejects(pickerImage.launchImageLibraryAsync({ allowsEditing: true, videoMaxDuration: 601 }), /600/);
+  const overlapping = pickerImage.launchImageLibraryAsync({});
+  const previous = rt.alerts.at(-1);
+  const replacement = pickerImage.launchImageLibraryAsync({ mediaTypes: ['videos'] });
+  assert.ok(!rt.alerts.includes(previous), 'a second launch replaces the active picker context');
+  tap('Cancel');
+  assert.equal((await replacement).canceled, true);
+  assert.equal(await Promise.race([overlapping, Promise.resolve('pending')]), 'pending');
+  const nestedName = '北/عام/'.repeat(80) + 'file.docx';
+  registry.simulate('documents', { files: [{ name: nestedName, text: 'doc' }] });
+  const nested = picker.getDocumentAsync({ type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+  for (const folder of nestedName.split('/').slice(0, -1)) tap(folder);
+  tap('Back'); tap('عام'); tap('file.docx');
+  assert.equal((await nested).assets[0].name, 'file.docx');
   const storedCount = (await new next.Query().exe()).length;
   const reloaded = createRegistry(rt, h);
   assert.equal((await reloaded.expoModules.ExpoMediaLibraryNext.getPermissionsAsync()).granted, true);

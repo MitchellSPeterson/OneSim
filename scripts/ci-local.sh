@@ -160,7 +160,8 @@ check_web_expo() {
   step scripts/build-web.sh --expo
   if ! fast; then
     need_pillow
-    need_npm expo-showcase
+    need_npm expo-showcase expo-media
+    step node frameworks/react-native/guest/run-media.mjs --browser
     step scripts/compare-web-expo.sh
   fi
 }
