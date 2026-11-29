@@ -69,7 +69,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `AutofillNode` | ui | ⬜ |  | Deprecated |
 | `AutofillTree` | ui | ⬜ |  | Deprecated |
 | `AutofillType` | ui | ⬜ |  | Deprecated |
-| `AwaitPointerEventScope` | ui | ⬜ |  |  |
+| `AwaitPointerEventScope` | ui | ✅ |  |  |
 | `BackgroundScope` | foundation | ⬜ |  | Experimental |
 | `BackspaceCommand` | ui-text | ⬜ |  |  |
 | `BadgeDefaults` | material3 | ⬜ |  |  |
@@ -90,8 +90,8 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `BlurStop` | ui-graphics | ⬜ |  |  |
 | `BorderScope` | foundation | ⬜ |  | Experimental |
 | `BorderStroke` | foundation | ⬜ |  |  |
-| `BottomAppBarDefaults` | material3 | ⬜ |  |  |
-| `BottomAppBarScrollBehavior` | material3 | ⬜ |  |  |
+| `BottomAppBarDefaults` | material3 | 🟠 | #73 | Scroll behaviors follow nested scrolling from `Modifier.scrollable`/`draggable` content; `verticalScroll` and lazy lists aren't implemented yet |
+| `BottomAppBarScrollBehavior` | material3 | 🟠 | #73 | Scroll behaviors follow nested scrolling from `Modifier.scrollable`/`draggable` content; `verticalScroll` and lazy lists aren't implemented yet |
 | `BottomSheetDefaults` | material3 | ⬜ |  | Experimental |
 | `BottomSheetScaffoldState` | material3 | ⬜ |  | Experimental |
 | `BoundsTransform` | animation | ⬜ |  |  |
@@ -148,7 +148,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `ColorMatrixColorFilter` | ui-graphics | ⬜ |  |  |
 | `ColorModel` | ui-graphics | ⬜ |  |  |
 | `ColorPainter` | ui-graphics | ⬜ |  |  |
-| `ColorProducer` | ui-graphics | ⬜ |  |  |
+| `ColorProducer` | ui-graphics | ✅ |  |  |
 | `ColorScheme` | material3 | ✅ | |  |
 | `ColorSpace` | ui-graphics | ⬜ |  |  |
 | `ColorSpaces` | ui-graphics | ⬜ |  |  |
@@ -160,7 +160,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `ComposeFoundationFlags` | foundation | ⬜ |  | Experimental |
 | `ComposeFoundationLayoutFlags` | foundation-layout | ⬜ |  | Experimental |
 | `ComposeMaterial3Flags` | material3 | ⬜ |  | Experimental |
-| `ComposeNavigator` | navigation-compose | ⬜ |  |  |
+| `ComposeNavigator` | navigation-compose | 🟠 | #73 | Shows destinations only inside `NavHost`; no `Navigator` state API |
 | `ComposeNavigatorDestinationBuilder` | navigation-compose | ⬜ |  |  |
 | `ComposeUiFlags` | ui | ⬜ |  | Experimental |
 | `ComposeUiUnitFlags` | ui-unit | ⬜ |  | Experimental |
@@ -200,7 +200,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `DatePickerFormatter` | material3 | ⬜ |  |  |
 | `DateRangePickerDefaults` | material3 | ⬜ |  |  |
 | `DecayAnimationSpec` | animation-core | ⬜ |  |  |
-| `DefaultNavTransitions` | navigation-compose | ⬜ |  |  |
+| `DefaultNavTransitions` | navigation-compose | ✅ | #73 |  |
 | `DefaultTooltipCaretShape` | material3 | ⬜ |  | Experimental |
 | `DeferredTargetAnimation` | animation-core | ⬜ |  |  |
 | `DeferredTransition` | animation-core | ⬜ |  |  |
@@ -212,7 +212,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `DeleteSurroundingTextInCodePointsCommand` | ui-text | ⬜ |  |  |
 | `DeviceFontFamilyName` | ui-text | ⬜ |  |  |
 | `Devices` | ui-tooling-preview | ⬜ |  |  |
-| `DialogNavigator` | navigation-compose | ⬜ |  |  |
+| `DialogNavigator` | navigation-compose | 🟠 | #73 | Shows destinations only inside `NavHost`; no `Navigator` state API |
 | `DialogNavigatorDestinationBuilder` | navigation-compose | ⬜ |  |  |
 | `DialogProperties` | ui | ⬜ |  |  |
 | `DialogWindowProvider` | ui | ⬜ |  |  |
@@ -221,7 +221,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `Dp` | ui-unit | ✅ | |  |
 | `DpRect` | ui-unit | ⬜ |  |  |
 | `DpTouchBoundsExpansion` | ui | ⬜ |  |  |
-| `Drag2DScope` | foundation | ⬜ |  |  |
+| `Drag2DScope` | foundation | ✅ |  |  |
 | `DragAndDropEvent` | ui | ⬜ |  |  |
 | `DragAndDropModifierNode` | ui | ⬜ |  | Deprecated |
 | `DragAndDropSourceScope` | foundation | ⬜ |  | Deprecated; Experimental |
@@ -232,13 +232,13 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `DragHandleColors` | material3 | ⬜ |  |  |
 | `DragHandleShapes` | material3 | ⬜ |  |  |
 | `DragHandleSizes` | material3 | ⬜ |  |  |
-| `DragInteraction` | foundation | ⬜ |  |  |
-| `DragScope` | foundation | ⬜ |  |  |
+| `DragInteraction` | foundation | ✅ |  |  |
+| `DragScope` | foundation | ✅ |  |  |
 | `DrawCacheModifier` | ui | ⬜ |  |  |
 | `DrawContext` | ui-graphics | ⬜ |  |  |
-| `DrawerDefaults` | material3 | ⬜ |  |  |
-| `DrawerState` | material3 | ⬜ |  |  |
-| `DrawerValue` | material3 | ⬜ |  |  |
+| `DrawerDefaults` | material3 | ✅ | #73 |  |
+| `DrawerState` | material3 | 🟠 | #73 | Settling after a fling uses a tween, without decay |
+| `DrawerValue` | material3 | ✅ | #73 |  |
 | `DrawModifier` | ui | ⬜ |  |  |
 | `DrawModifierNode` | ui | ⬜ |  |  |
 | `DrawResult` | ui | ⬜ |  |  |
@@ -264,7 +264,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `ExpandPolicy` | foundation | ⬜ |  |  |
 | `ExperimentalAnimationApi` | animation | ⬜ |  |  |
 | `ExperimentalAnimationSpecApi` | animation-core | ⬜ |  |  |
-| `ExperimentalFoundationApi` | foundation | ⬜ |  |  |
+| `ExperimentalFoundationApi` | foundation | ✅ |  |  |
 | `ExperimentalFoundationStyleApi` | foundation | ⬜ |  |  |
 | `ExperimentalGraphicsApi` | ui-graphics | ⬜ |  |  |
 | `ExperimentalLayoutApi` | foundation-layout | ⬜ |  |  |
@@ -301,7 +301,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `FlexDirection` | foundation-layout | ⬜ |  |  |
 | `FlexJustifyContent` | foundation-layout | ⬜ |  |  |
 | `FlexWrap` | foundation-layout | ⬜ |  |  |
-| `FlingBehavior` | foundation | ⬜ |  |  |
+| `FlingBehavior` | foundation | ✅ |  |  |
 | `FloatAnimationSpec` | animation-core | ⬜ |  |  |
 | `FloatDecayAnimationSpec` | animation-core | ⬜ |  |  |
 | `FloatExponentialDecaySpec` | animation-core | ⬜ |  |  |
@@ -328,7 +328,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `FocusEnterExitScope` | ui | ⬜ |  |  |
 | `FocusEventModifier` | ui | ⬜ |  | Deprecated |
 | `FocusEventModifierNode` | ui | ⬜ |  |  |
-| `FocusInteraction` | foundation | ⬜ |  |  |
+| `FocusInteraction` | foundation | 🟠 |  | Never emitted (no focus system yet) |
 | `FocusManager` | ui | ⬜ |  |  |
 | `FocusOrder` | ui | ⬜ |  | Deprecated |
 | `FocusOrderModifier` | ui | ⬜ |  | Deprecated |
@@ -356,7 +356,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `FrameRateCategory` | ui | ⬜ |  |  |
 | `GenericFontFamily` | ui-text | ⬜ |  |  |
 | `GenericShape` | foundation | ⬜ |  |  |
-| `GestureCancellationException` | foundation | ⬜ |  |  |
+| `GestureCancellationException` | foundation | ✅ |  |  |
 | `GlobalPositionAwareModifierNode` | ui | ⬜ |  |  |
 | `GraphicLayerInfo` | ui | ⬜ |  |  |
 | `GraphicsLayer` | ui-graphics | ⬜ |  |  |
@@ -370,10 +370,10 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `GridTrackSpec` | foundation-layout | ⬜ |  |  |
 | `HapticFeedback` | ui | ⬜ |  |  |
 | `HapticFeedbackType` | ui | ⬜ |  |  |
-| `HistoricalChange` | ui | ⬜ |  |  |
+| `HistoricalChange` | ui | ✅ |  |  |
 | `HorizontalAlignmentLine` | ui | ⬜ |  |  |
 | `HorizontalRuler` | ui | ⬜ |  |  |
-| `HoverInteraction` | foundation | ⬜ |  |  |
+| `HoverInteraction` | foundation | ✅ |  |  |
 | `Hyphens` | ui-text | 🟠 | [#79](https://github.com/MitchellSPeterson/OneSim/issues/79) | Manual and automatic discretionary hyphens for wrapped text with locale dictionaries. Android dictionary choices can differ. |
 | `HyphensScope` | foundation | ⬜ |  | Experimental |
 | `IconButtonColors` | material3 | ⬜ |  |  |
@@ -387,7 +387,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `ImageVector` | ui | ⬜ |  |  |
 | `ImeAction` | ui-text | ⬜ |  |  |
 | `ImeOptions` | ui-text | ⬜ |  |  |
-| `Indication` | foundation | ⬜ |  |  |
+| `Indication` | foundation | 🟠 |  | OneSim draws its own indications only (default overlay, `ripple()`) |
 | `IndicationInstance` | foundation | ⬜ |  | Deprecated |
 | `IndicationNodeFactory` | foundation | ⬜ |  |  |
 | `IndirectPointerEventPrimaryDirectionalMotionAxis` | ui | ⬜ |  |  |
@@ -410,8 +410,8 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `InspectableValue` | ui | ⬜ |  |  |
 | `InspectorInfo` | ui | ⬜ |  |  |
 | `InspectorValueInfo` | ui | ⬜ |  |  |
-| `Interaction` | foundation | ⬜ |  |  |
-| `InteractionSource` | foundation | ⬜ |  |  |
+| `Interaction` | foundation | ✅ |  |  |
+| `InteractionSource` | foundation | ✅ |  |  |
 | `InternalAnimationApi` | animation-core | ⬜ |  |  |
 | `InternalCoreApi` | ui | ⬜ |  | Deprecated |
 | `InternalFoundationApi` | foundation | ⬜ |  |  |
@@ -420,12 +420,12 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `InternalTextApi` | ui-text | ⬜ |  |  |
 | `Interpolatable` | ui-graphics | ⬜ |  |  |
 | `IntervalList` | foundation | ⬜ |  |  |
-| `IntOffset` | ui-unit | ⬜ |  |  |
+| `IntOffset` | ui-unit | ✅ |  |  |
 | `IntRect` | ui-unit | ⬜ |  |  |
 | `IntrinsicMeasurable` | ui | ⬜ |  |  |
 | `IntrinsicMeasureScope` | ui | ⬜ |  |  |
 | `IntrinsicSize` | foundation-layout | ⬜ |  |  |
-| `IntSize` | ui-unit | ⬜ |  |  |
+| `IntSize` | ui-unit | ✅ |  |  |
 | `Key` | ui | ⬜ |  |  |
 | `KeyboardActionHandler` | foundation | ⬜ |  |  |
 | `KeyboardActions` | foundation | ⬜ |  |  |
@@ -507,7 +507,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `Locale` | ui-text | ✅ | [#79](https://github.com/MitchellSPeterson/OneSim/issues/79) | BCP 47 language tags and the platform locale for AnnotatedString case conversion. |
 | `LocaleList` | ui-text | ✅ | [#79](https://github.com/MitchellSPeterson/OneSim/issues/79) | Locale lists and the platform locale preferences for AnnotatedString case conversion. |
 | `LocalFullyDrawnReporterOwner` | activity-compose | ⬜ |  |  |
-| `LocalOnBackPressedDispatcherOwner` | activity-compose | ⬜ |  |  |
+| `LocalOnBackPressedDispatcherOwner` | activity-compose | ✅ | #73 |  |
 | `LookaheadScope` | ui | ⬜ |  |  |
 | `LoremIpsum` | ui-tooling-preview | ⬜ |  |  |
 | `ManagedActivityResultLauncher` | activity-compose | ⬜ |  |  |
@@ -536,7 +536,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `MinSizeScope` | foundation | ⬜ |  | Experimental |
 | `ModalBottomSheetDefaults` | material3 | ⬜ |  | Experimental |
 | `ModalBottomSheetProperties` | material3 | ⬜ |  | Experimental |
-| `ModalWideNavigationRailProperties` | material3 | ⬜ |  |  |
+| `ModalWideNavigationRailProperties` | material3 | 🟠 | #73 | No `securePolicy` |
 | `Modifier` | ui | ✅ | |  |
 | `ModifierInfo` | ui | ⬜ |  |  |
 | `ModifierLocal` | ui | ⬜ |  |  |
@@ -559,19 +559,19 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `MutableTransform` | animation | ⬜ |  |  |
 | `MutableTransitionState` | animation-core | ⬜ |  |  |
 | `MutableWindowInsets` | foundation-layout | ⬜ |  | Experimental |
-| `MutatePriority` | foundation | ⬜ |  |  |
-| `MutatorMutex` | foundation | ⬜ |  |  |
+| `MutatePriority` | foundation | ✅ |  |  |
+| `MutatorMutex` | foundation | ✅ |  |  |
 | `NavBackStackEntryInfo` | navigation-compose | ⬜ |  |  |
-| `NavigationBarDefaults` | material3 | ⬜ |  |  |
-| `NavigationBarItemColors` | material3 | ⬜ |  |  |
-| `NavigationBarItemDefaults` | material3 | ⬜ |  |  |
-| `NavigationDrawerItemColors` | material3 | ⬜ |  |  |
-| `NavigationDrawerItemDefaults` | material3 | ⬜ |  |  |
-| `NavigationItemColors` | material3 | ⬜ |  |  |
-| `NavigationItemIconPosition` | material3 | ⬜ |  |  |
-| `NavigationRailDefaults` | material3 | ⬜ |  |  |
-| `NavigationRailItemColors` | material3 | ⬜ |  |  |
-| `NavigationRailItemDefaults` | material3 | ⬜ |  |  |
+| `NavigationBarDefaults` | material3 | ✅ | #73 |  |
+| `NavigationBarItemColors` | material3 | ✅ | #73 |  |
+| `NavigationBarItemDefaults` | material3 | ✅ | #73 |  |
+| `NavigationDrawerItemColors` | material3 | ✅ | #73 |  |
+| `NavigationDrawerItemDefaults` | material3 | ✅ | #73 |  |
+| `NavigationItemColors` | material3 | ✅ | #73 |  |
+| `NavigationItemIconPosition` | material3 | ✅ | #73 |  |
+| `NavigationRailDefaults` | material3 | ✅ | #73 |  |
+| `NavigationRailItemColors` | material3 | ✅ | #73 |  |
+| `NavigationRailItemDefaults` | material3 | ✅ | #73 |  |
 | `NestedPrefetchScope` | foundation | ⬜ |  | Experimental |
 | `NestedScrollConnection` | ui | ⬜ |  |  |
 | `NestedScrollDispatcher` | ui | ⬜ |  |  |
@@ -581,13 +581,13 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `NestedStyleProviderStyleScope` | foundation | ⬜ |  | Experimental |
 | `NonInteractiveScrollbarDefaults` | material3 | ⬜ |  |  |
 | `ObserverModifierNode` | ui | ⬜ |  |  |
-| `Offset` | ui-geometry | ⬜ |  |  |
+| `Offset` | ui-geometry | ✅ |  |  |
 | `OffsetEffect` | ui-graphics | ⬜ |  |  |
 | `OffsetMapping` | ui-text | ⬜ |  | Deprecated |
 | `OnGloballyPositionedModifier` | ui | ⬜ |  |  |
 | `OnPlacedModifier` | ui | ⬜ |  |  |
 | `OnRemeasuredModifier` | ui | ⬜ |  |  |
-| `Orientation` | foundation | ⬜ |  |  |
+| `Orientation` | foundation | ✅ |  |  |
 | `Outline` | ui-graphics | ⬜ |  |  |
 | `OutlinedTextFieldDefaults` | material3 | ⬜ |  |  |
 | `OutlinedToggleButtonDefaults` | material3 | ⬜ |  |  |
@@ -637,21 +637,21 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `PlatformTextInputSessionScope` | ui | ⬜ |  |  |
 | `PlatformTextStyle` | ui-text | ⬜ |  |  |
 | `PlatformTransferableContent` | foundation | ⬜ |  | Experimental |
-| `PointerButtons` | ui | ⬜ |  |  |
-| `PointerEvent` | ui | ⬜ |  |  |
-| `PointerEventPass` | ui | ⬜ |  |  |
-| `PointerEventTimeoutCancellationException` | ui | ⬜ |  |  |
-| `PointerEventType` | ui | ⬜ |  |  |
+| `PointerButtons` | ui | ✅ |  |  |
+| `PointerEvent` | ui | ✅ |  | Touch only: no buttons or keyboard modifiers |
+| `PointerEventPass` | ui | ✅ |  |  |
+| `PointerEventTimeoutCancellationException` | ui | ✅ |  |  |
+| `PointerEventType` | ui | ✅ |  | Press, Release and Move; Enter, Exit and Scroll never occur on the touch screen |
 | `PointerIcon` | ui | ⬜ |  |  |
-| `PointerId` | ui | ⬜ |  |  |
-| `PointerInputChange` | ui | ⬜ |  |  |
-| `PointerInputEventHandler` | ui | ⬜ |  |  |
+| `PointerId` | ui | ✅ |  |  |
+| `PointerInputChange` | ui | ✅ |  | No historical samples (each host sample is an event) |
+| `PointerInputEventHandler` | ui | ✅ |  |  |
 | `PointerInputFilter` | ui | ⬜ |  |  |
 | `PointerInputModifier` | ui | ⬜ |  |  |
 | `PointerInputModifierNode` | ui | ⬜ |  |  |
-| `PointerInputScope` | ui | ⬜ |  |  |
-| `PointerKeyboardModifiers` | ui | ⬜ |  |  |
-| `PointerType` | ui | ⬜ |  |  |
+| `PointerInputScope` | ui | ✅ |  |  |
+| `PointerKeyboardModifiers` | ui | ✅ |  |  |
+| `PointerType` | ui | ✅ |  | Always Touch |
 | `PointMode` | ui-graphics | ⬜ |  |  |
 | `PolygonShape` | foundation | ⬜ |  |  |
 | `PolygonShapeGeometry` | foundation | ⬜ |  |  |
@@ -663,8 +663,8 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `PrefetchRequest` | foundation | ⬜ |  | Deprecated; Experimental |
 | `PrefetchRequestScope` | foundation | ⬜ |  | Deprecated; Experimental |
 | `PrefetchScheduler` | foundation | ⬜ |  | Deprecated; Experimental |
-| `PressGestureScope` | foundation | ⬜ |  |  |
-| `PressInteraction` | foundation | ⬜ |  |  |
+| `PressGestureScope` | foundation | ✅ |  |  |
+| `PressInteraction` | foundation | ✅ |  |  |
 | `Preview` | ui-tooling-preview | ⬜ |  |  |
 | `PreviewDynamicColors` | ui-tooling-preview | ⬜ |  |  |
 | `PreviewFontScale` | ui-tooling-preview | ⬜ |  |  |
@@ -685,7 +685,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `RadioButtonDefaults` | material3 | ⬜ |  |  |
 | `RangeSliderState` | material3 | ⬜ |  |  |
 | `ReceiveContentListener` | foundation | ⬜ |  | Experimental |
-| `Rect` | ui-geometry | ⬜ |  |  |
+| `Rect` | ui-geometry | 🟠 |  | Basic members only |
 | `RectRulers` | ui | ⬜ |  |  |
 | `Ref` | ui | ⬜ |  |  |
 | `RelativeLayoutBounds` | ui | ⬜ |  |  |
@@ -701,8 +701,8 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `ResourceResolutionException` | ui | ⬜ |  |  |
 | `Rgb` | ui-graphics | ⬜ |  |  |
 | `RichTooltipColors` | material3 | ⬜ |  | Experimental |
-| `RippleConfiguration` | material3 | ⬜ |  |  |
-| `RippleDefaults` | material3 | ⬜ |  |  |
+| `RippleConfiguration` | material3 | ✅ |  |  |
+| `RippleDefaults` | material3 | ✅ |  |  |
 | `RippleThemeConfiguration` | material3 | ⬜ |  |  |
 | `Role` | ui | ⬜ |  |  |
 | `RootForTest` | ui | ⬜ |  |  |
@@ -721,14 +721,14 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `ScrimDefaults` | material3 | ⬜ |  |  |
 | `Scroll2DScope` | foundation | ⬜ |  |  |
 | `Scrollable2DState` | foundation | ⬜ |  |  |
-| `ScrollableDefaults` | foundation | ⬜ |  |  |
-| `ScrollableState` | foundation | ⬜ |  |  |
+| `ScrollableDefaults` | foundation | 🟠 |  | `flingBehavior()` only |
+| `ScrollableState` | foundation | ✅ |  |  |
 | `ScrollAxisRange` | ui | ⬜ |  |  |
 | `ScrollFieldColors` | material3 | ⬜ |  |  |
 | `ScrollFieldDefaults` | material3 | ⬜ |  |  |
 | `ScrollFieldState` | material3 | ⬜ |  |  |
 | `ScrollIndicatorState` | foundation | ⬜ |  |  |
-| `ScrollScope` | foundation | ⬜ |  |  |
+| `ScrollScope` | foundation | ✅ |  |  |
 | `ScrollState` | foundation | ⬜ |  |  |
 | `SearchBarColors` | material3 | ⬜ |  |  |
 | `SearchBarDefaults` | material3 | ⬜ |  |  |
@@ -768,11 +768,11 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `SharedTransitionScope` | animation | ⬜ |  |  |
 | `SheetState` | material3 | ⬜ |  | Experimental |
 | `SheetValue` | material3 | ⬜ |  | Experimental |
-| `ShortNavigationBarArrangement` | material3 | ⬜ |  |  |
-| `ShortNavigationBarDefaults` | material3 | ⬜ |  |  |
-| `ShortNavigationBarItemDefaults` | material3 | ⬜ |  |  |
+| `ShortNavigationBarArrangement` | material3 | ✅ | #73 |  |
+| `ShortNavigationBarDefaults` | material3 | ✅ | #73 |  |
+| `ShortNavigationBarItemDefaults` | material3 | ✅ | #73 |  |
 | `SingleChoiceSegmentedButtonRowScope` | material3 | ⬜ |  |  |
-| `Size` | ui-geometry | ⬜ |  |  |
+| `Size` | ui-geometry | ✅ |  |  |
 | `SizeScope` | foundation | ⬜ |  | Experimental |
 | `SlideConfig` | animation | ⬜ |  |  |
 | `SliderColors` | material3 | ⬜ |  |  |
@@ -830,9 +830,9 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `SwitchColors` | material3 | ⬜ |  |  |
 | `SwitchDefaults` | material3 | ⬜ |  |  |
 | `SystemFontFamily` | ui-text | ⬜ |  |  |
-| `TabIndicatorScope` | material3 | ⬜ |  |  |
-| `TabPosition` | material3 | ⬜ |  |  |
-| `TabRowDefaults` | material3 | ⬜ |  |  |
+| `TabIndicatorScope` | material3 | 🟠 | #73 | No `tabIndicatorLayout` (needs custom layout) |
+| `TabPosition` | material3 | 🟠 | #73 | Positions given to deprecated rows' indicator lambdas are estimates |
+| `TabRowDefaults` | material3 | ✅ | #73 |  |
 | `TargetedFlingBehavior` | foundation | ⬜ |  |  |
 | `TaskDispatchers` | ui | ⬜ |  |  |
 | `TextAlign` | ui-text | ✅ | |  |
@@ -909,10 +909,10 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `TooltipAnchorPosition` | material3 | ⬜ |  | Experimental |
 | `TooltipDefaults` | material3 | ⬜ |  | Experimental |
 | `TooltipScope` | material3 | ⬜ |  | Experimental |
-| `TopAppBarColors` | material3 | ⬜ |  |  |
-| `TopAppBarDefaults` | material3 | ⬜ |  |  |
-| `TopAppBarScrollBehavior` | material3 | ⬜ |  |  |
-| `TopAppBarState` | material3 | ⬜ |  |  |
+| `TopAppBarColors` | material3 | ✅ | #73 |  |
+| `TopAppBarDefaults` | material3 | 🟠 | #73 | Scroll behaviors follow nested scrolling from `Modifier.scrollable`/`draggable` content; `verticalScroll` and lazy lists aren't implemented yet |
+| `TopAppBarScrollBehavior` | material3 | 🟠 | #73 | Scroll behaviors follow nested scrolling from `Modifier.scrollable`/`draggable` content; `verticalScroll` and lazy lists aren't implemented yet |
+| `TopAppBarState` | material3 | ✅ | #73 |  |
 | `TouchBoundsExpansion` | ui | ⬜ |  |  |
 | `TrackedRange` | foundation | ⬜ |  |  |
 | `TransferableContent` | foundation | ⬜ |  | Experimental |
@@ -958,9 +958,9 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `VectorPath` | ui | ⬜ |  |  |
 | `VectorProperty` | ui | ⬜ |  |  |
 | `VeilConfig` | animation | ⬜ |  |  |
-| `Velocity` | ui-unit | ⬜ |  |  |
-| `VelocityTracker` | ui | ⬜ |  |  |
-| `VelocityTracker1D` | ui | ⬜ |  |  |
+| `Velocity` | ui-unit | ✅ |  |  |
+| `VelocityTracker` | ui | ✅ |  | Least-squares (Lsq2) over the last 100 ms, as Compose's default |
+| `VelocityTracker1D` | ui | ✅ |  |  |
 | `VerbatimTtsAnnotation` | ui-text | ⬜ |  |  |
 | `VertexMode` | ui-graphics | ⬜ |  |  |
 | `VerticalAlignmentLine` | ui | ⬜ |  |  |
@@ -968,7 +968,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `VerticalRuler` | ui | ⬜ |  |  |
 | `Vertices` | ui-graphics | ⬜ |  |  |
 | `ViewCompositionStrategy` | ui | ⬜ |  |  |
-| `ViewConfiguration` | ui | ⬜ |  |  |
+| `ViewConfiguration` | ui | ✅ |  | Android defaults: 8 dp touch slop, 400 ms long press, 300 ms double tap, 8000 dp/s fling |
 | `ViewRootForInspector` | ui | ⬜ |  |  |
 | `ViewRootForTest` | ui | ⬜ |  |  |
 | `VisualTransformation` | ui-text | ⬜ |  | Deprecated |
@@ -976,11 +976,11 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `Wallpapers` | ui-tooling-preview | ⬜ |  |  |
 | `WavyProgressIndicatorDefaults` | material3 | ⬜ |  |  |
 | `WhitePoint` | ui-graphics | ⬜ |  |  |
-| `WideNavigationRailColors` | material3 | ⬜ |  |  |
-| `WideNavigationRailDefaults` | material3 | ⬜ |  |  |
-| `WideNavigationRailItemDefaults` | material3 | ⬜ |  |  |
-| `WideNavigationRailState` | material3 | ⬜ |  |  |
-| `WideNavigationRailValue` | material3 | ⬜ |  |  |
+| `WideNavigationRailColors` | material3 | ✅ | #73 |  |
+| `WideNavigationRailDefaults` | material3 | ✅ | #73 |  |
+| `WideNavigationRailItemDefaults` | material3 | 🟠 | #73 | `indicatorPadding` returns one of its two ends |
+| `WideNavigationRailState` | material3 | ✅ | #73 |  |
+| `WideNavigationRailValue` | material3 | ✅ | #73 |  |
 | `WindowInfo` | ui | ⬜ |  |  |
 | `WindowInsets` | foundation-layout | ⬜ |  |  |
 | `WindowInsetsAnimation` | ui | ⬜ |  |  |

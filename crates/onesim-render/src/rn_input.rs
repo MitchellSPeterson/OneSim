@@ -161,6 +161,7 @@ pub fn effect_messages(e: Effect) -> Vec<HostMessage> {
         Effect::TextInput { field, version, text } => vec![HostMessage::TextInput { field, version, text }],
         Effect::TextClick { id, version, offset } => vec![HostMessage::TextClick { id, version, offset }],
         Effect::Gesture(touches) => touches.into_iter().map(HostMessage::Gesture).collect(),
+        Effect::Back(events) => events.into_iter().map(HostMessage::Back).collect(),
         Effect::None | Effect::Redraw => vec![],
     }
 }

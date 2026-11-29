@@ -349,12 +349,13 @@ async function main() {
     else pendingDragMoves = [];
     drag = null;
     const [x, y] = toPoints(e);
-    if (wasScroll) act(() => sim.drag("end", x, y, e.timeStamp));
-    else if (e.type === "pointerup") act(() => sim.pointer("up", x, y));
-    else if (composeLinks) act(() => sim.pointer("cancel", x, y));
+    if (e.type !== "pointerup" && !rn) act(() => sim.drag("cancel", x, y, e.timeStamp));
+    else if (wasScroll) act(() => sim.drag("end", x, y, e.timeStamp));
+    else if (e.type === "pointerup") act(() => sim.pointer("up", x, y)); // a cancelled touch is no tap
   };
   stage.addEventListener("pointerup", lift);
   stage.addEventListener("pointercancel", lift);
+  stage.addEventListener("lostpointercapture", lift);
   stage.addEventListener("pointerleave", () => {
     if (composeLinks) act(() => sim.pointer("hover", -1, -1));
   });
@@ -375,6 +376,11 @@ async function main() {
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    // Escape is Android's back key (as in the emulator); other apps ignore it.
+    if (e.key === "Escape" && !sim.linkFocused && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      try { act(() => sim.key("back")); e.preventDefault(); } catch { /* not an Android app */ }
+      return;
+    }
     if (composeLinks && e.target === stage && !sim.focused) {
       const keys = { Tab: e.shiftKey ? "shift_tab" : "tab", Enter: "enter", Escape: "escape", " ": "space" };
       const key = keys[e.key];

@@ -458,6 +458,9 @@ pub struct Node {
     pub value: Option<String>,
     /// Slider: (min, max, thumb width); a tap or drag at x sets the value through `field`.
     pub range: Option<(f64, f64, f64)>,
+    pub(crate) slider_editing: bool,
+    pub(crate) slider_drag_only: bool,
+    pub(crate) slider_rtl: bool,
     pub focused: bool,
     pub disabled: bool,
     /// Caret x offset inside bounds (focused text field).
@@ -530,6 +533,9 @@ impl Node {
             secure: false,
             value: None,
             range: None,
+            slider_editing: false,
+            slider_drag_only: false,
+            slider_rtl: false,
             focused: false,
             disabled: false,
             caret: None,
@@ -603,6 +609,11 @@ impl Scene {
     }
 
     /// Topmost node with an action (or RN tag) under the point (points, respecting clips).
+    /// Whether this is an Android app's window: edge swipes and the back key are system back (protocol section X).
+    pub fn has_system_back(&self) -> bool {
+        self.nodes.iter().any(|n| n.kind == crate::interaction::SYSTEM_BACK)
+    }
+
     pub fn hit_test(&self, x: f64, y: f64) -> Option<usize> {
         self.hit_where(x, y, |n| n.action.is_some() || n.tag.is_some() || n.field.is_some() || n.role == Role::Key
             || n.compose_text.as_ref().zip(n.text.as_ref()).is_some_and(|(layout, text)| {
@@ -711,6 +722,11 @@ impl Scene {
             p = self.nodes[i].parent;
         }
         out
+    }
+
+    /// Whether a finger landing at (x, y) goes to gesture views (no control above the innermost one takes it).
+    pub fn gesture_touch_at(&self, x: f64, y: f64) -> bool {
+        self.gesture_targets(x, y).first().is_some_and(|&inner| !self.hit_test(x, y).is_some_and(|c| c > inner))
     }
 
     /// Custom SwiftUI shape nodes whose laid-out size differs from the size the guest last evaluated `path(in:)` for.

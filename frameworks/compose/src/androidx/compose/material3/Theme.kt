@@ -157,6 +157,7 @@ fun MaterialTheme(
         LocalShapes provides shapes,
         LocalTypography provides typography,
         LocalTextSelectionColors provides TextSelectionColors(colorScheme.primary, colorScheme.primary.copy(alpha = 0.4f)),
+        androidx.compose.foundation.LocalIndication provides ripple(),
     ) {
         ProvideTextStyle(typography.bodyLarge, content)
     }

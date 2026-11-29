@@ -133,6 +133,8 @@ extern "C" {
     fn on_text_click(id: f64, offset: u32);
     fn on_text_layouts(ptr: *const u8, len: usize);
     fn on_selection_output(kind: u32, ptr: *const u8, len: usize);
+    /// One `gesture` message (protocol section L) as JSON.
+    pub(crate) fn on_gesture(ptr: *const u8, len: usize);
 }
 
 pub(crate) fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
@@ -472,7 +474,23 @@ pub(crate) fn dispatch(e: Effect) -> i32 {
                 }
             }
             #[cfg(all(target_family = "wasm", feature = "js-guest"))]
-            let _ = touches;
+            for t in touches {
+                if let Ok(json) = serde_json::to_string(&HostMessage::Gesture(t)) {
+                    unsafe { on_gesture(json.as_ptr(), json.len()) };
+                }
+            }
+        }
+        // Android system back (section X): the Kotlin/Wasm guest takes it on the gesture channel (its `type` tells).
+        Effect::Back(events) => {
+            with(|s| s.stale = true);
+            #[cfg(all(target_family = "wasm", feature = "js-guest"))]
+            for e in events {
+                if let Ok(json) = serde_json::to_string(&HostMessage::Back(e)) {
+                    unsafe { on_gesture(json.as_ptr(), json.len()) };
+                }
+            }
+            #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
+            drop(events);
         }
     }
     // The callback re-submits only if the guest state changed; focus/shift may have.

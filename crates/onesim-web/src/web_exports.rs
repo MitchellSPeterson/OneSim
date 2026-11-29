@@ -190,8 +190,10 @@ pub extern "C" fn simcore_web_pointer(kind: i32, x: f64, y: f64) -> i32 {
     let kind = match kind {
         0 => PointerKind::Down,
         1 => PointerKind::Up,
-        3 => PointerKind::Hover,
-        4 => PointerKind::Cancel,
+        3 => PointerKind::DoubleClick,
+        4 => PointerKind::LongPress,
+        5 => PointerKind::Hover,
+        6 => PointerKind::Cancel,
         _ => PointerKind::Click,
     };
     rn_pointer(PointerEvent::new(kind, x, y)).unwrap_or_else(|| {
@@ -213,12 +215,13 @@ pub extern "C" fn simcore_web_scroll(x: f64, y: f64, dx: f64, dy: f64) -> i32 {
 }
 
 /// Touch drag (finger scrolling). phase: 0 begin (at the touch-down point), 1 move, 2 end (lift),
-/// 3 coalesced move (updates drag state without rebuilding the scene unless a non-Redraw effect fires).
+/// 3 coalesced move (defers scene rebuild), 4 cancel (lost pointer capture).
 /// x, y in points; `t` is the event time in ms. Returns 1 if the frame changed. After an end,
 /// call `simcore_web_tick` every frame while it returns 1 (momentum, bounce).
 #[no_mangle]
 pub extern "C" fn simcore_web_drag(phase: i32, x: f64, y: f64, t: f64) -> i32 {
     let coalesced = phase == 3;
+    let cancelled = phase == 4;
     let phase = match phase {
         0 => DragPhase::Begin,
         1 | 3 => DragPhase::Move,
@@ -228,7 +231,9 @@ pub extern "C" fn simcore_web_drag(phase: i32, x: f64, y: f64, t: f64) -> i32 {
         return if coalesced { deliver_coalesced(out) } else { deliver(out) };
     }
     sync_guest_clock();
-    let e = with(|s| s.scene.as_ref().map(|sc| s.inter.drag(sc, phase, x, y, t)));
+    let e = with(|s| s.scene.as_ref().map(|sc| {
+        if cancelled { s.inter.cancel_touches(sc) } else { s.inter.drag(sc, phase, x, y, t) }
+    }));
     if coalesced {
         return match e {
             Some(Effect::None) | None => 0,
@@ -310,7 +315,7 @@ pub extern "C" fn simcore_web_tick(dt_ms: f64) -> i32 {
 
 /// Keyboard input for the focused field; the payload is `len` UTF-8 bytes in the scratch buffer.
 /// kind 0: text to append (programmatic, like native `--type`: shift untouched); kind 1: key name
-/// (`backspace` or `enter`); kind 2: text typed by a person on a physical keyboard (shift then
+/// (`backspace`, `enter`, or `back` for Android system back); kind 2: text typed by a person on a physical keyboard (shift then
 /// follows iOS auto-capitalization, as when tapping keys). Returns 1 if applied,
 /// 0 if ignored, -1 if no field is focused.
 #[no_mangle]
@@ -318,7 +323,7 @@ pub extern "C" fn simcore_web_key(kind: i32, len: usize) -> i32 {
     let payload = with(|s| String::from_utf8_lossy(&s.buf[..len.min(s.buf.len())]).into_owned());
     let ev = match (kind, payload.as_str()) {
         (0 | 2, _) => KeyboardEvent::Text { text: payload },
-        (1, "backspace" | "enter") => KeyboardEvent::Key { key: payload },
+        (1, "backspace" | "enter" | "back") => KeyboardEvent::Key { key: payload },
         (1, "copy" | "select_all" | "tab" | "shift_tab" | "space" | "escape") if cfg!(feature = "js-guest") => {
             KeyboardEvent::Key { key: payload }
         }

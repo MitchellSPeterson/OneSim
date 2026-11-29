@@ -78,19 +78,17 @@ interface Density {
     val density: Float
     val fontScale: Float get() = 1f
     fun Dp.toPx(): Float = value * density
+    fun Dp.roundToPx(): Int = toPx().let { if (it.isInfinite()) Int.MAX_VALUE else kotlin.math.round(it).toInt() }
+    fun Dp.toSp(): TextUnit = (value / fontScale).sp
     fun TextUnit.toDp(): Dp = Dp(value * fontScale)
     fun TextUnit.toPx(): Float = toDp().toPx()
-}
-
-fun Density(density: Float, fontScale: Float = 1f): Density = DensityValue(density, fontScale)
-
-private data class DensityValue(
-    override val density: Float,
-    override val fontScale: Float,
-) : Density
-
-data class IntSize(val width: Int, val height: Int) {
-    companion object { val Zero = IntSize(0, 0) }
+    fun TextUnit.roundToPx(): Int = toDp().roundToPx()
+    fun Int.toDp(): Dp = Dp(this / density)
+    fun Float.toDp(): Dp = Dp(this / density)
+    fun Int.toSp(): TextUnit = (this / (density * fontScale)).sp
+    fun Float.toSp(): TextUnit = (this / (density * fontScale)).sp
+    fun DpSize.toSize(): androidx.compose.ui.geometry.Size = androidx.compose.ui.geometry.Size(width.toPx(), height.toPx())
+    fun androidx.compose.ui.geometry.Size.toDpSize(): DpSize = DpSize(width.toDp(), height.toDp())
 }
 
 enum class LayoutDirection { Ltr, Rtl }
@@ -106,3 +104,7 @@ data class Constraints(
     val isZero: Boolean get() = maxWidth == 0 || maxHeight == 0
     companion object { const val Infinity = Int.MAX_VALUE }
 }
+
+fun Density(density: Float, fontScale: Float = 1f): Density = DensityImpl(density, fontScale)
+
+private data class DensityImpl(override val density: Float, override val fontScale: Float) : Density

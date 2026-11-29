@@ -102,6 +102,7 @@ check_swiftui() {
 check_compose() {
   step compose_counter
   step bash frameworks/compose/tests/text_wire_test.sh
+  step frameworks/compose/tests/wire_test.sh
   if ! fast; then
     need_pillow
     step scripts/compare-android.sh
@@ -110,7 +111,7 @@ check_compose() {
 
 check_expo() {
   need_pillow
-  step node --test frameworks/react-native/guest/bundle-patches.test.mjs # no deps: bundle source patches
+  step node --test frameworks/react-native/guest/*.test.mjs
   if fast; then
     need_npm expo-showcase
     SIMCORE_ONLY=expo SIMCORE_SMOKE=1 step scripts/compare-ios.sh

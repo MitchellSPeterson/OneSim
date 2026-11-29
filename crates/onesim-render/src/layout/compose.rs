@@ -11,7 +11,7 @@ use crate::compose_text::{self, ComposeText};
 use crate::scene::{Color, Node, Rect, Role, Scene, ScrollInfo, Shadow, TextRun};
 use crate::text::{android_glyph_size, ComposeOverflow, FontSpec, Fonts, Span, TextAlign};
 use serde_json::Value;
-use onesim_protocol::{Appearance, ViewKind, ViewNode};
+use onesim_protocol::{Appearance, GestureMod, ViewKind, ViewNode};
 use std::collections::BTreeSet;
 
 const INF: f64 = f64::INFINITY;
@@ -26,7 +26,7 @@ pub fn measure_text(request: onesim_protocol::ComposeMeasureText, fonts: &mut Fo
     let logical = |pixels| if pixels == i32::MAX { INF } else { f64::from(pixels) / f64::from(density) };
     let c = C { min_w: logical(min_w), max_w: logical(max_w), min_h: logical(min_h), max_h: logical(max_h) };
     fonts.register_compose_fonts(&request.fonts);
-    let mut cx = Cx { fonts, notes: BTreeSet::new(), density, params: None };
+    let mut cx = Cx { fonts, notes: BTreeSet::new(), density, params: None, tabs: vec![] };
     let mut props = request.props;
     props.as_object_mut()?.insert("textLayout".into(), Value::from(1));
     let node = ViewNode {
@@ -148,7 +148,11 @@ enum Deco {
     Clip(Shape),
     Shadow(f64, Shape),
     Alpha(f32),
-    Click { action: Option<u64>, role: Role, label: Option<String> },
+    Click { action: Option<u64>, role: Role, label: Option<String>, gesture: Option<GestureMod> },
+    /// Pointer input the guest handles (`pointerInput`, `draggable`, `scrollable`, ...): touches go to it by key.
+    Gesture(GestureMod),
+    /// An indication (ripple) drawn over the content.
+    Ripple(Ripple),
     Text(TextRun, Option<Box<ComposeText>>),
     Control(Box<Node>),
     Embedded(Embedded),
@@ -156,6 +160,60 @@ enum Deco {
     Core(&'static str),
     SelectionContainer,
     Bullet(Box<crate::text::TextBullet>, Color, f32),
+}
+
+/// Ripple and state layer of an indication, drawn after the content it wraps (protocol section K). The guest sends
+/// animation progress; the geometry follows the layer's bounds, as Material's `RippleAnimation` does.
+#[derive(Debug, Clone, PartialEq)]
+struct Ripple {
+    color: Color,
+    /// Clipped to the layer's bounds (bounded ripple) or not.
+    bounded: bool,
+    /// State layer opacity (hover, focus, drag), over the whole layer (bounded) or a `radius` circle (unbounded).
+    layer: f32,
+    /// Explicit radius (dp).
+    radius: Option<f64>,
+    ripples: Vec<RippleCircle>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct RippleCircle {
+    /// Press point (dp, relative to the layer); `None` = the centre.
+    origin: Option<(f64, f64)>,
+    /// Progress 0...1 of the radius (eased) and of the centre's move from the press point to the middle.
+    radius: f64,
+    center: f64,
+    alpha: f32,
+}
+
+impl Ripple {
+    fn parse(v: &Value) -> Ripple {
+        let circles = v.get("ripples").and_then(Value::as_array).map(|a| {
+            a.iter().map(|c| RippleCircle {
+                origin: c.get("origin").and_then(Value::as_array).and_then(|o| Some((o.first()?.as_f64()?, o.get(1)?.as_f64()?))),
+                radius: f(c, "radius").unwrap_or(0.0).clamp(0.0, 1.0),
+                center: f(c, "center").unwrap_or(0.0).clamp(0.0, 1.0),
+                alpha: f(c, "alpha").unwrap_or(0.0).clamp(0.0, 1.0) as f32,
+            }).collect()
+        });
+        Ripple {
+            color: color(v.get("color")).unwrap_or(Color::rgba(0.0, 0.0, 0.0, 1.0)),
+            bounded: v.get("bounded").and_then(Value::as_bool).unwrap_or(true),
+            layer: f(v, "layer").unwrap_or(0.0).clamp(0.0, 1.0) as f32,
+            radius: f(v, "radius").filter(|r| r.is_finite() && *r >= 0.0),
+            ripples: circles.unwrap_or_default(),
+        }
+    }
+
+    /// Final radius in a `w` x `h` layer: explicit, or covering it (bounded: 10 dp past the corners).
+    fn target_radius(&self, w: f64, h: f64) -> f64 {
+        let covering = w.hypot(h) / 2.0;
+        self.radius.unwrap_or(if self.bounded { covering + 10.0 } else { covering })
+    }
+}
+
+fn gesture_mod(v: &Value) -> Option<GestureMod> {
+    serde_json::from_value::<GestureMod>(v.clone()).ok().filter(|g| !g.key.is_empty())
 }
 
 /// A measured and placed layer: one modifier or the component itself; children are relative to it.
@@ -180,7 +238,20 @@ struct Cx<'a> {
     /// Device px per dp.
     density: f32,
     params: Option<&'a SceneParams<'a>>,
+    /// Tab positions of the `TabRow`s being laid out (innermost last), read by `tabIndicator` modifiers.
+    tabs: Vec<Vec<TabPos>>,
 }
+
+/// One tab of a `TabRow` (Material `TabPosition`): left edge and width in the row, and its content's width.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TabPos {
+    left: f64,
+    width: f64,
+    content: f64,
+}
+
+/// Material's `HorizontalTextPadding` on each side of a tab's text.
+const TAB_TEXT_PADDING: f64 = 16.0;
 
 fn color(v: Option<&Value>) -> Option<Color> {
     let a = v?.as_array()?;
@@ -363,6 +434,28 @@ impl Cx<'_> {
             let (w, h) = (inner.w.max(min), inner.h.max(min));
             return Laid { id: make_id(), w, h, deco: Deco::None, kids: vec![(self.bias(w, inner.w, 0.0), self.bias(h, inner.h, 0.0), inner)] };
         }
+        if let Some(t) = m.get("tabIndicator") {
+            // `tabIndicatorOffset`: inside a TabRow's indicator, the wrapped content takes the selected tab's (or its
+            // content's) width at its place in the row, sliding from where the previous selection was.
+            let Some(tabs) = self.tabs.last().filter(|t| !t.is_empty()).cloned() else { return next(self, c) };
+            let content = t.get("match").and_then(Value::as_str) == Some("content");
+            let at = |i: f64| -> (f64, f64) {
+                let i = (i.max(0.0) as usize).min(tabs.len() - 1);
+                let p = tabs[i];
+                if content { (p.left + (p.width - p.content) / 2.0, p.content) } else { (p.left, p.width) }
+            };
+            let lerp = |a: (f64, f64), b: (f64, f64), f: f64| (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f);
+            let to = at(f(t, "index").unwrap_or(0.0));
+            let from = t.get("from").and_then(Value::as_array).map_or(to, |a| {
+                let n = |k: usize| a.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+                lerp(at(n(0)), at(n(1)), n(2))
+            });
+            let (x, w) = lerp(from, to, f(t, "progress").unwrap_or(1.0).clamp(-1.0, 2.0));
+            let (x, w) = (self.px(x), self.px(w.max(0.0)));
+            let inner = next(self, C { min_w: w, max_w: w, min_h: 0.0, max_h: c.max_h });
+            let row_w = if c.max_w.is_finite() { c.max_w } else { x + w };
+            return Laid { id: make_id(), w: row_w.max(c.min_w), h: inner.h.max(c.min_h), deco: Deco::None, kids: vec![(x, 0.0, inner)] };
+        }
         if m.get("weight").is_some() || m.get("align").is_some() {
             return next(self, c); // parent data, read by the parent
         }
@@ -389,7 +482,16 @@ impl Cx<'_> {
                 _ => Role::Button,
             };
             let action = k.get("action").and_then(Value::as_u64).filter(|_| enabled);
-            Deco::Click { action, role, label: k.get("label").and_then(Value::as_str).map(str::to_owned) }
+            let gesture = k.get("key").and_then(Value::as_str).filter(|_| enabled)
+                .map(|key| GestureMod { key: key.to_owned(), pans: false, axis: None });
+            Deco::Click { action, role, label: k.get("label").and_then(Value::as_str).map(str::to_owned), gesture }
+        } else if let Some(g) = m.get("gesture") {
+            match gesture_mod(g) {
+                Some(g) => Deco::Gesture(g),
+                None => Deco::None,
+            }
+        } else if let Some(r) = m.get("ripple") {
+            Deco::Ripple(Ripple::parse(r))
         } else {
             let key = m.as_object().and_then(|o| o.keys().next().cloned()).unwrap_or_default();
             self.notes.insert(format!("unsupported_modifier: {key}"));
@@ -417,6 +519,7 @@ impl Cx<'_> {
             "Column" => self.linear(n, props, children, c, true),
             "Row" => self.linear(n, props, children, c, false),
             "Box" => self.boxed(n, props, children, c),
+            "TabRow" => self.tab_row(n, props, children, c),
             other => {
                 self.notes.insert(format!("unsupported_component: {other}"));
                 self.boxed(n, props, children, c)
@@ -713,6 +816,94 @@ impl Cx<'_> {
         Laid { id: n.id.clone(), w, h, deco: Deco::Text(run, interactive), kids }
     }
 
+    /// Material's tab rows (`TabRow`: the tabs, then the divider slot and the indicator slot). Fixed rows
+    /// split the width equally (`TabRowImpl`); scrollable ones give each tab its own width, at least `minTabWidth`,
+    /// between `edgePadding`s, and scroll horizontally with the selected tab centred (`ScrollableTabData`).
+    fn tab_row(&mut self, n: &ViewNode, p: &Value, children: &[ViewNode], c: C) -> Laid {
+        let count = children.len().saturating_sub(2);
+        let (tabs, slots) = children.split_at(count);
+        let (divider, indicator) = (slots.first(), slots.get(1));
+        let scrollable = p.get("scrollable").and_then(Value::as_bool) == Some(true);
+        let loose = C { min_w: 0.0, max_w: INF, min_h: 0.0, max_h: INF };
+        // A tab's content width (`maxIntrinsicWidth` less the text padding, at least 24 dp).
+        let natural: Vec<Laid> = tabs.iter().map(|t| self.measure(t, loose)).collect();
+        let content_of = |l: &Laid, cap: f64| (l.w.min(cap) - 2.0 * TAB_TEXT_PADDING).max(24.0);
+        let d = self.density as f64;
+        let width = if c.max_w.is_finite() { c.max_w } else { natural.iter().map(|l| l.w).sum::<f64>() };
+        if !scrollable {
+            // Integer division in pixels, as `tabRowWidth / tabCount`.
+            let tw = if count > 0 && d > 0.0 { ((width * d) / count as f64).floor() / d } else { 0.0 };
+            let h = tabs.iter().map(|t| self.measure(t, C { min_w: tw, max_w: tw, min_h: 0.0, max_h: INF }).h).fold(0.0, f64::max);
+            let positions: Vec<TabPos> =
+                natural.iter().enumerate().map(|(i, l)| TabPos { left: tw * i as f64, width: tw, content: content_of(l, tw) }).collect();
+            let mut kids = vec![];
+            for (i, t) in tabs.iter().enumerate() {
+                kids.push((tw * i as f64, 0.0, self.measure(t, C { min_w: tw, max_w: tw, min_h: h, max_h: h })));
+            }
+            if let Some(dv) = divider {
+                let l = self.measure(dv, C { min_w: 0.0, max_w: width, min_h: 0.0, max_h: h });
+                kids.push((0.0, h - l.h, l));
+            }
+            if let Some(ind) = indicator {
+                self.tabs.push(positions);
+                let l = self.measure(ind, C { min_w: 0.0, max_w: width, min_h: 0.0, max_h: h });
+                self.tabs.pop();
+                kids.push((0.0, h - l.h, l));
+            }
+            let (w, h) = c.size(width, h);
+            return Laid { id: n.id.clone(), w, h, deco: Deco::Core("tab_row"), kids };
+        }
+        let edge = self.px(f(p, "edgePadding").unwrap_or(52.0));
+        let min_tab = self.px(f(p, "minTabWidth").unwrap_or(90.0));
+        let h = natural.iter().map(|l| l.h).fold(0.0, f64::max);
+        let mut positions = vec![];
+        let mut row = vec![];
+        let mut left = edge;
+        for (t, l) in tabs.iter().zip(&natural) {
+            let laid = self.measure(t, C { min_w: min_tab, max_w: INF, min_h: h, max_h: h });
+            let tw = laid.w.max(min_tab);
+            positions.push(TabPos { left, width: tw, content: content_of(l, INF) });
+            row.push((left, 0.0, laid));
+            left += tw;
+        }
+        let content_w = left + edge;
+        if let Some(ind) = indicator {
+            self.tabs.push(positions.clone());
+            let l = self.measure(ind, C { min_w: 0.0, max_w: content_w, min_h: 0.0, max_h: h });
+            self.tabs.pop();
+            row.push((0.0, h - l.h, l));
+        }
+        // The scroller: `fillMaxWidth().wrapContentSize(CenterStart).horizontalScroll()`.
+        let viewport = width.min(content_w);
+        let max = (content_w - viewport).max(0.0);
+        let centred = |i: f64| -> f64 {
+            let i = (i.max(0.0) as usize).min(positions.len().saturating_sub(1));
+            positions.get(i).map_or(0.0, |t| (t.left - (viewport / 2.0 - t.width / 2.0)).clamp(0.0, max))
+        };
+        let selected = f(p, "selected").unwrap_or(0.0);
+        let scroll = p.get("scroll");
+        let target = centred(selected);
+        let animated = scroll.and_then(|s| Some((f(s, "from")?, f(s, "progress")?)))
+            .map(|(from, q)| centred(from) + (target - centred(from)) * q.clamp(0.0, 1.0));
+        // Each selection is a fresh scroll position (centred on the selected tab); a finger scroll keeps its offset.
+        let seq = scroll.and_then(|s| f(s, "seq")).unwrap_or(0.0);
+        let sid = format!("{}@{seq}", n.id);
+        let offset = self.params.and_then(|pp| pp.scroll.get(&sid)).map(|o| o.0).or(animated).unwrap_or(target).clamp(0.0, max);
+        let inner = Laid { id: format!("{}#tabs", n.id), w: content_w, h, deco: Deco::Core("row"), kids: row };
+        let mut node = Node::new(sid.clone(), "compose_scroll");
+        node.clip_radius = Some(0.0);
+        node.scroll = Some(ScrollInfo { max: (max, 0.0), offset: (offset, 0.0), vertical: false, snap: None, content: Some((content_w, h)), page: None, aligned: false });
+        let scroller = Laid { id: sid, w: viewport, h, deco: Deco::Control(Box::new(node)), kids: vec![(-offset, 0.0, inner)] };
+        let mut kids = vec![];
+        if let Some(dv) = divider {
+            let l = self.measure(dv, C { min_w: 0.0, max_w: width, min_h: 0.0, max_h: INF });
+            kids.push((0.0, h - l.h, l));
+        }
+        kids.push((0.0, 0.0, scroller));
+        let (w, h) = c.size(width, h);
+        Laid { id: n.id.clone(), w, h, deco: Deco::Core("tab_row"), kids }
+    }
+
     fn boxed(&mut self, n: &ViewNode, p: &Value, children: &[ViewNode], c: C) -> Laid {
         let (ah, av) = p.get("contentAlignment").map(pair).unwrap_or((Some(-1.0), Some(-1.0)));
         let propagate = p.get("propagateMinConstraints").and_then(Value::as_bool) == Some(true);
@@ -867,10 +1058,11 @@ fn flatten(l: Laid, x: f64, y: f64, parent: usize, opacity: f32, out: &mut Vec<N
         }
         Deco::Shadow(..) => {}
         Deco::Alpha(a) => op *= a,
-        Deco::Click { action, role, label } => {
+        Deco::Click { action, role, label, gesture } => {
             n.kind = "clickable";
             n.inspect = true;
             n.action = action;
+            n.gesture = gesture.map(Box::new);
             n.disabled = action.is_none();
             n.role = role;
             n.label = label.or_else(|| {
@@ -880,6 +1072,17 @@ fn flatten(l: Laid, x: f64, y: f64, parent: usize, opacity: f32, out: &mut Vec<N
                 }
                 (!parts.is_empty()).then(|| parts.join(" "))
             });
+        }
+        Deco::Gesture(g) => n.gesture = Some(Box::new(g)),
+        Deco::Ripple(r) => {
+            n.opacity = op;
+            let idx = out.len();
+            out.push(n);
+            for (dx, dy, k) in kids {
+                flatten(k, x + dx, y + dy, idx, op, out, modals);
+            }
+            ripple(&r, idx, op, out);
+            return;
         }
         Deco::Text(t, interactive) => {
             n.kind = "text";
@@ -956,6 +1159,56 @@ fn flatten(l: Laid, x: f64, y: f64, parent: usize, opacity: f32, out: &mut Vec<N
     }
 }
 
+/// The ripple of layer `idx`, painted after its content: an overlay clipped to the layer (bounded) holding the state
+/// layer and one circle per ripple.
+fn ripple(r: &Ripple, idx: usize, opacity: f32, out: &mut Vec<Node>) {
+    if r.layer <= 0.0 && r.ripples.iter().all(|c| c.alpha <= 0.0) {
+        return;
+    }
+    let (b, base) = (out[idx].bounds, out[idx].id.clone());
+    let mut overlay = Node::new(format!("{base}#ripple"), "ripple");
+    overlay.bounds = b;
+    overlay.parent = Some(idx);
+    overlay.inspect = false;
+    overlay.opacity = opacity;
+    if r.bounded {
+        overlay.clip_radius = Some(0.0);
+    }
+    let parent = out.len();
+    out.push(overlay);
+    let tint = |alpha: f32| Color::rgba(r.color.r, r.color.g, r.color.b, r.color.a * alpha);
+    let mut paint = |id: String, bounds: Rect, radius: f64, alpha: f32| {
+        let mut c = Node::new(id, "ripple_circle");
+        c.bounds = bounds;
+        c.radius = radius;
+        c.parent = Some(parent);
+        c.inspect = false;
+        c.opacity = opacity;
+        c.fill = Some(tint(alpha));
+        out.push(c);
+    };
+    let circle = |cx: f64, cy: f64, radius: f64| Rect { x: b.x + cx - radius, y: b.y + cy - radius, w: 2.0 * radius, h: 2.0 * radius };
+    let target = r.target_radius(b.w, b.h);
+    if r.layer > 0.0 {
+        if r.bounded {
+            paint(format!("{base}#ripple-layer"), b, 0.0, r.layer);
+        } else {
+            paint(format!("{base}#ripple-layer"), circle(b.w / 2.0, b.h / 2.0, target), target, r.layer);
+        }
+    }
+    // Material's RippleAnimation: from 30% of the larger side at the press point to `target` at the centre.
+    let start = b.w.max(b.h) * 0.3;
+    let (mx, my) = (b.w / 2.0, b.h / 2.0);
+    for (i, c) in r.ripples.iter().enumerate() {
+        let radius = start + (target - start) * c.radius;
+        let (ox, oy) = c.origin.filter(|_| r.bounded).unwrap_or((mx, my));
+        let (cx, cy) = (ox + (mx - ox) * c.center, oy + (my - oy) * c.center);
+        if radius > 0.0 && c.alpha > 0.0 {
+            paint(format!("{base}#ripple{i}"), circle(cx, cy, radius), radius, c.alpha);
+        }
+    }
+}
+
 pub(super) fn embedded(
     root: &ViewNode,
     available: (Option<f64>, Option<f64>),
@@ -966,7 +1219,7 @@ pub(super) fn embedded(
     if let ViewKind::Compose { props, .. } = &root.kind {
         fonts.register_compose_fonts(&props["fontResources"]);
     }
-    let mut cx = Cx { fonts, notes: BTreeSet::new(), density: params.device.scale as f32, params: Some(params) };
+    let mut cx = Cx { fonts, notes: BTreeSet::new(), density: params.device.scale as f32, params: Some(params), tabs: vec![] };
     let laid = cx.measure(root, C {
         min_w: 0.0, max_w: available.0.unwrap_or(INF),
         min_h: 0.0, max_h: available.1.unwrap_or(INF),
@@ -985,7 +1238,7 @@ pub fn layout(root: &ViewNode, params: &SceneParams, fonts: &mut Fonts) -> Scene
     if let ViewKind::Compose { props, .. } = &root.kind {
         fonts.register_compose_fonts(&props["fontResources"]);
     }
-    let mut cx = Cx { fonts, notes: BTreeSet::new(), density: params.device.scale as f32, params: Some(params) };
+    let mut cx = Cx { fonts, notes: BTreeSet::new(), density: params.device.scale as f32, params: Some(params), tabs: vec![] };
     let bg = if dark { 0.0 } else { 1.0 };
     let mut screen = Node::new("root", "screen");
     screen.bounds = Rect { x: 0.0, y: 0.0, w, h };
@@ -1000,6 +1253,12 @@ pub fn layout(root: &ViewNode, params: &SceneParams, fonts: &mut Fonts) -> Scene
         android_status_bar(&mut nodes, params, cx.fonts, dark);
     }
     android_nav_handle(&mut nodes, params, dark);
+    // The app's window: edge swipes and the back key are Android system back (section X). Not drawn, not hit.
+    let mut back = Node::new("system_back", crate::interaction::SYSTEM_BACK);
+    back.bounds = Rect { x: 0.0, y: 0.0, w, h };
+    back.parent = Some(0);
+    back.inspect = false;
+    nodes.push(back);
     Scene {
         size: params.viewport,
         appearance: params.appearance,
@@ -1026,12 +1285,77 @@ mod tests {
 
     fn lay_at(v: Value, c: C, density: f32) -> Laid {
         let mut fonts = Fonts::with_fallback(true);
-        let mut cx = Cx { fonts: &mut fonts, notes: BTreeSet::new(), density, params: None };
+        let mut cx = Cx { fonts: &mut fonts, notes: BTreeSet::new(), density, params: None, tabs: vec![] };
         cx.measure(&node(v), c)
     }
 
     fn sized(id: &str, w: f64, h: f64) -> Value {
         json!({"kind":"compose","id":id,"component":"Box","props":{"modifier":[{"width":w},{"height":h}]}})
+    }
+
+    /// A tab like Material's text tab: its content plus 16 dp on each side, at least 48 dp tall.
+    fn tab(id: &str, content_w: f64) -> Value {
+        json!({"kind":"compose","id":id,"component":"Box","props":{"contentAlignment":[0.0,0.0],"modifier":[{"heightIn":[48.0,null]},{"padding":[16.0,0.0,16.0,0.0]}]},
+            "children":[sized(&format!("{id}/t"), content_w, 20.0)]})
+    }
+
+    fn tab_row(props: Value, indicator: Value) -> Value {
+        json!({"kind":"compose","id":"tr","component":"TabRow","props":props,"children":[
+            tab("a", 40.0), tab("b", 40.0), tab("c", 40.0),
+            {"kind":"compose","id":"div","component":"Box","props":{},"children":[
+                {"kind":"compose","id":"line","component":"Box","props":{"modifier":[{"fillMaxWidth":1.0},{"height":1.0}]}}]},
+            {"kind":"compose","id":"ind","component":"Box","props":{},"children":[
+                {"kind":"compose","id":"bar","component":"Box","props":{"modifier":[{"tabIndicator":indicator},{"height":3.0}]}}]}
+        ]})
+    }
+
+    /// (x, width) of the indicator bar inside a laid-out tab row, and the indicator slot's y.
+    fn indicator_of(l: &Laid) -> (f64, f64, f64) {
+        let (_, y, slot) = l.kids.last().expect("indicator slot");
+        let (x, _, bar) = &slot.kids[0].2.kids[0];
+        (*x, bar.w, *y)
+    }
+
+    #[test]
+    fn fixed_tab_rows_split_the_width_and_place_the_indicator() {
+        let c = C { min_w: 0.0, max_w: 300.0, min_h: 0.0, max_h: 800.0 };
+        let l = lay(tab_row(json!({}), json!({"index":1,"match":"content"})), c);
+        assert_eq!((l.w, l.h), (300.0, 48.0));
+        let tabs: Vec<(f64, f64)> = l.kids[..3].iter().map(|k| (k.0, k.2.w)).collect();
+        assert_eq!(tabs, vec![(0.0, 100.0), (100.0, 100.0), (200.0, 100.0)]);
+        // Content width (40 dp) centred under tab 1, at the bottom; the divider spans the row's bottom.
+        assert_eq!(indicator_of(&l), (130.0, 40.0, 45.0));
+        assert_eq!((l.kids[3].1, l.kids[3].2.w), (47.0, 300.0));
+        // The tab's width, and halfway through a slide from tab 0.
+        assert_eq!(indicator_of(&lay(tab_row(json!({}), json!({"index":2,"match":"tab"})), c)), (200.0, 100.0, 45.0));
+        let sliding = lay(tab_row(json!({}), json!({"index":1,"match":"content","from":[0,0,0.0],"progress":0.5})), c);
+        assert_eq!(indicator_of(&sliding).0, 80.0);
+        // Content narrower than 24 dp gets a 24 dp indicator.
+        let narrow = json!({"kind":"compose","id":"tr","component":"TabRow","props":{},"children":[tab("a", 10.0),
+            {"kind":"compose","id":"div","component":"Box","props":{}},
+            {"kind":"compose","id":"ind","component":"Box","props":{},"children":[
+                {"kind":"compose","id":"bar","component":"Box","props":{"modifier":[{"tabIndicator":{"index":0,"match":"content"}},{"height":3.0}]}}]}]});
+        assert_eq!(indicator_of(&lay(narrow, c)), (138.0, 24.0, 45.0));
+    }
+
+    #[test]
+    fn scrollable_tab_rows_scroll_to_centre_the_selected_tab() {
+        let c = C { min_w: 0.0, max_w: 300.0, min_h: 0.0, max_h: 800.0 };
+        let props = |sel: u32| json!({"scrollable":true,"selected":sel,"edgePadding":52.0,"minTabWidth":90.0,"scroll":{"seq":sel}});
+        let l = lay(tab_row(props(2), json!({"index":2,"match":"tab"})), c);
+        let (_, _, scroller) = l.kids.last().expect("scroller");
+        let info = match &scroller.deco { Deco::Control(n) => n.scroll.expect("scroll info"), _ => panic!("scroller") };
+        // Tabs 90 dp (minimum) from 52 dp: content 374 dp in 300, centring tab 2 (left 232) clamps at the end.
+        assert_eq!((info.max.0, info.offset.0), (74.0, 74.0));
+        assert_eq!(scroller.id, "tr@2", "each selection is a fresh scroll position");
+        let row = &scroller.kids[0].2;
+        let lefts: Vec<f64> = row.kids[..3].iter().map(|k| k.0).collect();
+        assert_eq!(lefts, vec![52.0, 142.0, 232.0]);
+        let (x, w) = (row.kids[3].2.kids[0].2.kids[0].0, row.kids[3].2.kids[0].2.kids[0].2.w);
+        assert_eq!((x, w), (232.0, 90.0));
+        let first = lay(tab_row(props(0), json!({"index":0,"match":"tab"})), c);
+        let (_, _, s0) = first.kids.last().expect("scroller");
+        assert_eq!(s0.kids[0].0, 0.0, "the first tab needs no scrolling");
     }
 
     #[test]
@@ -1382,4 +1706,96 @@ mod tests {
         assert_eq!(input.keyboard(&scene, key("enter")), Ok(Effect::TextClick { id: 4, version: 0, offset: 4 }));
     }
 
+    fn scene_of(root: Value) -> Scene {
+        let mut fonts = Fonts::with_fallback(true);
+        let dev = crate::device(crate::DEFAULT_ANDROID_DEVICE).unwrap();
+        let scroll = Default::default();
+        let sheets = Default::default();
+        let params = SceneParams {
+            viewport: (dev.viewport.width, dev.viewport.height),
+            device: dev,
+            scale: dev.scale,
+            appearance: Appearance::Light,
+            dynamic_type: Default::default(),
+            ios: Default::default(),
+            scroll: &scroll,
+            sheets: &sheets,
+            focus: None,
+            overscroll: false,
+            status_bar: true,
+            chrome: Default::default(),
+        };
+        layout(&node(root), &params, &mut fonts)
+    }
+
+    #[test]
+    fn keyed_clickable_and_pointer_input_are_gesture_targets() {
+        let root = json!({"kind":"compose","id":"root","component":"Box","props":{"modifier":[
+            {"gesture":{"key":"root#m0","pans":true,"axis":"horizontal"}},{"width":200},{"height":100}]},"children":[
+            {"kind":"compose","id":"b","component":"Box","props":{"modifier":[{"width":80},{"height":40},
+                {"clickable":{"action":3,"enabled":true,"role":"button","key":"b#m2"}}]}},
+            {"kind":"compose","id":"off","component":"Box","props":{"modifier":[{"offset":[100,50]},{"width":40},{"height":40},
+                {"clickable":{"action":4,"enabled":false,"key":"off#m3"}}]}}
+        ]});
+        let scene = scene_of(root);
+        // The clickable is the innermost target, its pointer-input parent follows; the control does not block it.
+        let keys = |x, y| scene.gesture_targets(x, y).iter().map(|&i| scene.nodes[i].gesture.as_ref().unwrap().key.clone()).collect::<Vec<_>>();
+        assert_eq!(keys(10.0, 10.0), ["b#m2", "root#m0"]);
+        assert!(scene.gesture_touch_at(10.0, 10.0));
+        let outer = scene.nodes.iter().find(|n| n.gesture.as_ref().is_some_and(|g| g.key == "root#m0")).unwrap();
+        // Sizes snap to whole device pixels (2.625 px per dp).
+        assert_eq!((outer.bounds.w, outer.bounds.h), (200.0, 263.0 / 2.625));
+        assert_eq!(outer.gesture.as_ref().unwrap().axis, Some(onesim_protocol::Axis::Horizontal));
+        assert!(outer.gesture.as_ref().unwrap().pans);
+        // A disabled clickable has no key and no action: touches reach the parent's pointer input.
+        assert_eq!(keys(110.0, 60.0), ["root#m0"]);
+        assert!(scene.gesture_touch_at(110.0, 60.0));
+        // A malformed gesture entry (no key) is ignored.
+        let bad = scene_of(json!({"kind":"compose","id":"root","component":"Box","props":{"modifier":[{"gesture":{"pans":true}},{"width":10},{"height":10}]}}));
+        assert!(bad.nodes.iter().all(|n| n.gesture.is_none()));
+        assert!(bad.notes.is_empty(), "gesture is a known modifier: {:?}", bad.notes);
+    }
+
+    #[test]
+    fn ripple_is_painted_over_the_content_and_grows_to_cover_bounded_layers() {
+        let ripple = |r: Value| json!({"kind":"compose","id":"root","component":"Box","props":{"modifier":[
+            {"width":100},{"height":40},{"ripple":r},{"background":{"color":[0,0,1,1]}}]}});
+        let scene = scene_of(ripple(json!({"color":[1,1,1,1],"bounded":true,"layer":0,
+            "ripples":[{"origin":[10,10],"radius":0,"center":0,"alpha":0.1},{"origin":[10,10],"radius":1,"center":1,"alpha":0.05}]})));
+        let bg = scene.nodes.iter().position(|n| n.kind == "background").unwrap();
+        let overlay = scene.nodes.iter().position(|n| n.kind == "ripple").unwrap();
+        assert!(overlay > bg, "drawn after the content it wraps");
+        assert_eq!(scene.nodes[overlay].clip_radius, Some(0.0), "bounded ripples are clipped");
+        let circles: Vec<_> = scene.nodes.iter().filter(|n| n.kind == "ripple_circle").collect();
+        assert_eq!(circles.len(), 2);
+        let b = scene.nodes[overlay].bounds;
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        // Start: 30% of the larger side around the press point.
+        let start = &circles[0];
+        assert!(near(start.radius, b.w.max(b.h) * 0.3) && near(start.bounds.x + start.radius, 10.0) && near(start.bounds.y + start.radius, 10.0));
+        assert_eq!(start.fill.unwrap().a, 0.1);
+        // End: half the diagonal + 10 dp, centred.
+        let end = &circles[1];
+        assert!(near(end.radius, b.w.hypot(b.h) / 2.0 + 10.0));
+        assert!(near(end.bounds.x + end.radius, b.w / 2.0) && near(end.bounds.y + end.radius, b.h / 2.0));
+        // Unbounded with an explicit radius: centred, not clipped; a state layer is a circle of that radius.
+        let scene = scene_of(ripple(json!({"color":[1,0,0,1],"bounded":false,"radius":20,"layer":0.16,
+            "ripples":[{"origin":null,"radius":1,"center":0,"alpha":0.1}]})));
+        let overlay = scene.nodes.iter().find(|n| n.kind == "ripple").unwrap();
+        assert_eq!(overlay.clip_radius, None);
+        let circles: Vec<_> = scene.nodes.iter().filter(|n| n.kind == "ripple_circle").collect();
+        assert_eq!(circles.len(), 2);
+        let b = overlay.bounds;
+        assert!(circles.iter().all(|c| c.radius == 20.0 && (c.bounds.x + 20.0 - b.w / 2.0).abs() < 1e-9 && (c.bounds.y + 20.0 - b.h / 2.0).abs() < 1e-9));
+        assert_eq!(circles[0].fill.unwrap().a, 0.16);
+        // Nothing to draw: no overlay at all.
+        let scene = scene_of(ripple(json!({"color":[1,1,1,1],"bounded":true,"layer":0,"ripples":[]})));
+        assert!(scene.nodes.iter().all(|n| n.kind != "ripple"));
+        // A bounded state layer fills the layer.
+        let scene = scene_of(ripple(json!({"color":[0,0,0,1],"bounded":true,"layer":0.3})));
+        let layer = scene.nodes.iter().find(|n| n.kind == "ripple_circle").unwrap();
+        let overlay = scene.nodes.iter().find(|n| n.kind == "ripple").unwrap();
+        assert_eq!((layer.bounds, layer.radius), (overlay.bounds, 0.0));
+        assert!((layer.fill.unwrap().a - 0.3).abs() < 1e-6);
+    }
 }

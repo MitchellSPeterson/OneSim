@@ -55,8 +55,8 @@ class PaddingValues(private val start: Dp = 0.dp, private val top: Dp = 0.dp, pr
 @Stable fun Modifier.heightIn(min: Dp = Dp.Unspecified, max: Dp = Dp.Unspecified): Modifier = wire("""{"heightIn":[${n(min)},${n(max)}]}""")
 @Stable fun Modifier.sizeIn(minWidth: Dp = Dp.Unspecified, minHeight: Dp = Dp.Unspecified, maxWidth: Dp = Dp.Unspecified, maxHeight: Dp = Dp.Unspecified): Modifier =
     widthIn(minWidth, maxWidth).heightIn(minHeight, maxHeight)
-@Stable fun Modifier.requiredWidth(width: Dp): Modifier = wire("""{"requiredWidth":${n(width)}}""")
-@Stable fun Modifier.requiredHeight(height: Dp): Modifier = wire("""{"requiredHeight":${n(height)}}""")
+@Stable fun Modifier.requiredWidth(width: Dp): Modifier = if (width.isUnspecified) this else wire("""{"requiredWidth":${n(width)}}""")
+@Stable fun Modifier.requiredHeight(height: Dp): Modifier = if (height.isUnspecified) this else wire("""{"requiredHeight":${n(height)}}""")
 @Stable fun Modifier.requiredSize(size: Dp): Modifier = requiredWidth(size).requiredHeight(size)
 @Stable fun Modifier.requiredSize(width: Dp, height: Dp): Modifier = requiredWidth(width).requiredHeight(height)
 @Stable fun Modifier.defaultMinSize(minWidth: Dp = Dp.Unspecified, minHeight: Dp = Dp.Unspecified): Modifier =
@@ -71,6 +71,20 @@ class PaddingValues(private val start: Dp = 0.dp, private val top: Dp = 0.dp, pr
 @Stable fun Modifier.wrapContentHeight(align: Alignment.Vertical = Alignment.CenterVertically, unbounded: Boolean = false): Modifier =
     wire("""{"wrapContent":[null,${jsonNum(align.bias)}]}""")
 @Stable fun Modifier.offset(x: Dp = 0.dp, y: Dp = 0.dp): Modifier = wire("""{"offset":[${n(x)},${n(y)}]}""")
+
+/** `offset { IntOffset(...) }` in pixels, read when the tree is sent (state changes move it without recomposing). */
+fun Modifier.offset(offset: androidx.compose.ui.unit.Density.() -> androidx.compose.ui.unit.IntOffset): Modifier =
+    this then OffsetPxElement(offset)
+
+
+private class OffsetPxElement(val offset: androidx.compose.ui.unit.Density.() -> androidx.compose.ui.unit.IntOffset) : onesim.compose.NodeElement {
+    override fun create(): onesim.compose.NodeState = object : onesim.compose.NodeState() {}
+
+    override fun wire(state: onesim.compose.NodeState, cx: onesim.compose.WireCx) {
+        val o = Guest.densityObject.offset()
+        cx.add("""{"offset":[${jsonNum(o.x / Guest.density)},${jsonNum(o.y / Guest.density)}]}""")
+    }
+}
 
 /** System bar insets of the simulated device (dp), from `SIMCORE_INSETS`. */
 @Immutable
