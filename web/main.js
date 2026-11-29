@@ -310,9 +310,12 @@ async function main() {
 
   // Pointer: down/up are taps; moving past a small threshold turns the gesture into a drag-scroll
   // (rubber band at the edges, momentum and bounce after lifting).
+  const composeLinks = !rn && sim.platform === "android";
+  if (composeLinks) stage.tabIndex = 0;
   let drag = null; // { id, x, y: touch-down point, scrolling, started }
   stage.addEventListener("pointerdown", (e) => {
     if (e.button > 0) return;
+    if (composeLinks) stage.focus({ preventScroll: true });
     stage.setPointerCapture(e.pointerId);
     const [x, y] = toPoints(e);
     pendingDragMoves = [];
@@ -320,7 +323,14 @@ async function main() {
     act(() => sim.pointer("down", x, y));
   });
   stage.addEventListener("pointermove", (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag) {
+      if (composeLinks && e.pointerType === "mouse") {
+        const [x, y] = toPoints(e);
+        act(() => sim.pointer("hover", x, y));
+      }
+      return;
+    }
+    if (e.pointerId !== drag.id) return;
     if (!drag.scrolling && Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) < 8) return;
     drag.scrolling = true;
     const samples = e.getCoalescedEvents?.();
@@ -346,6 +356,9 @@ async function main() {
   stage.addEventListener("pointerup", lift);
   stage.addEventListener("pointercancel", lift);
   stage.addEventListener("lostpointercapture", lift);
+  stage.addEventListener("pointerleave", () => {
+    if (composeLinks) act(() => sim.pointer("hover", -1, -1));
+  });
 
   // Wheel: CSS pixels -> points; positive deltaY reveals later content, like native.
   stage.addEventListener("wheel", (e) => {
@@ -355,14 +368,26 @@ async function main() {
     act(() => sim.scroll(x, y, e.deltaX * unit, e.deltaY * unit));
   }, { passive: false });
 
-  // Physical keyboard, only while a text field is focused (the on-canvas keyboard shows).
+  // Physical keyboard input for Compose links and focused text fields.
   addEventListener("keydown", (e) => {
+    if (!rn && sim.platform === "android" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.isComposing) {
+      const key = { c: "copy", a: "select_all" }[e.key.toLowerCase()];
+      if (key && act(() => sim.key(key))) e.preventDefault();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
     // Escape is Android's back key (as in the emulator); other apps ignore it.
-    if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === "Escape" && !sim.linkFocused && !e.ctrlKey && !e.metaKey && !e.altKey) {
       try { act(() => sim.key("back")); e.preventDefault(); } catch { /* not an Android app */ }
       return;
     }
-    if (!sim.focused || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    if (composeLinks && e.target === stage && !sim.focused) {
+      const keys = { Tab: e.shiftKey ? "shift_tab" : "tab", Enter: "enter", Escape: "escape", " ": "space" };
+      const key = keys[e.key];
+      if (key && act(() => sim.keyIfFocused(key)) && (e.key !== "Tab" || sim.linkFocused)) e.preventDefault();
+      return;
+    }
+    if (!sim.focused) return;
     if (e.key === "Backspace") act(() => sim.key("backspace"));
     else if (e.key === "Enter") act(() => sim.key("enter"));
     else if ([...e.key].length === 1) act(() => sim.typeByUser(e.key));

@@ -16,9 +16,11 @@ android {
         "../../../../examples/compose-counter",
         "../../../../examples/compose-showcase",
         "../../../../examples/compose-input",
+        "../../../../examples/compose-text",
         "../../../../examples/compose-interaction",
         "../../../../examples/compose-navigation",
     )
+    sourceSets["main"].res.srcDir("../../../../examples/compose-text/res")
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 

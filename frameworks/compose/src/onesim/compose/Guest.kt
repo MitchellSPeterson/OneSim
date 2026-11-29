@@ -4,6 +4,11 @@ import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.jsonString
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.BitmapStorage
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.AndroidViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
@@ -75,6 +80,8 @@ object Guest {
     var scope: CoroutineScope = CoroutineScope(SupervisorJob())
 
     internal var logSink: (String) -> Unit = { println(it) }
+    internal var uriSink: (String) -> Unit = {}
+    internal var measureTextSink: (String) -> String = { error("Text measurement requires a running OneSim host") }
 
     /** Guest → host lines other than trees (`{"type":"event",...}`). */
     var messageSink: (String) -> Unit = {}
@@ -90,11 +97,67 @@ object Guest {
     val root = LayoutNode("Box")
     var version = 0L
         internal set
-    private var actions: Map<Long, () -> Unit> = emptyMap()
-    private var inputs: Map<Long, (String) -> Unit> = emptyMap()
-    private var gestures: Map<String, PointerTarget> = emptyMap()
-    private var live: Set<NodeState> = emptySet()
+    private var callbacks = Tables()
     private var lastTree = ""
+    private data class FontAsset(val signature: String, val data: String)
+    data class FontResourceFace(val id: Int, val weight: Int, val italic: Boolean, val index: Int)
+    private val fontAssets = mutableMapOf<Int, FontAsset>()
+    private val fontFamilies = mutableMapOf<Int, List<FontResourceFace>>()
+    private val providerFallbacks = mutableMapOf<Int, String>()
+    private val fontResources = mutableMapOf<String, String>()
+    private val images = mutableMapOf<Int, ImageBitmap>()
+
+    fun registerImageResource(id: Int, width: Int, height: Int, hasAlpha: Boolean, argb: String): Int {
+        val bytes = kotlin.io.encoding.Base64.decode(argb)
+        val pixels = IntArray(width * height) { i ->
+            val at = i * 4
+            (0..3).fold(0) { pixel, channel -> (pixel shl 8) or (bytes[at + channel].toInt() and 255) }
+        }
+        images[id] = BitmapStorage(width, height, hasAlpha, pixels)
+        return id
+    }
+
+    internal fun imageResource(id: Int): ImageBitmap =
+        requireNotNull(images[id]) { "Invalid drawable resource ID: $id" }
+
+    internal fun fontResourcesJson() = fontResources.entries.joinToString(
+        prefix = "{", postfix = "}",
+    ) { (family, faces) -> "${jsonString(family)}:$faces" }
+
+    /** Called by the source-only build's generated R.font declarations. */
+    fun registerFontResource(id: Int, signature: String, data: String): Int {
+        fontAssets[id] = FontAsset(signature, data)
+        return id
+    }
+
+    fun registerFontFamilyResource(id: Int, faces: List<FontResourceFace>): Int {
+        fontFamilies[id] = faces
+        return id
+    }
+
+    fun registerFontProviderFallback(id: Int, family: String): Int {
+        providerFallbacks[id] = family
+        return id
+    }
+
+    internal fun fontFamily(fonts: List<Font>): String {
+        val faces = fonts.flatMap { font ->
+            fontFamilies[font.resId] ?: listOfNotNull(
+                fontAssets[font.resId]?.let { FontResourceFace(font.resId, font.weight.weight, font.style == FontStyle.Italic, 0) }
+            )
+        }
+        if (faces.isEmpty()) return fonts.firstNotNullOfOrNull { providerFallbacks[it.resId] }?.let { "system:$it" } ?: "default"
+        val assets = faces.map { fontAssets.getValue(it.id) }
+        val name = faces.zip(assets).joinToString(prefix = "onesim:", separator = ":") { (face, asset) ->
+            "${asset.signature}-${face.weight}-${face.italic}-${face.index}"
+        }
+        fontResources.getOrPut(name) {
+            faces.zip(assets).joinToString(prefix = "[", postfix = "]") { (face, asset) ->
+                """{"data":"${asset.data}","weight":${face.weight},"italic":${face.italic},"index":${face.index}}"""
+            }
+        }
+        return name
+    }
 
     fun setContent(c: @Composable () -> Unit) {
         // Window-level layers (dialogs, modal rails) are drawn over the app's content.
@@ -106,17 +169,19 @@ object Guest {
 
     internal fun log(line: String) = logSink(line)
 
+    fun openUri(uri: String) {
+        require(uri.substringBefore(':').lowercase() in setOf("http", "https", "mailto", "tel")) { "Unsupported URI scheme" }
+        uriSink(uri)
+    }
+
     internal fun reset() {
         content = null
         activity = null
         Overlays.entries.clear()
         root.children.clear()
         version = 0L
-        actions = emptyMap()
-        inputs = emptyMap()
-        for (s in live) s.detachOnce()
-        gestures = emptyMap()
-        live = emptySet()
+        for (state in callbacks.live) state.detachOnce()
+        callbacks = Tables()
         Pointers.reset()
         lastTree = ""
     }
@@ -131,31 +196,40 @@ object Guest {
 
     /** Serialize the composed tree and refresh wire callback tables. Returns null if unchanged and `!force`. */
     fun serialize(force: Boolean): String? {
-        val tables = Tables()
+        val handlers = Tables()
         val sb = StringBuilder()
-        root.toJson("root", tables, sb)
+        root.props = if (fontResources.isEmpty()) "" else "\"fontResources\":${fontResourcesJson()}"
+        root.toJson("root", handlers, sb)
         val tree = sb.toString()
         // Callbacks can change while their wire IDs stay the same.
-        actions = tables.actions
-        inputs = tables.inputs
-        gestures = tables.gestures
-        // Node state whose element or node left the tree.
-        for (s in live) if (s !in tables.live) s.detachOnce()
-        live = tables.live
+        for (state in callbacks.live) if (state !in handlers.live) state.detachOnce()
+        callbacks = handlers
         if (!force && tree == lastTree) return null
         lastTree = tree
         version++
         return tree
     }
 
-    internal fun gestureTarget(key: String): PointerTarget? = gestures[key]
+    internal fun gestureTarget(key: String): PointerTarget? = callbacks.gestures[key]
 
     fun dispatchAction(id: Long) {
-        actions[id]?.invoke()
+        callbacks.actions[id]?.invoke()
     }
 
     fun dispatchTextInput(field: Long, text: String) {
-        inputs[field]?.invoke(text)
+        callbacks.inputs[field]?.invoke(text)
+    }
+
+    fun dispatchTextClick(id: Long, offset: Int) {
+        callbacks.textClicks[id]?.invoke(offset)
+    }
+
+    fun dispatchTextLayouts(message: String) {
+        val layouts = Regex("""\{\s*"id"\s*:\s*(\d+)\s*,\s*"geometry"\s*:\s*"([^"\\]*)"\s*\}""")
+        for (layout in layouts.findAll(message)) {
+            val id = layout.groupValues[1].toLongOrNull() ?: continue
+            callbacks.textLayouts[id]?.invoke(layout.groupValues[2])
+        }
     }
 
     /** Called by `ComponentActivity.finish()`: the host is told the activity would close. */

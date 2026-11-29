@@ -20,7 +20,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `BadgedBox` | material3 | ⬜ |  |  |
 | `BasicAlertDialog` | material3 | ⬜ |  |  |
 | `BasicSecureTextField` | foundation | ⬜ |  |  |
-| `BasicText` | foundation | 🟠 | | String only (no AnnotatedString); overflow always clips; no minLines |
+| `BasicText` | foundation | ✅ | [#79](https://github.com/MitchellSPeterson/OneSim/issues/79) | String and AnnotatedString, wrapping, inline content, onTextLayout, step-based sizing and custom sizing strategies. |
 | `BasicTextField` | foundation | 🟠 |  | String value and change callback, host keyboard input. |
 | `BasicTooltipBox` | foundation | ⬜ |  | Experimental |
 | `BottomAppBar` | material3 | 🟠 | #73 | Scroll behaviors follow nested scrolling from `Modifier.scrollable`/`draggable` content; `verticalScroll` and lazy lists aren't implemented yet; with a scroll behavior a `height` in the modifier is ignored |
@@ -37,7 +37,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `Checkbox` | material3 | ⬜ |  |  |
 | `CircularProgressIndicator` | material3 | ⬜ |  |  |
 | `CircularWavyProgressIndicator` | material3 | ⬜ |  |  |
-| `ClickableText` | foundation | ⬜ |  | Deprecated |
+| `ClickableText` | foundation | ✅ | [#79](https://github.com/MitchellSPeterson/OneSim/issues/79) | UTF-16 tap offsets and onTextLayout. Deprecated in AndroidX. |
 | `Column` | foundation-layout | ✅ | |  |
 | `ContainedLoadingIndicator` | material3 | ⬜ |  | Experimental |
 | `ContextualFlowColumn` | foundation-layout | ⬜ |  | Deprecated; Experimental |
@@ -51,7 +51,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `DeferredAnimatedVisibility` | animation | ⬜ |  |  |
 | `Dialog` | ui | ⬜ |  |  |
 | `DialogHost` | navigation-compose | ⬜ |  |  |
-| `DisableSelection` | foundation | ⬜ |  |  |
+| `DisableSelection` | foundation | ✅ | [#79](https://github.com/MitchellSPeterson/OneSim/issues/79) | Excludes descendant text from its selection container. |
 | `DismissibleDrawerSheet` | material3 | 🟠 | #73 | Predictive back insets the container instead of scaling it (no scale transform on the host) |
 | `DismissibleNavigationDrawer` | material3 | 🟠 | #73 | The content moves by the sheet's estimated width; a fling settles with a tween, without decay |
 | `Divider` | material3 | ⬜ |  | Deprecated |
@@ -175,7 +175,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `SegmentedButton` | material3 | ⬜ |  |  |
 | `SegmentedListItem` | material3 | ⬜ |  |  |
 | `SelectableDropdownMenuItem` | material3 | ⬜ |  |  |
-| `SelectionContainer` | foundation | ⬜ |  |  |
+| `SelectionContainer` | foundation | ✅ | [#79](https://github.com/MitchellSPeterson/OneSim/issues/79) | Touch and drag selection across enabled text, adjustable handles, magnifier, Copy and Select all. Read aloud uses the platform speech service. |
 | `SharedTransitionLayout` | animation | ⬜ |  |  |
 | `ShortNavigationBar` | material3 | ✅ | #73 |  |
 | `ShortNavigationBarItem` | material3 | 🟠 | #73 | With the start icon position the indicator fades in instead of growing in width |
@@ -195,7 +195,7 @@ Part of [Jetpack Compose API coverage](README.md): status legend, summary and ho
 | `Switch` | material3 | 🟠 | | Pixel-checked on Android 17; 28 dp thumb and unbounded ripple while pressed; thumbContent not drawn |
 | `Tab` | material3 | 🟠 | #73 | With both text and icon the text is placed by an estimated baseline |
 | `TabRow` | material3 | 🟠 | #73 | Deprecated. The indicator lambda gets estimated `TabPosition`s (equal shares of the screen); `tabIndicatorOffset` places the indicator exactly |
-| `Text` | material3 | 🟠 | | String only (no AnnotatedString); overflow always clips; custom fonts render as Roboto |
+| `Text` | material3 | ✅ | [#79](https://github.com/MitchellSPeterson/OneSim/issues/79) | Styled strings, AnnotatedString, links, inline content, onTextLayout and bundled font resources. |
 | `TextButton` | material3 | 🟠 | | Pixel-checked on Android 17; ripple drawn as a plain circle (no Android 12+ sparkle shader) |
 | `TextField` | material3 | 🟠 |  | Filled string field, enabled and read-only state, host keyboard input. |
 | `TimeInput` | material3 | ⬜ |  |  |

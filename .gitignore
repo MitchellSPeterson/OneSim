@@ -7,4 +7,5 @@
 !tests/fixtures/**/*.png
 .claude/
 !examples/expo-*/assets/**/*.png
+!examples/compose-*/res/**/*.png
 __pycache__/

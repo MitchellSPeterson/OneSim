@@ -78,6 +78,10 @@ class WireCx internal constructor(
 }
 
 internal class Tables {
+    val textClicks = HashMap<Long, (Int) -> Unit>()
+    var textLayoutId = 0L
+    var textProbeId = 1_000_000_000L
+    val textLayouts = HashMap<Long, (String) -> Unit>()
     val actions = HashMap<Long, () -> Unit>()
     val inputs = HashMap<Long, (String) -> Unit>()
     val gestures = HashMap<String, PointerTarget>()
@@ -93,6 +97,9 @@ class LayoutNode(val component: String) {
     var props: String = ""
     var modifier: Modifier = Modifier
     var onInput: ((String) -> Unit)? = null
+    var onTextClick: ((Int) -> Unit)? = null
+    var isTextProbe: Boolean = false
+    var onTextLayout: ((String) -> Unit)? = null
     var locals: CompositionLocalMap = CompositionLocalMap.Empty
     val children = mutableListOf<LayoutNode>()
     private val states = ArrayList<Pair<KClass<*>, NodeState>>()
@@ -125,6 +132,20 @@ class LayoutNode(val component: String) {
             tables.inputs[field] = handler
             if (!first) out.append(',')
             out.append("\"field\":").append(field)
+            first = false
+        }
+        onTextClick?.let { handler ->
+            val action = tables.textClicks.size + 1L
+            tables.textClicks[action] = handler
+            if (!first) out.append(',')
+            out.append("\"textClick\":").append(action)
+            first = false
+        }
+        onTextLayout?.let { handler ->
+            val callback = if (isTextProbe) ++tables.textProbeId else ++tables.textLayoutId
+            tables.textLayouts[callback] = handler
+            if (!first) out.append(',')
+            out.append("\"textLayout\":").append(callback)
             first = false
         }
         val mods = mutableListOf<String>()
@@ -206,6 +227,29 @@ fun InputPrimitive(
     onInput: ((String) -> Unit)?,
     content: @Composable () -> Unit = {},
 ) {
+    EmitPrimitive(component, modifier, props, onInput, null, null, content)
+}
+
+@Composable
+fun TextPrimitive(
+    modifier: Modifier, props: String, onClick: ((Int) -> Unit)?, onLayout: ((String) -> Unit)?,
+    isProbe: Boolean = false,
+    content: @Composable () -> Unit = {},
+) {
+    EmitPrimitive("Text", modifier, props, null, onClick, onLayout, content, isTextProbe = isProbe)
+}
+
+@Composable
+private fun EmitPrimitive(
+    component: String,
+    modifier: Modifier,
+    props: String,
+    onInput: ((String) -> Unit)?,
+    onTextClick: ((Int) -> Unit)?,
+    onTextLayout: ((String) -> Unit)?,
+    content: @Composable () -> Unit,
+    isTextProbe: Boolean = false,
+) {
     val locals = currentComposer.currentCompositionLocalMap
     ComposeNode<LayoutNode, LayoutApplier>(
         factory = { LayoutNode(component) },
@@ -213,6 +257,9 @@ fun InputPrimitive(
             set(modifier) { this.modifier = it }
             set(props) { this.props = it }
             set(onInput) { this.onInput = it }
+            set(onTextClick) { this.onTextClick = it }
+            set(onTextLayout) { this.onTextLayout = it }
+            set(isTextProbe) { this.isTextProbe = it }
             set(locals) { this.locals = it }
         },
         content = content,

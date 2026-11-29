@@ -91,6 +91,20 @@ interface Density {
     fun androidx.compose.ui.geometry.Size.toDpSize(): DpSize = DpSize(width.toDp(), height.toDp())
 }
 
+enum class LayoutDirection { Ltr, Rtl }
+
+data class Constraints(
+    val minWidth: Int = 0, val maxWidth: Int = Infinity,
+    val minHeight: Int = 0, val maxHeight: Int = Infinity,
+) {
+    val hasBoundedWidth: Boolean get() = maxWidth != Infinity
+    val hasBoundedHeight: Boolean get() = maxHeight != Infinity
+    val hasFixedWidth: Boolean get() = minWidth == maxWidth
+    val hasFixedHeight: Boolean get() = minHeight == maxHeight
+    val isZero: Boolean get() = maxWidth == 0 || maxHeight == 0
+    companion object { const val Infinity = Int.MAX_VALUE }
+}
+
 fun Density(density: Float, fontScale: Float = 1f): Density = DensityImpl(density, fontScale)
 
 private data class DensityImpl(override val density: Float, override val fontScale: Float) : Density

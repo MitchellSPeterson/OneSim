@@ -98,8 +98,8 @@ struct Opts {
     /// Type text into the focused text field. Repeatable.
     #[arg(long = "type", value_name = "TEXT")]
     texts: Vec<String>,
-    /// Press a key: backspace or enter in the focused text field, or back (Android system back). Repeatable.
-    #[arg(long = "key", value_name = "backspace|enter|back")]
+    /// Send a key such as backspace, enter tab or Android back. Repeatable.
+    #[arg(long = "key", value_name = "KEY")]
     keys: Vec<String>,
     /// Scroll the scroller under (X,Y) by (DX,DY) points; positive DY reveals later content. Repeatable.
     #[arg(long = "scroll", value_name = "X,Y,DX,DY")]
@@ -112,6 +112,9 @@ struct Opts {
     /// Hold a finger still for a second at "X,Y" or on a control or text by label (SwiftUI long presses). Repeatable.
     #[arg(long = "long-press", value_name = "LABEL_OR_X,Y")]
     long_presses: Vec<String>,
+    /// Hold for 600 ms and leave the pointer down so the screenshot shows the held state.
+    #[arg(long = "hold", value_name = "LABEL_OR_X,Y")]
+    holds: Vec<String>,
     /// Tap twice in quick succession at "X,Y" or on a control or text by label (double taps). Repeatable.
     #[arg(long = "double-click", value_name = "LABEL_OR_X,Y")]
     double_clicks: Vec<String>,
@@ -180,6 +183,7 @@ enum Step {
     Scroll(String),
     Drag(String),
     LongPress(String),
+    Hold(String),
     DoubleClick(String),
     Down(String),
     Up(String),
@@ -204,6 +208,7 @@ fn steps(m: &ArgMatches) -> Vec<Step> {
     add("scrolls", Step::Scroll);
     add("drags", Step::Drag);
     add("long_presses", Step::LongPress);
+    add("holds", Step::Hold);
     add("double_clicks", Step::DoubleClick);
     add("downs", Step::Down);
     add("ups", Step::Up);
@@ -384,6 +389,7 @@ fn open_window(matches: &ArgMatches, name: &str, p: CreateSessionParams, mut o: 
     // `--renderer` was exported as SIMCORE_RENDERER in `main`; unset or `auto` means GPU first in a window.
     let pref = onesim_render::BackendPref::from_env().map_err(anyhow::Error::msg)?;
     let (rn, dark) = (p.framework == "react-native", o.dark || appearance == Some(Appearance::Dark));
+    let compose = p.framework == "compose";
     // The window follows the host clipboard (SwiftUI) unless `--pasteboard` fixed the app's pasteboard.
     let clipboard = p.framework == "swiftui" && o.pasteboard.is_none();
     let (mut host, id, steps) = prepare(matches, name, p, &mut o, appearance)?;
@@ -393,7 +399,7 @@ fn open_window(matches: &ArgMatches, name: &str, p: CreateSessionParams, mut o: 
         return Err(e);
     }
     let stats = std::env::var_os("SIMCORE_FRAME_STATS").is_some_and(|v| v != "0");
-    window::run(host, id, window::Config { pref, rn, title, stats, dark, clipboard })
+    window::run(host, id, window::Config { pref, rn, compose, title, stats, dark, clipboard })
 }
 
 #[cfg(not(feature = "window"))]
@@ -440,6 +446,13 @@ fn drive(host: &mut Host, id: &str, shot: Option<String>, rec: Option<RecordOpts
                 let (x, y) = point(host, id, s)?;
                 if host.pointer(id, PointerEvent::new(PointerKind::LongPress, x, y))?.0.is_none() {
                     bail!("nothing to long-press at {x},{y}");
+                }
+            }
+            Step::Hold(s) => {
+                let (x, y) = point(host, id, s)?;
+                host.pointer(id, PointerEvent::new(PointerKind::Down, x, y))?;
+                for _ in 0..6 {
+                    host.tick(id, 0.1)?;
                 }
             }
             Step::DoubleClick(s) | Step::Down(s) | Step::Up(s) => {

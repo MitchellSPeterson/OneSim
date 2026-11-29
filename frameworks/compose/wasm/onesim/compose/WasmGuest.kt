@@ -3,13 +3,17 @@ package onesim.compose
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Composition
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlin.js.JsAny
 
 /**
  * Browser (Kotlin/Wasm) Compose guest host: drives the real AndroidX Compose runtime synchronously on a [GuestLoop] and
@@ -44,12 +48,15 @@ object WasmGuest {
         }
     }
 
-    fun start(dark: Boolean, insetTop: Float, insetBottom: Float, createActivity: () -> ComponentActivity): String {
+    fun start(dark: Boolean, insetTop: Float, insetBottom: Float, density: Float, host: JsAny, createActivity: () -> ComponentActivity): String {
         composition?.dispose()
         recomposer?.cancel()
         loop.clear()
         loop = GuestLoop()
         Guest.reset()
+        Guest.uriSink = { openInBrowser(it) }
+        Guest.measureTextSink = { request -> measureWithHost(host, request) }
+        Guest.density = density
         Guest.dark.value = dark
         Guest.insetTop = insetTop
         Guest.insetBottom = insetBottom
@@ -64,7 +71,7 @@ object WasmGuest {
         val app = Guest.startActivity(createActivity())
         val comp = Composition(LayoutApplier(Guest.root), rec)
         composition = comp
-        comp.setContent(app)
+        comp.setContent { CompositionLocalProvider(LocalDensity provides Density(Guest.density), content = app) }
         pump()
         return Guest.serialize(force = true) ?: ""
     }
@@ -81,6 +88,12 @@ object WasmGuest {
         return Guest.serialize(force = false) ?: ""
     }
 
+    fun onTextClick(id: Long, offset: Int): String {
+        Guest.dispatchTextClick(id, offset)
+        pump()
+        return Guest.serialize(force = false) ?: ""
+    }
+
     /** One `gesture` message (protocol section L) as JSON. */
     fun onGesture(json: String): String {
         try {
@@ -88,6 +101,12 @@ object WasmGuest {
         } catch (t: Throwable) {
             Guest.errorSink("Input callback threw: $t")
         }
+        pump()
+        return Guest.serialize(force = false) ?: ""
+    }
+
+    fun onTextLayouts(message: String): String {
+        Guest.dispatchTextLayouts(message)
         pump()
         return Guest.serialize(force = false) ?: ""
     }
@@ -117,3 +136,9 @@ object WasmGuest {
         Guest.setViewport(width, height)
     }
 }
+
+@JsFun("(url) => { globalThis.open?.(url, '_blank', 'noopener,noreferrer'); }")
+private external fun openInBrowser(url: String)
+
+@JsFun("(host, request) => host.measureText(request)")
+private external fun measureWithHost(host: JsAny, request: String): String
