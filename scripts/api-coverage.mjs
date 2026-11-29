@@ -26,7 +26,7 @@ const FRAMEWORKS = {
 const PLATFORMS = ['iOS', 'Android'];
 const STATUS = { '✅': 'implemented', '🟡': 'simulated', '🟠': 'partial', '⛔': 'unsupported', '⬜': 'planned', '—': 'n/a' };
 const SCORE = { implemented: 1, simulated: 1, partial: 0.5, unsupported: 0, planned: 0 };
-// Registry status -> statuses a doc row may claim for it.
+// Registry status describes how calls run. A doc row can also report gaps in either working or simulated modules.
 const ALLOWED = { implemented: ['implemented', 'partial'], simulated: ['simulated', 'partial'], unsupported: ['unsupported'] };
 const check = process.argv.includes('--check');
 const errors = [];

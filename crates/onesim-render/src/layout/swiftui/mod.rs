@@ -220,9 +220,6 @@ pub(crate) fn rn_tab_bar(params: &SceneParams, fonts: &mut Fonts, t: &TabBar, ho
     }
 }
 
-/// Presentation layers over a React Native screen: `alert` (`Alert.alert`, the scrim and card of `.alert`), `dialog`
-/// without an anchor (`ActionSheetIOS.showActionSheetWithOptions`) and `share` (`showShareActionSheetWithOptions`, the
-/// share sheet of `ShareLink`).
 impl Ctx<'_> {
     fn presentation_sheet(&mut self, layer: &Layer, id: &str, pos: crate::SheetPos, depth: usize, geo: &Geo) -> Option<Lay> {
         let Layer::Sheet { content, detents, drag_indicator, dismiss, background, corner_radius, background_interaction, content_interaction } = layer else { return None };
@@ -243,6 +240,7 @@ impl Ctx<'_> {
     }
 }
 
+/// Draw React Native alerts, action and share sheets, and the sheets or covers used by Expo pickers.
 pub(crate) fn rn_alerts(params: &SceneParams, fonts: &mut Fonts, layers: &[Layer], out: &mut Vec<Node>) {
     let (w, h) = params.viewport;
     let geo = Geo { w, h, safe_top: params.device.safe_top, safe_bottom: params.device.safe_bottom, dev_bottom: params.device.safe_bottom, body: 17.0 };
@@ -655,6 +653,21 @@ mod tests {
 
     fn scene(json: &str, vp: (f64, f64)) -> Scene {
         scene_with(json, vp, false, (0.0, 0.0), &HashMap::new(), None)
+    }
+
+    #[test]
+    fn bitmap_crop_preview_shows_the_selected_source_pixels() {
+        let mut source = tiny_skia::Pixmap::new(4, 3).unwrap();
+        source.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+        source.pixels_mut()[11] = tiny_skia::PremultipliedColorU8::from_rgba(0, 0, 255, 255).unwrap();
+        assert!(crate::image::put("crop-preview-test", &source.encode_png().unwrap()));
+        let s = scene(r#"{"kind":"image","id":"preview","bitmap":{"path":"crop-preview-test","width":4,"height":3,"crop":{"x":3,"y":2,"side":1}},
+            "resizable":true,"contentMode":"fit","interpolation":"none","modifiers":[{"frame":{"width":20,"height":20}}]}"#, (40.0, 40.0));
+        let output = crate::raster::render(&s, &mut Fonts::new(), 1.0);
+        for (x, y) in [(11, 11), (20, 20), (28, 28)] {
+            let pixel = output.pixel(x, y).unwrap();
+            assert_eq!((pixel.red(), pixel.blue()), (0, 255));
+        }
     }
 
     fn scene_ios(json: &str, ios: IosVersion) -> Scene {

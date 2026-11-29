@@ -164,7 +164,12 @@
   const url = {
     URL: NativeURL,
     fileURLToPath: (u) => { u = new NativeURL(String(u)); if (u.protocol !== 'file:') throw new TypeError('The URL must be of scheme file'); return decodeURIComponent(u.pathname); },
-    pathToFileURL: (p) => { const u = new NativeURL('file:///'); u.pathname = path.resolve(p).split('/').map(encodeURIComponent).join('/'); return u; },
+    pathToFileURL: (p) => {
+      const u = new NativeURL('file:///');
+      // URL encodes the path itself. Preserve literal percent signs, backslashes, and stripped controls first.
+      u.pathname = path.resolve(p).replace(/[%\\\t\r\n]/g, encodeURIComponent);
+      return u;
+    },
   };
   const inspect = (v) => { if (v instanceof Error) return v.stack || String(v); try { return JSON.stringify(v) ?? String(v); } catch (_) { return String(v); } };
   const os = { tmpdir: () => '/tmp', homedir: () => '/home', platform: () => 'browser', EOL: '\n' };

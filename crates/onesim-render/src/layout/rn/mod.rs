@@ -1429,6 +1429,36 @@ mod tests {
         build_scene(&tree, &params, &mut Fonts::new())
     }
 
+    #[test]
+    fn expo_picker_sheet_handles_selection_and_swipe_dismissal() {
+        let scene = presented(json!([{"kind":"sheet","dragIndicator":true,"dismiss":91,"content":{
+            "kind":"button","id":"choose","action":92,"label":{"kind":"text","id":"name","text":"Choose file"}
+        }}]));
+        let sheet = scene.nodes.iter().find(|n| n.id == "layer0" && n.sheet.is_some()).unwrap();
+        let button = scene.nodes.iter().find(|n| n.action == Some(92)).unwrap();
+        assert!(button.bounds.y >= sheet.bounds.y);
+        let target = scene.hit_test(button.bounds.x + button.bounds.w / 2.0, button.bounds.y + button.bounds.h / 2.0).unwrap();
+        assert_eq!(scene.nodes[target].action, Some(92));
+
+        let mut state = crate::Interaction::default();
+        let (x, y) = (201.0, sheet.bounds.y + 4.0);
+        state.drag(&scene, crate::DragPhase::Begin, x, y, 0.0);
+        state.drag(&scene, crate::DragPhase::Move, x, y + 480.0, 25.0);
+        assert!(matches!(state.drag(&scene, crate::DragPhase::End, x, y + 480.0, 30.0), crate::Effect::Action { id: 91, .. }));
+    }
+
+    #[test]
+    fn expo_picker_cover_fills_the_screen_and_keeps_its_action() {
+        let scene = presented(json!([{"kind":"cover","content":{
+            "kind":"button","id":"cancel","action":93,"label":{"kind":"text","id":"label","text":"Cancel"}
+        }}]));
+        let cover = scene.nodes.iter().find(|n| n.id == "cover").unwrap();
+        assert_eq!((cover.bounds.x, cover.bounds.y, cover.bounds.w, cover.bounds.h), (0.0, 0.0, 402.0, 874.0));
+        let button = scene.nodes.iter().find(|n| n.action == Some(93)).unwrap();
+        let target = scene.hit_test(button.bounds.x + button.bounds.w / 2.0, button.bounds.y + button.bounds.h / 2.0).unwrap();
+        assert_eq!(scene.nodes[target].action, Some(93));
+    }
+
     fn sheet_layer(extra: Value) -> Value {
         let b = |i: u64, t: &str, role: Option<&str>| {
             let mut v = json!({"kind":"button","id":format!("s#{i}"),"action":1000 + i,"label":{"kind":"text","id":format!("s#{i}#l"),"text":t}});
