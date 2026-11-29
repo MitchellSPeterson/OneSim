@@ -121,9 +121,9 @@ impl TextSelection {
             return false;
         }
         let (x, y) = (press.x, press.y);
-        if !scene
+        if scene
             .selectable_text_at(x, y)
-            .is_some_and(|i| scene.nodes[i].id == press.id)
+            .is_none_or(|i| scene.nodes[i].id != press.id)
         {
             self.pressed = None;
             return false;

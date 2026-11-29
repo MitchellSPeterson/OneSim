@@ -1507,7 +1507,7 @@ mod tests {
     fn text_selection_skips_disabled_descendants_and_clears_on_tap() {
         use crate::{Effect, Interaction};
         use onesim_protocol::{PointerEvent, PointerKind};
-        let mut scene = android_scene(json!({"kind":"compose","id":"group","component":"Box","props":{"selectionContainer":true},"children":[
+        let mut scene = android_scene(json!({"kind":"compose","id":"group","component":"Box","props":{"selectionContainer":true,"modifier":[{"padding":[32,0,0,0]}]},"children":[
             {"kind":"compose","id":"column","component":"Column","children":[
                 {"kind":"compose","id":"a","component":"Text","props":{"text":"alpha","selectionColor":[0.3,0.2,0.5,0.4]}},
                 {"kind":"compose","id":"b","component":"Text","props":{"text":"exclude"}},
@@ -1515,15 +1515,17 @@ mod tests {
             ]}
         ]}));
         let mut input = Interaction::default();
-        assert_eq!(input.pointer(&scene, PointerEvent::new(PointerKind::Down, 8.0, 8.0)), Effect::None);
+        assert_eq!(input.pointer(&scene, PointerEvent::new(PointerKind::Down, 40.0, 8.0)), Effect::None);
         assert!(input.holding());
         assert!(!input.tick(&scene, 0.2));
         assert!(input.tick(&scene, 0.31), "selection appears before the pointer is released");
         input.apply_text_selection(&mut scene);
         let first = scene.nodes.iter().find(|n| n.id == "a").unwrap();
         assert!(!first.compose_text.as_ref().unwrap().highlight.is_empty());
-        assert_eq!(input.pointer(&scene, PointerEvent::new(PointerKind::Up, 8.0, 8.0)), Effect::Redraw);
-        assert_eq!(input.pointer(&scene, PointerEvent::moved(PointerKind::Drag, 1.0, 8.0, 25.0, 33.0)), Effect::Redraw);
+        assert_eq!(input.pointer(&scene, PointerEvent::new(PointerKind::Up, 40.0, 8.0)), Effect::Redraw);
+        // Android owns drags starting at the system edge, even while text selection is active.
+        assert!(matches!(input.pointer(&scene, PointerEvent::moved(PointerKind::Drag, 1.0, 8.0, 25.0, 33.0)), Effect::Back(_)));
+        assert_eq!(input.pointer(&scene, PointerEvent::moved(PointerKind::Drag, 33.0, 8.0, 25.0, 33.0)), Effect::Redraw);
         input.apply_text_selection(&mut scene);
         let highlighted: Vec<_> = scene.nodes.iter().filter_map(|n| {
             if !n.inspect { return None; }
@@ -1531,7 +1533,7 @@ mod tests {
         }).collect();
         assert_eq!(highlighted, vec!["a", "c"]);
         assert_eq!(input.pointer(&scene, PointerEvent::new(PointerKind::Click, 200.0, 200.0)), Effect::Redraw);
-        assert_eq!(input.pointer(&scene, PointerEvent::new(PointerKind::LongPress, 8.0, 22.0)), Effect::None);
+        assert_eq!(input.pointer(&scene, PointerEvent::new(PointerKind::LongPress, 40.0, 22.0)), Effect::None);
     }
 
     #[test]
