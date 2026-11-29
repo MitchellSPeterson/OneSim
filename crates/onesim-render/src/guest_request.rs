@@ -39,11 +39,20 @@ pub fn handle(fonts: &mut Fonts, method: &str, params: &Value) -> Result<Value, 
 fn encode_picker_image(params: &Value) -> Result<Value, String> {
     let bytes = params["data"].as_str().and_then(unbase64).ok_or("missing image data")?;
     let source = crate::image::decode(&bytes).ok_or("cannot decode the selected image")?;
+    let crop = match &params["crop"] {
+        Value::Null | Value::Bool(false) => None,
+        Value::Bool(true) => {
+            let side = source.width().min(source.height());
+            Some(onesim_protocol::SquareCrop { x: (source.width() - side) / 2, y: (source.height() - side) / 2, side })
+        }
+        rect => Some(serde_json::from_value(rect.clone()).map_err(|_| "invalid crop rectangle")?),
+    };
     let cropped;
-    let image = if params["crop"] == true {
-        let side = source.width().min(source.height());
-        let rect = tiny_skia::IntRect::from_xywh(((source.width() - side) / 2) as i32, ((source.height() - side) / 2) as i32, side, side)
-            .ok_or("invalid crop rectangle")?;
+    let image = if let Some(crop) = crop {
+        if !crop.fits(source.width(), source.height()) {
+            return Err("crop rectangle is outside the image".into());
+        }
+        let rect = tiny_skia::IntRect::from_xywh(crop.x as i32, crop.y as i32, crop.side, crop.side).ok_or("invalid crop rectangle")?;
         cropped = source.clone_rect(rect).ok_or("cannot crop the selected image")?;
         &cropped
     } else {
@@ -509,6 +518,22 @@ mod tests {
         let mut pm = Pixmap::new(w, h).unwrap();
         pm.fill(tiny_skia::Color::from_rgba8(c[0], c[1], c[2], c[3]));
         pm
+    }
+
+    #[test]
+    fn picker_encodes_exact_pixel_rectangle_and_rejects_invalid_bounds() {
+        let mut source = solid(4, 3, [255, 0, 0, 255]);
+        source.pixels_mut()[11] = tiny_skia::PremultipliedColorU8::from_rgba(0, 0, 255, 255).unwrap();
+        let data = base64(&source.encode_png().unwrap());
+        let mut fonts = Fonts::with_fallback(true);
+        let mut encode = |crop: Value| handle(&mut fonts, "image.encode", &json!({"data":data,"format":"png","crop":crop}));
+        let result = encode(json!({"x":3,"y":2,"side":1})).unwrap();
+        let image = crate::image::decode(&unbase64(result["data"].as_str().unwrap()).unwrap()).unwrap();
+        assert_eq!((image.width(), image.height(), image.pixel(0,0).unwrap().blue()), (1, 1, 255));
+        for crop in [json!({"x":4,"y":2,"side":1}), json!({"x":0,"y":0,"side":0}), json!({"x":-1,"y":0,"side":2}),
+            json!({"x":1.5,"y":0,"side":2}), json!({"x":4294967295_u32,"y":0,"side":2}), json!({"side":1})] {
+            assert!(encode(crop).is_err());
+        }
     }
 
     #[test]

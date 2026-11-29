@@ -631,8 +631,11 @@ class Runtime {
         if (n && expoUI.viewName(n.viewName) && expoUI.action(n, cfg.platform, (event, payload) => this.dispatch(n, event, payload, 2))) break;
         const i = this.alerts.findIndex((a) => a.run.has(m.id));
         if (i < 0) return log(`OneSim: action ${m.id} matches no alert`);
-        const [a] = this.alerts.splice(i, 1);
-        this.scheduleEmit();
+        const a = this.alerts[i];
+        if (!a.retain) {
+          this.alerts.splice(i, 1);
+          this.scheduleEmit();
+        }
         this.guard(a.run.get(m.id))();
         break;
       }
@@ -651,6 +654,8 @@ class Runtime {
       case 'blur': this.blur(m.tag); break;
       case 'keyboard': this.keyboard(m.height); break;
       case 'text_input': { // `version` is ignored: the guest owns the text
+        const layerInput = this.alerts.at(-1)?.inputs?.get(m.field);
+        if (layerInput) { layerInput(m.text); break; }
         const n = this.nodes.get(m.field);
         if (n && expoUI.isField(n.viewName)) {
           const max = n.props.maxLength;

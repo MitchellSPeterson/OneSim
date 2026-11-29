@@ -14,6 +14,9 @@ if (process.argv.includes('--browser')) {
       ['--click', 'Choose photo', '--click', 'Amber ridge.jpg', '--expect', 'Photo selected'],
       ['--click', 'Choose documents', '--click', 'שלום.txt', '--click', 'Done', '--expect', '1 document selected', '--expect', 'שלום.txt'],
       ['--click', 'Find favorite videos', '--expect', '0 favorite videos'],
+      ['--open-url', 'exp://localhost/--/crop-photo', '--click', 'Blue inlet.png',
+        '--drag', '40,442,350,0', '--drag', '180,504,220,0', '--drag', '180,566,220,0',
+        '--click', 'Use square crop', '--expect', '1 × 1'],
     ]) {
       const result = spawnSync(process.execPath, [join(root, 'web/test/expo.mjs'), '--metro', 'http://localhost:' + port,
         '--renderer', 'cpu', ...(process.env.SIMCORE_WEB_OUT ? ['--dir', process.env.SIMCORE_WEB_OUT] : []), ...steps], { stdio: 'inherit', timeout: 120000 });
@@ -51,7 +54,8 @@ try {
     }
     const id = find(layer.layer.content);
     assert.ok(layer.run.has(id), label);
-    rt.alerts.pop().run.get(id)();
+    if (!layer.retain) rt.alerts.pop();
+    layer.run.get(id)();
   }
   assert.ok(calls.some(c => c.module === 'ExpoDocumentPicker' && c.method === 'getDocumentAsync' && c.args[0].type[0] === 'text/*'));
   tap('שלום %.txt');
@@ -167,7 +171,7 @@ try {
   assert.deepEqual(await importedMovie.getShape(), { width: 120, height: 80 });
   assert.equal(await importedMovie.getDuration(), 1000);
   await importedMovie.delete();
-  await assert.rejects(pickerImage.launchImageLibraryAsync({ allowsEditing: true, videoMaxDuration: 601 }), /600/);
+  await assert.rejects(pickerImage.launchImageLibraryAsync({ allowsEditing: true, allowsMultipleSelection: true, videoMaxDuration: 601 }), /600/);
   const overlapping = pickerImage.launchImageLibraryAsync({});
   const previous = rt.alerts.at(-1);
   const replacement = pickerImage.launchImageLibraryAsync({ mediaTypes: ['videos'] });
@@ -181,6 +185,38 @@ try {
   for (const folder of nestedName.split('/').slice(0, -1)) tap(folder);
   tap('Back'); tap('عام'); tap('file.docx');
   assert.equal((await nested).assets[0].name, 'file.docx');
+  // Slider input is synchronous with preview updates; confirmation snapshots the rectangle.
+  const editing = pickerImage.launchImageLibraryAsync({ allowsEditing: true, allowsMultipleSelection: true });
+  tap('Amber ridge.jpg');
+  const editor = rt.alerts.at(-1);
+  function descendants(n) { return [n, ...(n.children || (n.child ? [n.child] : [])).flatMap(descendants)]; }
+  const inspectCrop = () => descendants(editor.layer.content).find(n => n.id === 'crop-preview').bitmap.crop;
+  const adjust = (id, text) => {
+    const slider = descendants(editor.layer.content).find(n => n.id === id);
+    editor.inputs.get(slider.field)(text);
+  };
+  assert.deepEqual(inspectCrop(), { x: 20, y: 0, side: 80 });
+  adjust('crop-zoom', '80');
+  adjust('crop-x', '1e9'); adjust('crop-y', '1e9');
+  adjust('crop-y', 'NaN'); adjust('crop-y', ''); adjust('crop-x', 'Infinity');
+  assert.deepEqual(inspectCrop(), { x: 119, y: 79, side: 1 });
+  adjust('crop-x', '-5'); adjust('crop-y', '0.2'); adjust('crop-zoom', '77');
+  assert.deepEqual(inspectCrop(), { x: 0, y: 0, side: 4 });
+  rt.request = async (method, params) => {
+    assert.equal(method, 'image.encode');
+    assert.deepEqual(params.crop, { x: 0, y: 0, side: 4 });
+    return { data: '', width: 4, height: 4 };
+  };
+  tap('Use square crop');
+  assert.equal((await editing).assets[0].width, 4);
+  const abandoned = pickerImage.launchImageLibraryAsync({ allowsEditing: true });
+  tap('Amber ridge.jpg');
+  const stale = rt.alerts.at(-1);
+  const later = pickerImage.launchImageLibraryAsync({ allowsEditing: true });
+  assert.ok(!rt.alerts.includes(stale));
+  tap('Blue inlet.png'); tap('Cancel');
+  assert.deepEqual(await later, { canceled: true, assets: null });
+  assert.equal(await Promise.race([abandoned, Promise.resolve('pending')]), 'pending');
   const storedCount = (await new next.Query().exe()).length;
   const reloaded = createRegistry(rt, h);
   assert.equal((await reloaded.expoModules.ExpoMediaLibraryNext.getPermissionsAsync()).granted, true);
@@ -213,8 +249,35 @@ try {
   const dismiss = rt.alerts.pop();
   dismiss.run.get(dismiss.layer.dismiss)();
   assert.equal((await empty).canceled, true);
+  registry.simulate('medialibrary', { add: [{ filename: 'Tall.png', width: 5, height: 11 }] });
+  const portrait = pickerImage.launchImageLibraryAsync({ allowsEditing: true, presentationStyle: 'fullScreen' });
+  tap('Tall.png');
+  const portraitEditor = rt.alerts.at(-1);
+  assert.equal(portraitEditor.layer.kind, 'cover');
+  const nodes = () => descendants(portraitEditor.layer.content);
+  const portraitRect = () => nodes().find(n => n.id === 'crop-preview').bitmap.crop;
+  assert.deepEqual(portraitRect(), { x: 0, y: 3, side: 5 });
+  const zoom = nodes().find(n => n.id === 'crop-zoom').field;
+  portraitEditor.inputs.get(zoom)('500000');
+  assert.deepEqual(portraitRect(), { x: 2, y: 5, side: 1 });
+  portraitEditor.inputs.get(zoom)('0');
+  assert.deepEqual(portraitRect(), { x: 0, y: 3, side: 5 });
+  tap('Cancel');
+  assert.equal((await portrait).canceled, true);
+  registry.simulate('medialibrary', { reset: true });
   const bulk = Array.from({ length: 1001 }, (_, i) => ({ filename: i + '.jpg', width: 1, height: 1, creationTime: i }));
   registry.simulate('medialibrary', { add: bulk });
   assert.equal((await new next.Query().offset(1000).exe()).length, 1);
   assert.equal((await legacy.getAssetsAsync({ first: 2000 })).assets.length, 1001);
+  const many = pickerImage.launchImageLibraryAsync({ allowsMultipleSelection: true, orderedSelection: true, selectionLimit: 0 });
+  const largeLayer = rt.alerts.at(-1);
+  const buttons = descendants(largeLayer.layer.content).filter(n => n.kind === 'button');
+  assert.equal(buttons.length, 1003);
+  const originalIds = ['1000.jpg', '0.jpg'].map(label => buttons.find(n => n.label.text === label).action);
+  for (const id of originalIds) {
+    assert.equal(rt.alerts.at(-1), largeLayer);
+    largeLayer.run.get(id)();
+  }
+  tap('Done');
+  assert.deepEqual((await many).assets.map(a => a.fileName), ['1000.jpg', '0.jpg']);
 } finally { rmSync(dataDir, { recursive: true, force: true }); }

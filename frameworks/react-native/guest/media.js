@@ -7,6 +7,7 @@ const { Buffer } = require('node:buffer');
 const { pathToFileURL, fileURLToPath } = require('node:url');
 
 const imageInfo = require('./image-info.js');
+const editSquare = require('./media-crop.js');
 const movieMetadata = require('./media-metadata.js');
 const mediaTypeForExtension = require('./media-types.js');
 const mimeOf = name => mediaTypeForExtension(path.extname(name).slice(1)) || 'application/octet-stream';
@@ -58,19 +59,28 @@ module.exports = function createMedia(rt, h, perms, notify) {
     }
     return state;
   }
-  function present({ title, items, kind = 'media', enabled = () => true, multiple, limit = 0, selected = [], ordered, cover, preview, finish, cancel }) {
+  function present({ title, items, kind = 'media', enabled = () => true, multiple, limit = 0, selected = [], ordered, cover, finish, cancel }) {
     return new Promise((resolve, reject) => {
       let folder = '/';
       const chosen = new Set(selected);
       const byId = new Map(items.map(item => [item.id, item]));
+      const ids = new Map();
+      const entry = { kind, retain: true, run: new Map(), layer: null };
+      function close() {
+        const index = rt.alerts.indexOf(entry);
+        if (index >= 0) rt.alerts.splice(index, 1);
+        rt.scheduleEmit();
+      }
       function draw() {
         const run = new Map();
-        function button(text, fn, disabled = false) {
-          const id = ++action;
+        function button(key, text, fn, disabled = false) {
+          if (!ids.has(key)) ids.set(key, ++action);
+          const id = ids.get(key);
           if (!disabled) run.set(id, fn);
           return { kind: 'button', id: 'media-' + id, action: id, disabled, label: { kind: 'text', id: 'label-' + id, text } };
         }
         function complete() {
+          close();
           const result = ordered ? [...chosen].map(id => byId.get(id)).filter(Boolean) : items.filter(item => chosen.has(item.id));
           try { resolve(finish(result)); } catch (e) { reject(e); }
         }
@@ -85,7 +95,7 @@ module.exports = function createMedia(rt, h, perms, notify) {
         const rows = files.map(item => {
           const active = chosen.has(item.id);
           const label = active ? (ordered ? numbers.get(item.id) + '. ' : '✓ ') + item.name : item.name;
-          const select = button(label, () => {
+          const select = button('item:' + item.id, label, () => {
             if (active) chosen.delete(item.id); else chosen.add(item.id);
             if (multiple) draw(); else complete();
           }, !enabled(item) || (!active && limit > 0 && chosen.size >= limit));
@@ -95,21 +105,21 @@ module.exports = function createMedia(rt, h, perms, notify) {
           return { kind: 'hstack', id: 'row-' + item.id, spacing: 14, children: [preview, select] };
         });
         const open = subfolder => { folder = subfolder; draw(); };
-        const links = [...folders].sort().map(name => button(name, () => open(path.join(folder, name))));
-        if (folder !== '/') links.unshift(button('Back', () => open(path.dirname(folder))));
-        const close = button('Cancel', () => resolve(cancel()));
+        const links = [...folders].sort().map(name => button('folder:' + path.join(folder, name), name, () => open(path.join(folder, name))));
+        if (folder !== '/') links.unshift(button('back', 'Back', () => open(path.dirname(folder))));
+        const cancelButton = button('cancel', 'Cancel', () => { close(); resolve(cancel()); });
         const stack = (id, children) => ({ kind: 'vstack', id, spacing: 14, children });
         const heading = { kind: 'text', id: 'media-title', text: folder === '/' ? title : path.basename(folder), modifiers: [{ font: { style: 'title2', weight: 'bold' } }] };
         const children = [heading];
-        if (preview) children.push({ kind: 'image', id: 'crop-preview', bitmap: preview, resizable: true, contentMode: 'fit',
-          modifiers: [{ frame: { width: 240, height: 240 } }] });
         children.push({ kind: 'scroll', id: 'media-scroll', axis: 'vertical', child: stack('media-rows', links.concat(rows)) });
-        if (multiple) children.push(button('Done', complete, !chosen.size && !selected.length));
-        children.push(close);
+        if (multiple) children.push(button('done', 'Done', complete, !chosen.size && !selected.length));
+        children.push(cancelButton);
         const content = stack('media-picker', children);
-        rt.alerts.push({ kind, run, layer: cover ? { kind: 'cover', content } : { kind: 'sheet', dismiss: close.action, dragIndicator: true, content } });
+        entry.run = run;
+        entry.layer = cover ? { kind: 'cover', content } : { kind: 'sheet', dismiss: cancelButton.action, dragIndicator: true, content };
         rt.scheduleEmit();
       }
+      rt.alerts.push(entry);
       draw();
     });
   }
@@ -216,34 +226,33 @@ module.exports = function createMedia(rt, h, perms, notify) {
       return { canceled: false, assets: [await pickAsset(input(source, true), o, true)] };
     },
     async launchImageLibraryAsync(o = {}) {
-      if (o.allowsEditing && !o.allowsMultipleSelection && o.videoMaxDuration > 600) throw error('ERR_MAX_DURATION_WHILE_EDITING_EXCEEDED', "'videoMaxDuration' limits to 600 when 'allowsEditing=true'");
+      if (o.allowsEditing && o.videoMaxDuration > 600) throw error('ERR_MAX_DURATION_WHILE_EDITING_EXCEEDED', "'videoMaxDuration' limits to 600 when 'allowsEditing=true'");
       const types = [].concat(o.mediaTypes || []);
       const items = library().assets.filter(a => mediaType(a) === 'video' ? types.includes('videos') :
         mediaType(a) === 'image' && (!types.length || types.includes('images') || (types.includes('livePhotos') && a.paired)));
       const previous = rt.alerts.findIndex(a => a.kind === 'imagePicker');
       if (previous >= 0) rt.alerts.splice(previous, 1);
-      return present({ kind: 'imagePicker', title: 'OneSim media', items, multiple: o.allowsMultipleSelection, ordered: o.orderedSelection,
-        limit: o.allowsMultipleSelection ? o.selectionLimit : 1, cover: /^(fullScreen|overFullScreen|currentContext|overCurrentContext)$/.test(o.presentationStyle),
+      const multiple = o.allowsMultipleSelection && !o.allowsEditing;
+      const cover = /^(fullScreen|overFullScreen|currentContext|overCurrentContext)$/.test(o.presentationStyle);
+      return present({ kind: 'imagePicker', title: 'OneSim media', items, multiple, ordered: o.orderedSelection,
+        limit: multiple ? o.selectionLimit : 1, cover,
         finish: async selected => {
-          if (o.allowsEditing && !o.allowsMultipleSelection && mediaType(selected[0]) === 'image') {
-            const result = await pickAsset(selected[0], o);
-            const preview = { path: fileURLToPath(result.uri), width: result.width, height: result.height, scale: 1 };
-            return present({ kind: 'imagePicker', title: 'Square crop', preview, items: [{ id: 'apply', name: 'Use square crop' }],
-              cancel: () => ({ canceled: true, assets: null }), finish: () => ({ canceled: false, assets: [result] }) });
+          if (o.allowsEditing && mediaType(selected[0]) === 'image') {
+            return editSquare(rt, selected[0], () => ++action, crop => pickAsset(selected[0], o, false, crop), cover);
           }
           return { canceled: false, assets: await Promise.all(selected.map(a => pickAsset(a, o))) };
         },
         cancel: () => ({ canceled: true, assets: null }) });
     },
   };
-  async function pickAsset(a, o, camera = false) {
+  async function pickAsset(a, o, camera = false, selectedCrop) {
     const type = mediaType(a);
     const paired = !o.allowsEditing && a.paired && [].concat(o.mediaTypes || []).includes('livePhotos');
     let { width, height, size, name, mimeType } = a;
     let output;
     let base64 = null;
     if (type === 'image') {
-      const crop = !!o.allowsEditing && !o.allowsMultipleSelection;
+      const crop = selectedCrop ?? !!o.allowsEditing;
       const quality = Math.max(0, Math.min(1, o.quality ?? 1));
       const format = mimeType === 'image/jpeg' ? 'jpeg' : 'png';
       const encode = format => rt.request('image.encode', { data: fs.readFileSync(a.file).toString('base64'), format, crop, quality });

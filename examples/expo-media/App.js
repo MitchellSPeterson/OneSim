@@ -31,15 +31,17 @@ export default function App() {
 
   useEffect(() => {
     const open = (url) => {
-      if (url?.split('?')[0].endsWith('/--/favorite-videos')) run(findFavoriteVideos);
+      const route = url?.split('?')[0];
+      if (route?.endsWith('/--/favorite-videos')) run(findFavoriteVideos);
+      if (route?.endsWith('/--/crop-photo')) run(() => choosePhoto(true));
     };
     Linking.getInitialURL().then(open);
     const subscription = Linking.addEventListener('url', ({ url }) => open(url));
     return () => subscription.remove();
   }, []);
 
-  async function choosePhoto() {
-    const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] });
+  async function choosePhoto(allowsEditing = false) {
+    const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing });
     if (picked.canceled) return { title: 'Photo selection cancelled' };
     const photo = picked.assets[0];
     return { title: 'Photo selected', detail: `${photo.width} × ${photo.height}`, photo: photo.uri };

@@ -660,7 +660,7 @@ one request from stdin (guest tests without a host).
   full-size premultiplied bitmap, as expo-image's Swift encoder: the same string as iOS).
 - `image.thumbhash` `{path}` → base64 ThumbHash (`generateThumbhashAsync`; the image drawn into at most 100 x 100 first,
   bilinear where iOS uses Core Graphics, so the bytes can differ slightly).
-- `image.encode` accepts `{data, format, quality?, crop?}`. The host decodes base64 image bytes, optionally crops a centered square, and returns `{data, width, height}` with JPEG or PNG bytes. JPEG quality ranges from 0 to 1.
+- `image.encode` accepts `{data, format, quality?, crop?}`. The host decodes base64 image bytes and returns `{data, width, height}` with JPEG or PNG bytes. Set `crop` to `true` for a centered square, or to `{x, y, side}` for a square in source pixels measured from the upper left. The host rejects non-integer, empty and out-of-bounds rectangles. A bitmap Image may present the same rectangle in `bitmap.crop` for a live preview. JPEG quality ranges from 0 to 1.
 - `image.decode_hash` `{uri, width?, height?}` → `{png, width, height}` (base64 PNG): a `blurhash:/` source at
   `width` x `height` (default 16) or a `thumbhash:/` source at its own size.
 - `text.render` `{text, family?, fonts?: [path], size, color: 0xAARRGGBB, lineHeight?, scale}` →
