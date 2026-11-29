@@ -444,8 +444,16 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot fonts              --click Fonts
       rrshot fonts-dark         --dark --click Fonts
     }
+    rr_states_media() {
+      rrshot home
+      rrshot home-dark       --dark
+      if [ "$ios" = 27.2 ]; then
+        rrshot favorite-videos --click "Find favorite videos" --wait 600
+      fi
+    }
     [ -z "$smoke" ] || continue
     rr_group examples/expo-apis apis rr_states_apis rn-apis-ios
+    rr_group examples/expo-media media rr_states_media rn-media-ios
     rr_group examples/expo-default tabs rr_states_tabs
     rr_group examples/expo-router-stack stack rr_states_stack
     if [ -d examples/expo-ui/node_modules ]; then
