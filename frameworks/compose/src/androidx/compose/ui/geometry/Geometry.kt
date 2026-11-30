@@ -90,3 +90,30 @@ data class Rect(val left: Float, val top: Float, val right: Float, val bottom: F
 }
 
 fun Rect(offset: Offset, size: Size) = Rect(offset.x, offset.y, offset.x + size.width, offset.y + size.height)
+
+data class CornerRadius(val x: Float, val y: Float = x) {
+    companion object { val Zero = CornerRadius(0f) }
+}
+
+data class RoundRect(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val topLeftCornerRadius: CornerRadius = CornerRadius.Zero,
+    val topRightCornerRadius: CornerRadius = CornerRadius.Zero,
+    val bottomRightCornerRadius: CornerRadius = CornerRadius.Zero,
+    val bottomLeftCornerRadius: CornerRadius = CornerRadius.Zero,
+) {
+    constructor(
+        rect: Rect,
+        topLeft: CornerRadius = CornerRadius.Zero,
+        topRight: CornerRadius = CornerRadius.Zero,
+        bottomRight: CornerRadius = CornerRadius.Zero,
+        bottomLeft: CornerRadius = CornerRadius.Zero,
+    ) : this(rect.left, rect.top, rect.right, rect.bottom, topLeft, topRight, bottomRight, bottomLeft)
+
+    constructor(rect: Rect, cornerRadius: CornerRadius) : this(
+        rect.left, rect.top, rect.right, rect.bottom, cornerRadius, cornerRadius, cornerRadius, cornerRadius,
+    )
+}

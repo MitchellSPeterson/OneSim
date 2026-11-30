@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Capture the Android reference states for scripts/compare-android.sh on a real emulator.
-# Usage: AGENT_DEVICE=<agent-device command from the T3 device tools' device_open> tests/fixtures/compose-android/capture.sh
+# Usage: AGENT_DEVICE=<agent-device command> tests/fixtures/compose-android/capture.sh [--text-only]
 # Needs: a booted Pixel 10a emulator (Android 17, API 37), adb on PATH or $ANDROID_HOME, Java 17+.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -72,6 +72,31 @@ capture_navigation() {
   launch com.example.navigation.ModalRailActivity; tap "$(ref 'Expand rail')"; w 1200; shot rail-modal
 }
 
+capture_text() {
+  $AD settings appearance light >/dev/null
+  launch com.example.text.TextActivity; shot text
+  tap 156 412; shot text-tapped
+  # Capture after text is selected and while the finger is still held.
+  "$ADB" shell input touchscreen swipe 122 598 122 598 4500 &
+  hold=$!
+  shot text-selected
+  wait "$hold"
+  shot text-toolbar
+  launch com.example.text.InlineTextActivity; shot text-inline
+  launch com.example.text.RichTextActivity; shot text-rich
+  "$ADB" shell input keyboard keyevent KEYCODE_TAB
+  "$ADB" shell input keyboard keyevent KEYCODE_TAB KEYCODE_DPAD_DOWN
+  shot text-link-focused
+  "$ADB" shell input touchscreen swipe 150 865 150 865 4500 &
+  hold=$!
+  shot text-link-pressed
+  wait "$hold"
+  launch com.example.text.TextEffectsActivity; shot text-effects
+  launch com.example.text.TextPaintActivity; shot text-paint
+  launch com.example.text.TextDirectionActivity; shot text-direction
+}
+
+if [[ "${1:-}" == --text-only ]]; then capture_text; demo exit; exit 0; fi
 $AD settings appearance light >/dev/null
 # SIMCORE_CAPTURE_ONLY=interaction|navigation recaptures just those states.
 if [ "${SIMCORE_CAPTURE_ONLY:-}" = interaction ]; then capture_interaction; demo exit; exit 0; fi
@@ -91,4 +116,5 @@ $AD swipe 226 822 532 822 >/dev/null
 shot input-changed
 capture_interaction
 capture_navigation
+capture_text
 demo exit
