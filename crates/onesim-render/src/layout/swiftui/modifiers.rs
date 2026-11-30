@@ -333,6 +333,7 @@ impl Ctx<'_> {
             | Modifier::ListRow(_)
             | Modifier::ContentMargins(_)
             | Modifier::ScrollIndicators(_)
+            | Modifier::ScrollRefresh(_)
             | Modifier::ScrollTargetBehavior(_)
             | Modifier::ScrollPosition => self.mods(v, rest, p, env),
             Modifier::Animation(opt) => {

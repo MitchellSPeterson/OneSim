@@ -1122,26 +1122,9 @@ public struct ContentTransition: Equatable, Sendable {
     }
 }
 
-struct _ContentTransitionView<Content: View>: View, _Flattenable {
-    typealias Body = Never
-    var body: Never { fatalError() }
-    let content: Content, transition: ContentTransition
-    func _children(_ path: String) -> [Node] {
-        let rt = _Runtime.shared
-        let saved = rt.contentTransition
-        rt.contentTransition = transition
-        defer { rt.contentTransition = saved }
-        return _modTargets(content, path).map {
-            var n = $0
-            n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [["contentTransition": transition.wireName]]
-            return n
-        }
-    }
-}
-
 extension View {
     public func contentTransition(_ transition: ContentTransition) -> some View {
-        _ContentTransitionView(content: self, transition: transition)
+        environment(\.contentTransition, transition)
     }
 }
 

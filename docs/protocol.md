@@ -40,6 +40,7 @@ Mismatched major version → `protocol_version` error.
 | `set_appearance` | `{"session_id","mode":"light"\|"dark"}` | `{}` |
 | `set_scene_phase` | `{"session_id","phase":"active"\|"inactive"\|"background"}` | `{"scene_phase"}` (SwiftUI, section V; React Native: AppState, section H) |
 | `open_url` | `{"session_id","url"}` | `{"scene_phase"}` (SwiftUI, section V; iOS React Native: Linking, section H) |
+| `continue_user_activity` | `{"session_id","activityType","attributes"?:{...}}` | `{"scene_phase"}` (SwiftUI, section Y) |
 | `send_pointer_event` | `{"session_id","event":{"kind":"down"\|"up"\|"click","x","y"}}` | `{"hit": <node id or null>, "action": <bool>}` |
 | `send_drag_phase` | `{"session_id","phase":"begin"\|"move"\|"end","x","y","time_ms"?:f64}` | `{"changed": <bool>}` (incremental finger drag; `time_ms` defaults to `clock_ms`) |
 | `send_keyboard_event` | `{"session_id","event":{...}}` | `unsupported` error in v1 |
@@ -85,6 +86,7 @@ Host → guest (guest stdin):
 - `{"type":"environment","appearance":"light"|"dark","viewport":{"width","height"},"dynamicTypeSize"?:"large"}` — guest re-evaluates and sends a new tree. `dynamicTypeSize` is omitted at the default (`large`); the guest also gets `SIMCORE_DYNAMIC_TYPE` at launch. The host does the text sizing (below); the guest may later expose it as `@Environment(\.dynamicTypeSize)`.
 - `{"type":"scene_phase","phase":"active"|"inactive"|"background"}` and `{"type":"open_url","url"}` — app lifecycle
   (SwiftUI: section V; React Native: AppState and Linking, section H); the guest answers each with a tree.
+- `{"type":"continue_user_activity","activityType","attributes"?:{...}}` sends a simulated activity to SwiftUI (section Y). The guest answers with a tree.
 - `{"type":"shutdown"}` — guest exits 0.
 
 ### ViewNode (normalized view tree, produced by Swift, consumed by Rust)
@@ -132,7 +134,7 @@ centered in it.
 #include <stdint.h>
 #include <stddef.h>
 
-// Called on the thread that is inside simcore_runtime_run().
+// Called on the thread that calls run or handle_line.
 typedef void (*simcore_action_cb)(void *ctx, uint64_t action_id);
 typedef void (*simcore_env_cb)(void *ctx, const char *appearance, double width, double height);
 
@@ -154,6 +156,9 @@ void simcore_report_error(const char *msg);
 // returns 0 after `shutdown` or stdin EOF.
 int32_t simcore_runtime_run(void);
 
+// Process one host line in a guest-owned event loop. Returns 0 on shutdown, 1 otherwise.
+int32_t simcore_runtime_handle_line(const char *line);
+
 // Thread-local last error; pointer valid until the next simcore_* call on this thread. Do not free.
 const char *simcore_last_error(void);
 ```
@@ -161,7 +166,8 @@ const char *simcore_last_error(void);
 All Swift values cross as bytes/C strings; no Swift objects or pointers to
 temporaries are retained by Rust. Single-threaded: all calls from one thread.
 `simcore_runtime_set_wake` registers the read end of a pipe. `simcore_runtime_run` polls it with stdin
-and runs the callback on that same thread. `AsyncImage` HTTP completions use it, because this loop does not service Dispatch.
+and runs the callback on that same thread. The native Swift guest uses its main run loop and
+`simcore_runtime_handle_line` so Swift concurrency and Dispatch completions can run between host messages.
 
 ---
 
@@ -1331,3 +1337,10 @@ the rest close up. A tap outside and a swipe down run `dismiss`. `subject` and `
 - Host: the Compose layout adds a scene node of kind `system_back` (the app's window; not drawn, not hit). With it, a drag starting within 24 dp of the left or right screen edge is a back swipe (gesture navigation) instead of a touch on the app: `progress` is the distance swiped toward the other edge over the screen width (0...1), and the swipe commits when released at least 32 dp from where it started, else cancels. A whole `drag` sends start, 8 progress events 16 ms apart and the release; live drags send each phase as the finger moves. Moving the app out of the foreground cancels a swipe in progress.
 - Input: key `back` (`input.key`, CLI `--key back`, web `sim.key("back")`). The web viewer maps Escape to `back` unless a Compose text link has focus. The `back` key fails for apps without a `system_back` node.
 - Guest: back goes to the activity's `OnBackPressedDispatcher`: the most recently added enabled `OnBackPressedCallback` handles a gesture from start to end (`handleOnBackStarted` / `Progressed` / `Pressed` / `Cancelled`, `BackEventCompat` in window pixels, `swipeEdge` 0 left, 1 right, 2 none). With none enabled, the activity finishes: the guest sends `{"type":"event","name":"activity.finished","detail":{}}` and keeps its last frame.
+
+## Y. SwiftUI refresh and user activities
+
+- A vertical SwiftUI `scroll` or `list` can carry the modifier `{"scrollRefresh":{"action"?:u64,"refreshing":bool}}`. The action is absent when disabled. A finger drag released at least 100 points past the unresisted top edge invokes the action with the current tree version. A cancelled drag or release during a refresh only settles the scroll. When `refreshing` is true, the scroll content moves down by a 60⅓-point band containing a spinner. Guest code can also call the action from `@Environment(\.refresh)`.
+- `continue_user_activity` (v2 `app.continueUserActivity` with `sessionId`) brings a SwiftUI session forward the same way as `open_url`. The host sends it to the guest between `inactive` and `active` when foregrounding. The activity type must be a nonempty string. The guest passes the message through its layout callback to every currently visible matching handler in view order.
+- The native Darwin guest constructs a Foundation `NSUserActivity` from `attributes`. Recognized fields are `title`, `userInfo` (JSON object), `webpageURL`, `referrerURL`, `targetContentIdentifier`, `persistentIdentifier`, `requiredUserInfoKeys` (array of strings), `eligibleForHandoff`, `eligibleForSearch`, `eligibleForPublicIndexing`, and `needsSave` (Booleans).
+- The guest reports changes to advertised activities as `{"type":"event","name":"user_activity.changed","detail":{"id","activityType","active","attributes"?}}`. The host forwards them on the v2 event stream. `id` identifies the visible modifier within the session. `attributes` is present when active. Handoff, Spotlight indexing, and continuation streams need an OS activity provider.

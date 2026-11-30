@@ -33,13 +33,13 @@ pub const METHODS: &[&str] = &[
     "input.tap", "input.press", "input.type", "input.key", "input.scroll", "input.swipe", "input.drag",
     "render.screenshot", "render.frame", "render.backend", "render.tree", "render.inspect",
     "device.list", "device.set", "device.rotate", "device.appearance", "device.keyboard", "device.pasteboard",
-    "app.setScenePhase", "app.openURL",
+    "app.setScenePhase", "app.openURL", "app.continueUserActivity",
     "modules.list", "modules.simulate", "events.subscribe", "events.unsubscribe",
 ];
 
 pub const EVENTS: &[&str] = &[
     "runtime.ready", "runtime.error", "runtime.stopped", "runtime.paused", "runtime.resumed", "bundle.loaded",
-    "bundle.reloaded", "bundle.error", "refresh.applied", "render.updated", "navigation.changed", "module.unsupported",
+    "bundle.reloaded", "bundle.error", "refresh.applied", "render.updated", "navigation.changed", "module.unsupported", "user_activity.changed",
     "module.called", "pasteboard.changed",
 ];
 
@@ -256,6 +256,16 @@ struct OpenUrlP {
     #[serde(default)]
     session_id: String,
     url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ContinueUserActivityP {
+    #[serde(default)]
+    session_id: String,
+    activity_type: String,
+    #[serde(default)]
+    attributes: serde_json::Map<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -884,6 +894,15 @@ fn session_call(srv: &Server, method: &str, p: &Value) -> R {
             let url = a.url.ok_or_else(|| bad("url required"))?;
             en.with(|h| {
                 h.open_url(&en.id, &url)?;
+                h.scene_phase(&en.id)
+            })
+            .map(|ph| json!({"phase": ph.as_str()}))
+        }
+        "app.continueUserActivity" => {
+            let a: ContinueUserActivityP = args(p)?;
+            let en = srv.entry(&a.session_id)?;
+            en.with(|h| {
+                h.continue_user_activity(&en.id, a.activity_type, a.attributes)?;
                 h.scene_phase(&en.id)
             })
             .map(|ph| json!({"phase": ph.as_str()}))

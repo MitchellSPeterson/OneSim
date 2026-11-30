@@ -23,7 +23,9 @@ For current support by API and platform, see the [compatibility tables](compatib
 | v0.2 M4 native-module registry (implemented/simulated/unsupported, PRD diagnostics; clipboard, haptics, location, permissions simulated), JSON-RPC 2.0 over WebSocket (`onesim serve --listen`, `docs/api.md`), per-session ordered events with replay, TypeScript SDK (`sdk/typescript`), DemoKit-style example (`examples/demokit-integration`) | done |
 | Compose C0: unmodified Compose app (Activity + `setContent`) on the real Compose runtime, own `ui`/`foundation`/`material3`, Compose measure/place in the host, Pixel 10a device with Android status bar and gesture handle (`onesim run examples/compose-counter`) | done (Android 17 emulator pixel gate: `scripts/compare-android.sh`) |
 
-The Expo guest runs on Node and emits `navigation.changed` for Expo Router. Push and pop animations, redbox UI, and landscape remain unsupported.
+The Expo guest runs on Node and emits `navigation.changed` for Expo Router. The renderer still needs native stack push and pop animations ([#159](https://github.com/MitchellSPeterson/OneSim/issues/159)).
+Device rotation is portrait-only. The `expo-screen-orientation` batch covers landscape locks ([#158](https://github.com/MitchellSPeterson/OneSim/issues/158)).
+The guest reports errors through `get_errors`. The redbox display is tracked in [#167](https://github.com/MitchellSPeterson/OneSim/issues/167).
 
 SwiftUI since v0.1: presentations (alerts, sheets, dialogs, covers), value navigation, environment objects, lifecycle, `onChange`, `onTapGesture`, `@AppStorage`, lazy stacks, `Form`, `Picker`, `Slider`, `ProgressView`, `SecureField`, `LabeledContent`, `TabView`/`Tab`/`.badge` ([compatibility](compatibility/swiftui/README.md)).
 
@@ -31,7 +33,10 @@ SwiftUI since v0.1: presentations (alerts, sheets, dialogs, covers), value navig
 
 ### SwiftUI
 
-Add `.task` with async runtime wakeups, and `@Observable` and `@Bindable` through a macro plugin. Other planned APIs include `.toolbar`, `ToolbarItem`, `@FocusState`, `LazyVGrid`, `Grid`, `Image("asset")`, `.searchable`, `.swipeActions`, `.refreshable`, and animations.
+See the [remaining SwiftUI coverage batches (#138)](https://github.com/MitchellSPeterson/OneSim/issues/138) for the full list of open work.
+The first batches cover core view types and modifier protocols ([#139](https://github.com/MitchellSPeterson/OneSim/issues/139)), custom layout ([#140](https://github.com/MitchellSPeterson/OneSim/issues/140)),
+and layout, safe area, and hit-testing modifiers ([#141](https://github.com/MitchellSPeterson/OneSim/issues/141)).
+Other batches include list row and section modifiers ([#143](https://github.com/MitchellSPeterson/OneSim/issues/143)), localized text and asset images ([#147](https://github.com/MitchellSPeterson/OneSim/issues/147)), and remaining toolbar, navigation, tab, and search APIs ([#151](https://github.com/MitchellSPeterson/OneSim/issues/151)).
 
 ### Jetpack Compose
 

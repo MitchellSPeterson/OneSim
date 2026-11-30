@@ -233,6 +233,14 @@ pub struct ScrollIndicators {
     pub vertical: Option<String>,
 }
 
+/// Refresh control owned by a vertical SwiftUI scroll container.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScrollRefresh {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<u64>,
+    pub refreshing: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Modifier {
@@ -286,6 +294,8 @@ pub enum Modifier {
     ScrollTargetLayout(bool),
     /// `.scrollPosition(id:)` is attached to this scroll view.
     ScrollPosition,
+    /// `.refreshable`: starts the handler on release and keeps its indicator open until it finishes.
+    ScrollRefresh(ScrollRefresh),
     /// `.kerning(_:)` in points, added to the font's fitted tracking.
     Kerning(f64),
     /// `.tracking(_:)` in points, added to the font's fitted tracking.

@@ -1580,6 +1580,29 @@ mod tests {
     }
 
     #[test]
+    fn swiftui_refresh_uses_the_scroll_edge_and_active_inset() {
+        use onesim_protocol::{PointerEvent, PointerKind};
+        let list = |refreshing| format!(
+            r#"{{"kind":"list","id":"list","style":"plain","sections":[{{"rows":[{{"kind":"text","id":"row","text":"Row"}}]}}],
+                 "modifiers":[{{"scrollRefresh":{{"action":7,"refreshing":{refreshing}}}}}]}}"#
+        );
+        let idle = phone(&list(false));
+        let active = phone(&list(true));
+        assert!(idle.nodes.iter().all(|n| n.kind != "refresh"));
+        assert!(matches!(by_id(&active, "list#refresh").glyph, Some((Glyph::SpinnerLarge { spins: true, .. }, _))));
+        near(by_id(&active, "row").bounds.y - by_id(&idle, "row").bounds.y, 181.0 / 3.0);
+        let drag = |dy| PointerEvent::moved(PointerKind::Drag, 150.0, 200.0, 0.0, dy);
+        let mut input = crate::Interaction::default();
+        input.version = 42;
+        assert!(!matches!(input.pointer(&idle, drag(99.0)), crate::Effect::Action { .. }));
+        assert_eq!(input.pointer(&idle, drag(100.0)), crate::Effect::Action { id: 7, version: 42 });
+        assert!(!matches!(input.pointer(&active, drag(500.0)), crate::Effect::Action { .. }));
+        input.drag(&idle, crate::DragPhase::Begin, 150.0, 200.0, 0.0);
+        input.drag(&idle, crate::DragPhase::Move, 150.0, 700.0, 100.0);
+        assert!(!matches!(input.cancel_touches(&idle), crate::Effect::Action { .. }));
+    }
+
+    #[test]
     fn long_list_scrolls_and_clips_hit_tests() {
         let rows: Vec<String> = (0..30)
             .map(|i| format!(r#"{{"kind":"button","id":"r{i}","action":{i},"style":"navigationLink","label":{{"kind":"text","id":"r{i}.t","text":"Row {i}"}}}}"#))

@@ -110,6 +110,7 @@ fn android_expo_session_uses_the_android_profile() {
     assert_eq!(info["framework"], "react-native");
     assert_eq!(info["platform"], "android");
     assert_eq!(info["osVersion"], "17");
+    assert_eq!(c.code("app.continueUserActivity", json!({"sessionId": id, "activityType": "app.message"})), "unsupported");
     assert_eq!(info["device"], "Pixel 10a");
     assert_eq!(info["scale"], 2.625);
     assert_eq!(c.code("device.set", json!({"sessionId": id, "device": "iPhone 18 Pro"})), "unsupported");
@@ -224,4 +225,33 @@ fn scene_phase_and_open_url_over_websocket() {
     assert_eq!(c.code("session.create", json!({"framework": "swiftui", "appPath": GUEST, "launchURL": "x"})), "bad_request");
     // React Native takes a launch URL on iOS only (Linking.getInitialURL).
     assert_eq!(c.code("session.create", json!({"framework": "expo", "platform": "android", "launchURL": "app://x"})), "unsupported");
+}
+
+#[test]
+fn user_activity_over_websocket() {
+    let mut c = Client::connect(&start());
+    let caps = init(&mut c);
+    assert!(caps["capabilities"]["methods"].as_array().unwrap().contains(&json!("app.continueUserActivity")));
+    assert!(caps["capabilities"]["events"].as_array().unwrap().contains(&json!("user_activity.changed")));
+
+    let session = c.ok("session.create", json!({"framework": "swiftui", "appPath": GUEST, "load": true}));
+    let sid = &session["sessionId"];
+    c.ok("events.subscribe", json!({"sessionId": sid, "names": ["user_activity.changed"]}));
+    c.ok("app.setScenePhase", json!({"sessionId": sid, "phase": "background"}));
+    let attrs = json!({"title": "Résumé", "userInfo": {"message": [null, {"text": "مرحبا"}]}});
+    let method = "app.continueUserActivity";
+    assert_eq!(c.ok(method, json!({"sessionId": sid, "activityType": "app.試", "attributes": attrs}))["phase"], "active");
+    let root = c.ok("render.tree", json!({"sessionId": sid}));
+    assert!(find(&root["root"], "Lifecycle: inactive,background,inactive,activity:app.試,active"), "{root}");
+    let event = c.event("user_activity.changed", |d| d["activityType"] == "app.試");
+    assert_eq!(event["data"], json!({"id": "activity", "activityType": "app.試", "active": true, "attributes": attrs}));
+
+    assert_eq!(c.ok(method, json!({"sessionId": sid, "activityType": "app.noAttributes"}))["phase"], "active");
+    let event = c.event("user_activity.changed", |d| d["activityType"] == "app.noAttributes");
+    assert_eq!(event["data"]["attributes"], json!({}));
+    assert_eq!(c.code(method, json!({"sessionId": sid, "activityType": ""})), "bad_request");
+    assert_eq!(c.code(method, json!({"sessionId": sid})), "bad_request");
+    assert_eq!(c.code(method, json!({"sessionId": sid, "activityType": "app.message", "attributes": []})), "bad_request");
+    assert_eq!(c.code(method, json!({"sessionId": "s99", "activityType": "app.message"})), "not_found");
+    c.ok("session.destroy", json!({"sessionId": sid}));
 }

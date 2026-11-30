@@ -9,7 +9,7 @@ pub type TextCb = Option<unsafe extern "C" fn(*mut c_void, u64, *const c_char)>;
 pub type EnvCb = Option<unsafe extern "C" fn(*mut c_void, *const c_char, f64, f64)>;
 /// (ctx, phase 0 start / 1 move / 2 end / 3 cancel, time ms, points, point count, keys, frames, target count).
 pub type GestureCb = Option<unsafe extern "C" fn(*mut c_void, i32, f64, *const f64, usize, *const *const c_char, *const f64, usize)>;
-/// (ctx, whole host JSON line for `geometry`, `scroll_position`, `layout`, `tick`, `scene_phase`, `open_url` or `pasteboard`).
+/// (ctx, whole host JSON line for layout, app lifecycle, timer or pasteboard messages).
 pub type LayoutCb = Option<unsafe extern "C" fn(*mut c_void, *const c_char)>;
 /// Guest work finished off the runtime thread (an `AsyncImage` HTTP completion). Same ctx as the other callbacks.
 pub type WakeCb = Option<unsafe extern "C" fn(*mut c_void)>;
@@ -124,7 +124,7 @@ fn handle_line(line: &str) -> bool {
                 deliver_gesture(cb, ctx, &v);
             }
         }
-        Some("geometry" | "scroll_position" | "layout" | "tick" | "pasteboard" | "scene_phase" | "open_url") => {
+        Some("geometry" | "scroll_position" | "layout" | "tick" | "pasteboard" | "scene_phase" | "open_url" | "continue_user_activity") => {
             if let Some(cb) = STATE.with(|s| s.borrow().on_layout) {
                 let owned = CString::new(line).unwrap_or_default();
                 unsafe { cb(ctx as *mut c_void, owned.as_ptr()) };
@@ -288,6 +288,18 @@ pub extern "C" fn simcore_runtime_run() -> i32 {
             Err(e) => { set_err(format!("stdin read failed: {e}")); return 1 }
         }
     }
+}
+
+/// Feed one host line to a guest that owns its event loop. Returns 0 on shutdown, 1 otherwise.
+///
+/// # Safety
+/// `line` must be NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn simcore_runtime_handle_line(line: *const c_char) -> i32 {
+    if line.is_null() {
+        return 0;
+    }
+    i32::from(handle_line(&CStr::from_ptr(line).to_string_lossy()))
 }
 
 /// Stdin plus the wake pipe. The callback runs on this thread, with no `STATE` borrow held.
@@ -522,6 +534,17 @@ mod tests {
         assert!(!handle_line(r#"{"type":"shutdown"}"#));
         SEEN.with(|s| assert_eq!(*s.borrow(), vec!["a7", "edark10x20", "t4=hi é"]));
         assert!(lines(&b).last().unwrap().contains(r#""type":"error""#));
+    }
+
+    #[test]
+    fn guest_owned_loop_receives_activity_and_shutdown() {
+        let _buffer = setup();
+        simcore_runtime_set_layout_callback(Some(on_layout));
+        let activity = CString::new(r#"{"type":"continue_user_activity","activityType":"org.onesim.試"}"#).unwrap();
+        assert_eq!(unsafe { simcore_runtime_handle_line(activity.as_ptr()) }, 1);
+        SEEN.with(|s| assert_eq!(*s.borrow(), vec![format!("l{}", activity.to_string_lossy())]));
+        let shutdown = CString::new(r#"{"type":"shutdown"}"#).unwrap();
+        assert_eq!(unsafe { simcore_runtime_handle_line(shutdown.as_ptr()) }, 0);
     }
 
     #[cfg(unix)]

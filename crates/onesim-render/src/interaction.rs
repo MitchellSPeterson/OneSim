@@ -152,6 +152,8 @@ pub const SYSTEM_BACK: &str = "system_back";
 const DOUBLE_TAP_GAP_MS: f64 = 100.0;
 /// A finger must move this far (pt) before a scroller takes a touch from a tap-only gesture view (UIScrollView's slop).
 pub(crate) const PAN_SLOP: f64 = 10.0;
+/// Finger travel beyond the top edge before pull-to-refresh accepts a release.
+const REFRESH_PULL: f64 = 100.0;
 /// Synthesized whole gestures (`drag`, `pinch`, `rotate`) move in this many steps, one per frame.
 const GESTURE_STEPS: u32 = 8;
 const FRAME_MS: f64 = 16.0;
@@ -179,6 +181,8 @@ struct Drag {
     raw: f64,
     /// Last finger position along the axis (points).
     last: f64,
+    /// A cancellation settles to rest without activating pull-to-refresh.
+    may_refresh: bool,
     /// Recent (time ms, finger position) samples for the release velocity.
     samples: Vec<(f64, f64)>,
 }
@@ -634,7 +638,7 @@ impl Interaction {
     fn catch(&mut self, n: &crate::Node, x: f64, y: f64) {
         let info = n.scroll.expect("scroller");
         let (o, max, d, f) = axis(n, info.offset, x, y);
-        self.drag = Some(Drag { id: n.id.clone(), pager_start: None, raw: unshown(o, max, d), last: f, samples: vec![] });
+        self.drag = Some(Drag { id: n.id.clone(), pager_start: None, raw: unshown(o, max, d), last: f, may_refresh: true, samples: vec![] });
     }
 
     /// A finger drag (touch scrolling). `Begin` at the touch-down point, `Move` as it moves, `End`
@@ -738,6 +742,15 @@ impl Interaction {
                 let id = d.id;
                 if let Some((idx, n)) = scene.nodes.iter().enumerate().find(|(_, n)| n.id == id) {
                     let info = n.scroll.expect("scroller");
+                    if let Some(action) = n.scroll_refresh
+                        .filter(|r| !r.refreshing && d.may_refresh && info.vertical && d.raw + d.last - y <= -REFRESH_PULL)
+                        .and_then(|r| r.action)
+                    {
+                        self.scroll.insert(id, (0.0, 0.0));
+                        self.motion.remove(&n.id);
+                        self.acted = true;
+                        return Effect::Action { id: action, version: self.version };
+                    }
                     if let Some(pager) = &n.pager {
                         let moved = self.scroll.remove(&id).is_some();
                         let idle = pager.selected as f64 * n.bounds.w;
@@ -961,6 +974,7 @@ impl Interaction {
             (None, Some(d)) => last(&d.samples),
             (None, None) => return if link_released { Effect::Redraw } else { Effect::None },
         } + VELOCITY_WINDOW + 1.0;
+        if let Some(d) = &mut self.drag { d.may_refresh = false; }
         self.drag(scene, DragPhase::End, 0.0, 0.0, t)
     }
 
@@ -1211,7 +1225,10 @@ impl Interaction {
                     }
                     let at_largest = p.detent + 1 >= p.tops.len() || p.scrolls_first;
                     let content = scene.scroll_target(p.start.0, p.start.1).map(|i| &scene.nodes[i]);
-                    let scrolls = at_largest && content.and_then(|n| n.scroll).is_some_and(|s| dy < 0.0 || s.offset.1 > 0.0);
+                    let scrolls = at_largest && content.is_some_and(|n| {
+                        n.scroll.is_some_and(|s| dy < 0.0 || s.offset.1 > 0.0)
+                            || n.scroll_refresh.is_some_and(|r| r.action.is_some())
+                    });
                     if scrolls {
                         // Hand the touch to the scroller, from where it started.
                         self.sheet_drag = None;

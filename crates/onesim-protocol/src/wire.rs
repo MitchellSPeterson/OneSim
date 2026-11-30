@@ -517,6 +517,14 @@ pub enum HostMessage {
     /// React Native (iOS): Linking's `url` event.
     #[serde(rename = "open_url")]
     OpenUrl { url: String },
+    /// SwiftUI: continue a simulated activity in the foreground scene.
+    #[serde(rename = "continue_user_activity")]
+    ContinueUserActivity {
+        #[serde(rename = "activityType")]
+        activity_type: String,
+        #[serde(default)]
+        attributes: serde_json::Map<String, serde_json::Value>,
+    },
     /// The host's answer to `GuestMessage::Request` `id`: `result`, or `error` (the message the guest rejects with).
     Response {
         id: u64,
@@ -725,6 +733,16 @@ mod tests {
         assert_eq!(uj, r#"{"type":"open_url","url":"app://item/7?q=ü"}"#);
         assert_eq!(serde_json::from_str::<HostMessage>(&uj).unwrap(), u);
         assert!(serde_json::from_str::<HostMessage>(r#"{"type":"scene_phase","phase":"asleep"}"#).is_err());
+    }
+
+    #[test]
+    fn simulated_user_activity_message_keeps_nested_payload() {
+        let input = r#"{"type":"continue_user_activity","activityType":"org.onesim.مرحبا","attributes":{"userInfo":{"nested":[null,-1,4294967297,"漢"]}}}"#;
+        let message: HostMessage = serde_json::from_str(input).unwrap();
+        assert!(matches!(&message, HostMessage::ContinueUserActivity { activity_type, .. } if activity_type == "org.onesim.مرحبا"));
+        assert_eq!(serde_json::to_string(&message).unwrap(), input);
+        let bare: HostMessage = serde_json::from_str(r#"{"type":"continue_user_activity","activityType":"bare"}"#).unwrap();
+        assert!(matches!(bare, HostMessage::ContinueUserActivity { attributes, .. } if attributes.is_empty()));
     }
 
     #[test]

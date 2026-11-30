@@ -5,7 +5,7 @@
  * OneSim guest runtime C ABI (protocol.md section C).
  *
  * Threading: single-threaded. Call every function from the same thread; the
- * callbacks are invoked on the thread that is inside simcore_runtime_run().
+ * callbacks are invoked on the thread that calls run or handle_line.
  * Callbacks may call simcore_submit_tree / simcore_report_error / simcore_send_line.
  *
  * Ownership: Rust never retains pointers passed in. Strings/buffers given to
@@ -39,7 +39,7 @@ typedef void (*simcore_gesture_cb)(void *ctx, int32_t phase, double time, const 
  * Returns 0 on success, nonzero on failure (see simcore_last_error). */
 int32_t simcore_runtime_init(void);
 
-/* ctx is passed back verbatim and must stay valid until simcore_runtime_run returns. */
+/* ctx is passed back verbatim and must stay valid as long as messages can be processed. */
 void simcore_runtime_set_callbacks(void *ctx, simcore_action_cb on_action, simcore_env_cb on_env);
 
 /* Optional. Registers the text_input callback; `ctx` is the one passed to
@@ -50,7 +50,7 @@ void simcore_runtime_set_text_callback(simcore_text_cb on_text);
 void simcore_runtime_set_gesture_callback(simcore_gesture_cb on_gesture);
 
 /* Layout (protocol sections M and N) and app lifecycle: the whole host JSON line (`geometry`, `scroll_position`,
- * `layout`, `tick`, `scene_phase` or `open_url`),
+ * `layout`, `tick`, `scene_phase`, `open_url`, `continue_user_activity` or `pasteboard`),
  * NUL-terminated, owned by Rust, valid only during the callback. Not version-gated. */
 typedef void (*simcore_layout_cb)(void *ctx, const char *line);
 
@@ -77,6 +77,9 @@ void simcore_report_error(const char *msg);
 /* Blocking event loop. Actions whose version != last submitted tree version are
  * dropped. Returns 0 after `shutdown` or stdin EOF, nonzero on I/O failure. */
 int32_t simcore_runtime_run(void);
+
+/* Process one host JSON line when the guest owns its event loop. Returns 0 on shutdown, 1 otherwise. */
+int32_t simcore_runtime_handle_line(const char *line);
 
 /* Thread-local last error message, or NULL if none. Do not free. */
 const char *simcore_last_error(void);

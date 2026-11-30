@@ -19,6 +19,7 @@ pub const COMMANDS: &[&str] = &[
     "set_appearance",
     "set_scene_phase",
     "open_url",
+    "continue_user_activity",
     "send_pointer_event",
     "send_drag_phase",
     "send_keyboard_event",
@@ -109,6 +110,11 @@ impl Host {
             "open_url" => {
                 let a: OpenUrlParams = p(params)?;
                 self.open_url(&a.session_id, &a.url)?;
+                ok(json!({"scene_phase": self.scene_phase(&a.session_id)?.as_str()}))
+            }
+            "continue_user_activity" => {
+                let a: ContinueUserActivityParams = p(params)?;
+                self.continue_user_activity(&a.session_id, a.activity_type, a.attributes)?;
                 ok(json!({"scene_phase": self.scene_phase(&a.session_id)?.as_str()}))
             }
             "send_pointer_event" => {

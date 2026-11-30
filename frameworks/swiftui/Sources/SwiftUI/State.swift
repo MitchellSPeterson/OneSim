@@ -222,13 +222,22 @@ extension EnvironmentValues {
 }
 #endif
 
+struct _ContentTransitionKey: EnvironmentKey { static let defaultValue: ContentTransition = .identity }
+private struct _ContentTransitionDrawingGroupKey: EnvironmentKey { static let defaultValue = false }
+
 public struct EnvironmentValues {
     var values: [ObjectIdentifier: Any] = _Runtime.shared.envObjects   // `.environment` values and objects in scope
     var setKeys = Set<ObjectIdentifier>()   // keys this copy's subscript wrote
     var nav: _NavState? = _Runtime.shared.nav   // captured at body time so `dismiss` still works from an action later
     var sheetDismiss: (() -> Void)? = _Runtime.shared.dismissHook
-    public var contentTransition: ContentTransition = _Runtime.shared.contentTransition
-    public var contentTransitionAddsDrawingGroup: Bool = _Runtime.shared.contentTransitionAddsDrawingGroup
+    public var contentTransition: ContentTransition {
+        get { self[_ContentTransitionKey.self] }
+        set { self[_ContentTransitionKey.self] = newValue }
+    }
+    public var contentTransitionAddsDrawingGroup: Bool {
+        get { self[_ContentTransitionDrawingGroupKey.self] }
+        set { self[_ContentTransitionDrawingGroupKey.self] = newValue }
+    }
     /// Stored, not keyed: `.disabled` sets it, and `.environment(\.isEnabled, false)` disables controls below.
     public var isEnabled = !_Runtime.shared.disabled
     public init() {}
@@ -338,7 +347,7 @@ struct _ChangeView<Content: View, V: Equatable>: View, _Flattenable {
     var body: Never { fatalError() }
     let content: Content, value: V, initial: Bool, action: (V, V) -> Void
     func _children(_ path: String) -> [Node] {
-        _Runtime.shared.noteChange(path, value, initial: initial, action)
+        _Runtime.shared.noteChange("\(path)#\(Self.self)", value, initial: initial, action)
         return SwiftUI._children(content, path)
     }
 }

@@ -161,6 +161,9 @@ export interface EventDataMap {
   "refresh.applied": Record<string, never>;
   "render.updated": { treeVersion: number };
   "navigation.changed": { route: string; params?: unknown; stack?: string[] };
+  "user_activity.changed": { id: string; activityType: string } & (
+    { active: true; attributes: Record<string, unknown> } | { active: false }
+  );
   "module.unsupported": { module: string; method: string; package?: string };
   "module.called": { module: string; method: string; args: unknown };
 }
@@ -445,6 +448,10 @@ export class Session {
   async setScenePhase(phase: ScenePhase): Promise<ScenePhase> { return (await this.call("app.setScenePhase", { phase })).phase; }
   /** SwiftUI: open a URL in the app; a backgrounded app comes to the front first. */
   async openURL(url: string): Promise<ScenePhase> { return (await this.call("app.openURL", { url })).phase; }
+  /** SwiftUI: deliver a simulated user activity, bringing the app to the foreground if needed. */
+  async continueUserActivity(activityType: string, attributes?: Record<string, unknown>): Promise<ScenePhase> {
+    return (await this.call<{ phase: ScenePhase }>("app.continueUserActivity", { activityType, attributes })).phase;
+  }
   async modules(): Promise<ModuleInfo[]> { return (await this.call("modules.list")).modules; }
   async simulate(module: string, state: Record<string, unknown>): Promise<void> { await this.call("modules.simulate", { module, state }); }
 
