@@ -6,7 +6,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 |---|---|---|---|---|
 | `AnyGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
 | `DragGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Velocity uses samples from the last 100 ms; named coordinate spaces are global |
-| `ExclusiveGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | The first branch takes priority; pending multi-taps time out after 350 ms |
+| `ExclusiveGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | The first branch takes priority; multi-taps nested in simultaneous or sequence composition do not retain the session |
 | `GestureStateGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
 | `LongPressGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
 | `MagnificationGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) | Deprecated; two fingers from the API/CLI (`pinch`, `rotate`); the window and web page have one |
@@ -17,4 +17,4 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `SimultaneousGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
 | `SpatialEventGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Pointer positions produce touch events; cancellation events, device kind, modifiers and poses are unavailable |
 | `SpatialTapGesture` | 16 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Named coordinate spaces are global |
-| `TapGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Multi-tap interval is fixed at 350 ms; taps must remain within 45 pt |
+| `TapGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Multi-tap interval is fixed at 350 ms with a 45 pt radius; simultaneous and sequence composition do not retain pending taps |
