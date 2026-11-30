@@ -15,6 +15,6 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `RotationGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) | Deprecated; two fingers from the API/CLI (`pinch`, `rotate`); the window and web page have one |
 | `SequenceGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
 | `SimultaneousGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
-| `SpatialEventGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Pointer positions produce touch events; cancellation events, device kind, modifiers and poses are unavailable |
+| `SpatialEventGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Pointer positions produce touch events. Device kind, modifiers, poses and typed coordinate spaces are unavailable. |
 | `SpatialTapGesture` | 16 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Named coordinate spaces are global |
 | `TapGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Multi-tap interval is fixed at 350 ms with a 45 pt radius; simultaneous and sequence composition do not retain pending taps |

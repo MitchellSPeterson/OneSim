@@ -552,6 +552,8 @@ assert recv(p)["type"] == "schedule"
 k = gkeys(t, "Spatial ")
 t = touch(k, "start", 27000, (130, 215), (140, 215)); assert txt(t, "Spatial ") == "Spatial 2:30:true:true"
 t = touch(k, "end", 27050, (130, 215), (140, 215)); assert txt(t, "Spatial ") == "Spatial 2:30:true:true:true:true"
+t = touch(k, "start", 27100, (130, 215)); assert txt(t, "Spatial ") == "Spatial 1:30:true:true"
+t = touch(k, "cancel", 27120, (131, 215)); assert txt(t, "Spatial ") == "Spatial 1:31:true:false:cancelled"
 t = touch(["stale#g0"], "start", 17000, (1, 1)); t = touch(["stale#g0"], "end", 17050, (1, 1))  # unknown keys: no-op
 finish(p)
 

@@ -128,7 +128,11 @@ struct GestureLab: View {
             Text("TapsC \(tapsC)").onTapGesture { tapsC += "s" }.onTapGesture(count: 2) { tapsC += "d" }
             Text("TapsD \(tapsD)").gesture(TapGesture(count: 2).onEnded { tapsD += "d" }.exclusively(before: TapGesture().onEnded { tapsD += "s" }))
             Text("Spatial \(spatial)").gesture(SpatialEventGesture().onChanged { events in
-                if let e = events.first { spatial = "\(events.count):\(Int(e.location.x)):\(e.kind == .touch):\(e.phase == .active)" }
+                if !events.isEmpty {
+                    let e = events[events.startIndex]
+                    spatial = "\(events.count):\(Int(e.location.x)):\(e.kind == .touch):\(e.phase == .active)"
+                    if e.phase == .cancelled { spatial += ":cancelled" }
+                }
             }.onEnded { events in
                 if let e = events.first { spatial += ":\(e.phase == .ended):\(events[e.id] != nil)" }
             })
