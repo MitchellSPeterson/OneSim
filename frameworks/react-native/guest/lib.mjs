@@ -65,7 +65,7 @@ export function startHost(env, onTree) {
     h.send({ type: 'touch', phase: 'start', tag, x: 100, y: 100, lx: 5, ly: 5, timestamp: ts });
     setTimeout(() => h.send({ type: 'touch', phase: 'end', tag, x: 100, y: 100, lx: 5, ly: 5, timestamp: ts + 60 }), 60);
   };
-  p.stderr.on('data', (d) => { h.stderr += d; process.stderr.write(d); });
+  p.stderr.on('data', (d) => { h.stderr += d; process.stderr.write(d); check(); });
   p.on('exit', (c) => c && fail(`host exited ${c}`));
   createInterface({ input: p.stdout }).on('line', (line) => {
     const m = JSON.parse(line);

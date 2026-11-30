@@ -15,6 +15,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const expoUI = require('./expo-ui.js');
 const { patchAnimated } = require('./bundle-patches.js');
+const { createFetch, createFetchSupervisor } = require('./http.js');
 const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
 
 Error.stackTraceLimit = 60;
@@ -68,38 +69,8 @@ const node = {
   // Reading a lazy undici global loads undici now: RN's polyfillGlobal reads these descriptors once Buffer is gone.
   Headers: globalThis.Headers,
 };
-// HTTP runs on the main thread (see __fetch): once RN's polyfills replace timers/Promise/Buffer in this global,
-// Node's own fetch (undici) breaks here. The worker only keeps the plain `node.fetch` for Metro's manifest.
-const fetches = new Map(); // id -> in-flight request state
-let fetchSeq = 0;
-// nfetch(url, {method, headers, body, redirect, onChunk}) -> Promise<{status,statusText,url,redirected,headers:[[k,v]],get(name),done,abort()}>;
-// `done` resolves with all body bytes (Buffer; empty when onChunk consumed them) or rejects on a network error.
-function nfetch(url, init = {}) {
-  const id = ++fetchSeq;
-  const p = new Promise((resolve, reject) => {
-    const st = { chunks: [], onChunk: init.onChunk, head: { resolve, reject } };
-    st.done = new Promise((res, rej) => { st.finish = res; st.fail = rej; });
-    st.done.catch(() => {}); // callers that only want the head must not trip unhandledRejection
-    fetches.set(id, st);
-    send({ type: '__fetch', id, url, method: init.method, headers: init.headers, redirect: init.redirect, body: init.body });
-  });
-  p.abort = () => send({ type: '__fetchAbort', id }); // works before the head arrives too (then `p` rejects)
-  return p;
-}
-function fetchEvent(m) {
-  const st = fetches.get(m.id);
-  if (!st) return;
-  if (m.type === '__fetchHead') {
-    const res = { status: m.status, statusText: m.statusText, url: m.url, redirected: m.redirected, headers: m.headers, done: st.done, abort: () => send({ type: '__fetchAbort', id: m.id }),
-      get: (k) => { const h = m.headers.find(([n]) => n === String(k).toLowerCase()); return h ? h[1] : null; } };
-    st.head.resolve(res);
-  } else if (m.type === '__fetchChunk') {
-    const b = node.Buffer.from(m.data);
-    if (st.onChunk) st.onChunk(b); else st.chunks.push(b);
-  } else if (m.type === '__fetchEnd') { fetches.delete(m.id); st.finish(node.Buffer.concat(st.chunks)); }
-  else if (m.type === '__fetchError') { fetches.delete(m.id); st.head.reject(new Error(m.message)); st.fail(new Error(m.message)); }
-}
-const send = (m) => parentPort.postMessage(m);
+const send = (message) => parentPort.postMessage(message);
+const { request: nfetch, receive: fetchEvent } = createFetch(send);
 const log = (...a) => fs.writeSync(2, a.join(' ') + '\n');
 const arg = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : undefined; };
 
@@ -619,7 +590,7 @@ class Runtime {
           try { const d = JSON.parse(m.payload.data); if (d.type === 'error') this.hmrError(d.body || {}); } catch (_) { /* not JSON */ }
         }
         this.emit(m.event, m.payload); break;
-      case '__fetchHead': case '__fetchChunk': case '__fetchEnd': case '__fetchError': this.guard(fetchEvent)(m); break;
+      case '__fetchHead': case '__fetchChunk': case '__fetchEnd': case '__fetchError': case '__fetchUploadProgress': this.guard(fetchEvent)(m); break;
       // The host's scroll view asks who owns the touch, after the touches it already sent (a PanResponder grant
       // above has sent js_responder by now).
       case 'touch_ask': send({ type: 'touch_answer', ask: m.ask, captured: this.gestures.captured() }); break;
@@ -929,7 +900,7 @@ class Runtime {
   // ---- native modules: the registry in modules.js (TurboModules, expo modules, simulated state) ----
   makeRegistry(bundleSource) {
     const ver = /ReactNativeVersion\.major = (\d+);\s*ReactNativeVersion\.minor = (\d+);\s*ReactNativeVersion\.patch = (\d+)/.exec(bundleSource) || [0, 0, 0, 0];
-    this.registry = require('./modules.js')(this, { node, log, sendError, sendEvent, unsupported, cfg, ver, insetsFor, loadImage, forgetImage, imageDone, readUri, expo: this.expoClasses() });
+    this.registry = require('./modules.js')(this, { node, log, sendError, sendEvent, unsupported, cfg, ver, insetsFor, loadImage, forgetImage, imageDone, readUri, nfetch, expo: this.expoClasses() });
     for (const m of this.simQueue.splice(0)) this.registry.simulate(m.module, m.state, m.replay);
     return this.registry;
   }
@@ -1229,19 +1200,6 @@ const rt = new Runtime();
 parentPort.on('message', (m) => rt.onMessage(m));
 rt.boot();
 
-// Worker HTTP requests (nfetch) run here, in an untouched Node global; results stream back as messages.
-async function mainFetch(w, m, fetching) {
-  const ac = new AbortController(), post = (x) => { try { w.postMessage({ id: m.id, ...x }); } catch (_) { /* worker gone */ } };
-  fetching.set(m.id, ac);
-  try {
-    const res = await fetch(m.url, { method: m.method, headers: m.headers, redirect: m.redirect || 'follow', body: m.body || undefined, signal: ac.signal });
-    post({ type: '__fetchHead', status: res.status, statusText: res.statusText, url: res.url, redirected: res.redirected, headers: [...res.headers] });
-    if (res.body) for await (const c of res.body) post({ type: '__fetchChunk', data: c });
-    post({ type: '__fetchEnd' });
-  } catch (e) { post({ type: '__fetchError', message: String((e && e.cause && e.cause.message) || (e && e.message) || e) }); }
-  finally { fetching.delete(m.id); }
-}
-
 // Main thread: protocol I/O + worker supervisor.
 function mainThread() {
   let worker = null, base = 0, last = 0, generation = -1;
@@ -1255,8 +1213,16 @@ function mainThread() {
     base = last; // tree versions stay monotonic across reloads
     const w = (worker = new Worker(__filename, { argv: process.argv.slice(2), stdout: false, stderr: false, workerData: { generation: ++generation, dataDir } }));
     for (const [module, state] of simulated) w.postMessage({ type: 'simulate', module, state, replay: true });
-    const sockets = new Map(), fetching = new Map();
-    w.on('exit', () => { sockets.forEach((ws) => ws.close()); fetching.forEach((ac) => ac.abort()); fetching.clear(); });
+    const sockets = new Map();
+    const fetching = createFetchSupervisor((message) => {
+      if (w === worker) w.postMessage(message);
+    });
+    const downloadDirectory = path.join(dataDir, '.transfers', 'worker-' + generation);
+    w.on('exit', () => {
+      sockets.forEach((ws) => ws.close());
+      fetching.close();
+      fs.rmSync(downloadDirectory, { recursive: true, force: true });
+    });
     w.on('message', (m) => {
       if (m.type === '__treeJson') {
         if (w !== worker) return; // a worker that was already replaced
@@ -1267,8 +1233,7 @@ function mainThread() {
       if (m.type === 'tree') { m.version += base; last = m.version; }
       if (w !== worker) return; // a worker that was already replaced
       if (m.type === '__reload') return start();
-      if (m.type === '__fetch') return mainFetch(w, m, fetching);
-      if (m.type === '__fetchAbort') return fetching.get(m.id)?.abort();
+      if (fetching.receive(m)) return;
       if (m.type !== '__ws') return out(m);
       const emit = (event, payload) => w.postMessage({ type: '__wsEvent', event, payload });
       if (m.op === 'connect') {
