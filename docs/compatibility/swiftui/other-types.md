@@ -130,7 +130,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `EmptyWidgetConfiguration` | 14 | ⬜ |  |  |
 | `EnabledTextSelectability` | 15 | ⬜ |  |  |
 | `EnvironmentValues` | 13 | 🟠 | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) | `colorScheme`, `dismiss`, `dynamicTypeSize`, size classes, `isEnabled`, `openURL`, `scenePhase`, `EnvironmentKey` subscripts, `contentTransition`, `contentTransitionAddsDrawingGroup` |
-| `EventModifiers` | 13 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `EventModifiers` | 13 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Spatial events currently report no modifiers |
 | `EveryMinuteTimelineSchedule` | 15 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `ExplicitTimelineSchedule` | 15 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `ExternalNonInteractiveAccessory` | 27 | ⬜ |  |  |
@@ -307,7 +307,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `SliderTickContentForEach` | 26 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) | Iterates random-access data or an integer range. |
 | `SlideTransition` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `SpacerSizing` | 26 | ⬜ |  |  |
-| `SpatialEventCollection` | 13 | ⬜ |  |  |
+| `SpatialEventCollection` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Touch locations and phases only; pointer identity follows point order |
 | `Spring` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `SpringKeyframe` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `SpringLoadingBehavior` | 17 | ⬜ |  |  |

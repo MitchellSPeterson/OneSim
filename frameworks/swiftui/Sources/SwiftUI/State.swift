@@ -379,13 +379,16 @@ struct _TapView<Content: View>: View, _Primitive {
         // A `GestureMask` without `.subviews` turns this off like any other gesture.
         if rt.gesturesOff { return _eval(content, path) }
         if count > 1 {
+            let enclosing = rt.enclosingGesture
+            rt.enclosingGesture = true
             let node = _eval(content, path)
+            rt.enclosingGesture = enclosing
             guard !rt.disabled else { return node }
             let g = TapGesture(count: count).onEnded(action)
             return _attachGesture([node], path, .normal) { g._recognizer($0) }[0]
         }
         let inner = _eval(content, path + "/0")
-        if let mods = inner["modifiers"] as? [Node], mods.contains(where: { $0["gesture"] != nil }) {
+        if rt.enclosingGesture || ((inner["modifiers"] as? [Node])?.contains(where: { $0["gesture"] != nil }) ?? false) {
             guard !rt.disabled else { return inner }
             let g = TapGesture(count: 1).onEnded(action)
             return _attachGesture([inner], path, .normal) { g._recognizer($0) }[0]

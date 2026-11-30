@@ -30,6 +30,14 @@ struct GestureLab: View {
     @State private var hidden = 0
     @State private var either = ""
     @State private var off = 0
+    @State private var priority = ""
+    @State private var exclusiveWait = ""
+    @State private var prediction = 0
+    @State private var tapsA = ""
+    @State private var tapsB = ""
+    @State private var tapsC = ""
+    @State private var tapsD = ""
+    @State private var spatial = ""
 
     var body: some View {
         VStack {
@@ -106,6 +114,25 @@ struct GestureLab: View {
             Text("Off \(off)")
                 .gesture(TapGesture().onEnded { off += 1 })
                 .disabled(true)
+            VStack {
+            Text("Priority \(priority)")
+                .gesture(DragGesture(minimumDistance: 5).onChanged { _ in priority += "d" }.onEnded { _ in priority += "D" })
+                .highPriorityGesture(LongPressGesture(minimumDuration: 0.3, maximumDistance: 100).onEnded { _ in priority += "L" })
+            Text("Wait \(exclusiveWait)")
+                .gesture(LongPressGesture(minimumDuration: 0.3, maximumDistance: 100).onEnded { _ in exclusiveWait += "L" }
+                    .exclusively(before: DragGesture(minimumDistance: 5).onChanged { _ in exclusiveWait += "d" }.onEnded { _ in exclusiveWait += "D" }))
+            Text("Prediction \(prediction)")
+                .gesture(DragGesture(minimumDistance: 0).onEnded { prediction = Int($0.predictedEndLocation.x.rounded()) })
+            Text("TapsA \(tapsA)").onTapGesture { tapsA += "s" }.highPriorityGesture(TapGesture(count: 2).onEnded { tapsA += "d" })
+            Text("TapsB \(tapsB)").onTapGesture(count: 2) { tapsB += "d" }.onTapGesture { tapsB += "s" }
+            Text("TapsC \(tapsC)").onTapGesture { tapsC += "s" }.onTapGesture(count: 2) { tapsC += "d" }
+            Text("TapsD \(tapsD)").gesture(TapGesture(count: 2).onEnded { tapsD += "d" }.exclusively(before: TapGesture().onEnded { tapsD += "s" }))
+            Text("Spatial \(spatial)").gesture(SpatialEventGesture().onChanged { events in
+                if let e = events.first { spatial = "\(events.count):\(Int(e.location.x)):\(e.kind == .touch):\(e.phase == .active)" }
+            }.onEnded { events in
+                if let e = events.first { spatial += ":\(e.phase == .ended):\(events[e.id] != nil)" }
+            })
+            }
             }
         }
     }
