@@ -9,8 +9,7 @@
 use serde_json::json;
 use std::io::{BufRead, Write};
 
-/// The counter screen and a "Hold" view with a gesture; with any `scene_phase`, `open_url` or `gesture` seen, a
-/// "Lifecycle: ..." line logs them in order.
+/// The counter screen and a "Hold" view with a gesture. Lifecycle and gesture messages appear in order.
 fn tree(count: u32, lifecycle: &[String]) -> serde_json::Value {
     let mut t = counter_tree(count);
     let hold = json!({"kind": "text", "id": "0.3", "text": "Hold", "modifiers": [{"gesture": {"key": "0.3#g0", "pans": false}}]});
@@ -565,6 +564,16 @@ fn main() {
                 });
                 version += 1;
                 send(json!({"type": "tree", "version": version, "root": tree(count, &lifecycle)}));
+            }
+            Some("continue_user_activity") => {
+                let activity_type = msg["activityType"].as_str().unwrap_or_default();
+                lifecycle.push(format!("activity:{activity_type}"));
+                version += 1;
+                send(json!({"type": "tree", "version": version, "root": tree(count, &lifecycle)}));
+                let attributes = msg.get("attributes").cloned().unwrap_or_else(|| json!({}));
+                send(json!({"type": "event", "name": "user_activity.changed", "detail": {
+                    "id": "activity", "activityType": activity_type, "active": true, "attributes": attributes,
+                }}));
             }
             Some("shutdown") => return,
             _ => {}

@@ -124,11 +124,13 @@ All input params also carry `"sessionId"`.
 |---|---|---|
 | `app.setScenePhase` | `{"sessionId","phase":"active"\|"inactive"\|"background"}` | `{"phase"}` once the app is there: `active` and `background` pass through `inactive`, one tree per step, as on iOS (React Native: AppState) |
 | `app.openURL` | `{"sessionId","url"}` | `{"phase"}` after every `onOpenURL` ran; an app not in front comes forward first (it gets the URL while `inactive`, then becomes `active`). React Native (iOS): `Linking`'s `url` event and expo-linking's `onURLReceived` |
+| `app.continueUserActivity` | `{"sessionId","activityType","attributes"?:{...}}` | `{"phase"}` after the SwiftUI guest receives the activity. A backgrounded app receives it while `inactive`, then becomes `active`. |
 
 A URL needs a scheme (`app:...`, `https://...`), else `bad_request`. While the app is not `active`, `input.*`
 calls fail with `invalid_state`, as a backgrounded app gets no touches. Other frameworks answer `unsupported`.
 The guest side (scenePhase, `UIApplication` notifications, the delegate adaptor) is in
 [protocol.md section V](protocol.md#v-v1-additions-for-swiftui-scenes-and-the-app-lifecycle).
+User activities require a nonempty activity type. The Darwin guest accepts JSON attributes and delivers the activity to visible matching handlers. [Guest wire and attributes](protocol.md#y-swiftui-refresh-and-user-activities)
 
 ## Native modules (React Native)
 
@@ -180,6 +182,7 @@ reconnects calls `events.subscribe` with the last `seq` it saw.
 | `refresh.applied` | `{}` Fast Refresh update applied |
 | `render.updated` | `{"treeVersion"}` coalesced: at most one per 16 ms |
 | `navigation.changed` | `{"route","params"?,"stack"?:[routes]}` React Navigation / Expo Router focused route |
+| `user_activity.changed` | `{"id","activityType","active","attributes"?}` A visible SwiftUI view changed its advertised activity. `attributes` is present when the activity is active. |
 | `module.unsupported` | `{"module","method","package"?}` once per module+method |
 | `pasteboard.changed` | `{"items"}` the SwiftUI app replaced the pasteboard (the share sheet's Copy) |
 | `module.called` | `{"module","method","args"}` simulated modules with observable side effects (haptics, clipboard writes, SwiftUI `openURL` with `module` `OpenURLAction`, React Native `Linking.openURL` of another app's URL with `module` `Linking`, share-sheet activities with `module` `ShareSheet`); `module` is the native module name (`ExpoHaptics`) |
