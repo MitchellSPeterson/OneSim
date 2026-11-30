@@ -5,8 +5,8 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | API | Since | iOS | Issue | Notes |
 |---|---|---|---|---|
 | `AnyGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
-| `DragGesture` | 13 | 🟠 | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) | `predictedEndLocation` projects 0.25 s of the release velocity (not UIKit deceleration); named coordinate spaces are global |
-| `ExclusiveGesture` | 13 | 🟠 | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) | Never waits for the first gesture to fail: the second wins as soon as it commits |
+| `DragGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | `predictedEndLocation` projects 0.25 s of the release velocity (not UIKit deceleration); named coordinate spaces are global |
+| `ExclusiveGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Never waits for the first gesture to fail: the second wins as soon as it commits |
 | `GestureStateGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
 | `LongPressGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
 | `MagnificationGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) | Deprecated; two fingers from the API/CLI (`pinch`, `rotate`); the window and web page have one |
@@ -15,6 +15,6 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `RotationGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) | Deprecated; two fingers from the API/CLI (`pinch`, `rotate`); the window and web page have one |
 | `SequenceGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
 | `SimultaneousGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
-| `SpatialEventGesture` | 13 | ⬜ |  |  |
-| `SpatialTapGesture` | 16 | 🟠 | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) | Named coordinate spaces are global |
-| `TapGesture` | 13 | 🟠 | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) | Never waits for another tap gesture: with a double and a single tap on one view, both fire |
+| `SpatialEventGesture` | 13 | ⬜ | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) |  |
+| `SpatialTapGesture` | 16 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Named coordinate spaces are global |
+| `TapGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Never waits for another tap gesture: with a double and a single tap on one view, both fire |

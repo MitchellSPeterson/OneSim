@@ -5,17 +5,17 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | API | Since | iOS | Issue | Notes |
 |---|---|---|---|---|
 | `AssistiveAccess` | 26 | ⬜ |  |  |
-| `DocumentGroup` | 14 | ⬜ |  |  |
-| `DocumentGroupLaunchScene` | 18 | ⬜ |  |  |
-| `Scene.backgroundTask` | 16 | ⬜ |  |  |
+| `DocumentGroup` | 14 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
+| `DocumentGroupLaunchScene` | 18 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
+| `Scene.backgroundTask` | 16 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
 | `Scene.commands` | 14 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | The builder runs; iPhones show no menus |
 | `Scene.commandsRemoved` | 16 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | iPhones show no menus |
 | `Scene.commandsReplaced` | 16 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | The builder runs; iPhones show no menus |
 | `Scene.defaultAppStorage` | 14 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) |  |
 | `Scene.defaultSize` | 17 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | No effect on iPhone, as on device (iPad and Mac windows only) |
-| `Scene.documentBrowserContextMenu` | 18.1 | ⬜ |  |  |
-| `Scene.documentLaunchSubtitle` | 27 | ⬜ |  |  |
-| `Scene.documentLaunchTitle` | 27 | ⬜ |  |  |
+| `Scene.documentBrowserContextMenu` | 18.1 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
+| `Scene.documentLaunchSubtitle` | 27 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
+| `Scene.documentLaunchTitle` | 27 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
 | `Scene.environment` | 14 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | Key paths and `@Observable` objects |
 | `Scene.environmentObject` | 17 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) |  |
 | `Scene.handlesExternalEvents` | 14 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | One scene on iPhone: every URL reaches it |

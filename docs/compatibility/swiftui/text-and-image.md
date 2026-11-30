@@ -17,7 +17,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `Text.accessibilityTextContentType` | 15 | ⬜ |  |  |
 | `Text.baselineOffset` | 13 | ✅ | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Positive lengthens the line downward. Glyphs stay at the top |
 | `Text.bold` | 13 | ✅ |  |  |
-| `Text.customAttribute` | 17 | ⬜ |  |  |
+| `Text.customAttribute` | 17 | ⬜ | [#147](https://github.com/MitchellSPeterson/OneSim/issues/147) |  |
 | `Text.font` | 13 | ✅ |  |  |
 | `Text.fontDesign` | 16.1 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Serif, rounded, and monospaced use the installed family. A missing family falls back |
 | `Text.fontWeight` | 13 | ✅ |  |  |
@@ -34,7 +34,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `Text.speechSpellsOutCharacters` | 15 | ⬜ |  |  |
 | `Text.strikethrough` | 13 | ✅ |  |  |
 | `Text.textScale` | 17 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Secondary glyphs are 0.86 of the size. The line box stays the body's |
-| `Text.textVariant` | 18 | ⬜ |  |  |
+| `Text.textVariant` | 18 | ⬜ | [#147](https://github.com/MitchellSPeterson/OneSim/issues/147) |  |
 | `Text.tracking` | 13 | ✅ | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Added to the font's fitted tracking |
-| `Text.typesettingLanguage` | 17 | ⬜ |  |  |
+| `Text.typesettingLanguage` | 17 | ⬜ | [#147](https://github.com/MitchellSPeterson/OneSim/issues/147) |  |
 | `Text.underline` | 13 | ✅ | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Pattern and color. The bool overload is unchanged |

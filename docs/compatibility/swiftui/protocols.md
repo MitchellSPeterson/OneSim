@@ -5,9 +5,9 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | API | Since | iOS | Issue | Notes |
 |---|---|---|---|---|
 | `AccessibilityRotorContent` | 15 | ✅ | [#48](https://github.com/MitchellSPeterson/OneSim/issues/48) | `body` supplies the entries. No `ForEach` |
-| `AlignmentID` | 13 | ⬜ |  |  |
+| `AlignmentID` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `Animatable` | 13 | 🟠 | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) | Used by `KeyframeTimeline` and `KeyframeAnimator`; custom `Animatable` views do not interpolate per frame on `withAnimation` |
-| `AnimatableModifier` | 13 | ⬜ |  | Deprecated |
+| `AnimatableModifier` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) | Deprecated |
 | `AnimationStateKey` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `App` | 14 | 🟠 | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | `@main` must start its line (the build looks for it) |
 | `AttributedTextFormattingDefinition` | 26 | ⬜ |  |  |
@@ -15,9 +15,9 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `AXChartDescriptorRepresentable` | 15 | 🟠 | [#48](https://github.com/MitchellSPeterson/OneSim/issues/48) | `makeChartDescriptor` supplies a title and summary. `updateChartDescriptor` is a no-op |
 | `Commands` | 14 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | Builds; iPhones show no menus |
 | `ContainerValueKey` | 18 | ⬜ |  |  |
-| `ControlWidget` | 18 | ⬜ |  |  |
-| `ControlWidgetConfiguration` | 18 | ⬜ |  |  |
-| `ControlWidgetTemplate` | 18 | ⬜ |  |  |
+| `ControlWidget` | 18 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
+| `ControlWidgetConfiguration` | 18 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
+| `ControlWidgetTemplate` | 18 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
 | `CoordinateSpaceProtocol` | 17 | ⬜ |  |  |
 | `CustomAnimation` | 17 | 🟠 | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) | Sampled into a curve over up to 2 s; `shouldMerge` is not called |
 | `CustomHoverEffect` | 18 | ⬜ |  |  |
@@ -28,30 +28,30 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `DocumentReader` | 27 | ⬜ |  |  |
 | `DocumentWriter` | 27 | ⬜ |  |  |
 | `DropDelegate` | 13.4 | ⬜ |  |  |
-| `DynamicProperty` | 13 | ⬜ |  |  |
+| `DynamicProperty` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `DynamicTableRowContent` | 16 | ⬜ |  |  |
 | `DynamicViewContent` | 13 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) | `ForEach`: `onDelete`, `onMove`. |
 | `EnvironmentalModifier` | 13 | ⬜ |  |  |
 | `EnvironmentKey` | 13 | ✅ | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) |  |
-| `FileDocument` | 14 | ⬜ |  | Deprecated |
-| `FocusedValueKey` | 14 | ⬜ |  |  |
-| `GeometryEffect` | 13 | ⬜ |  |  |
+| `FileDocument` | 14 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) | Deprecated |
+| `FocusedValueKey` | 14 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `GeometryEffect` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `Gesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) | Custom gestures recognize their `body` |
 | `InsettableShape` | 13 | ✅ | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) |  |
 | `Keyframes` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `KeyframeTrackContent` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
-| `Layout` | 16 | ⬜ |  |  |
-| `LayoutValueKey` | 16 | ⬜ |  |  |
+| `Layout` | 16 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
+| `LayoutValueKey` | 16 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
 | `MatchedTransitionSourceConfiguration` | 18 | ⬜ |  |  |
-| `NavigationTransition` | 18 | ⬜ |  |  |
-| `PreferenceKey` | 13 | ⬜ |  |  |
+| `NavigationTransition` | 18 | ⬜ | [#151](https://github.com/MitchellSPeterson/OneSim/issues/151) |  |
+| `PreferenceKey` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `PresentationSizing` | 18 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) | Custom sizings compile; no effect in compact width |
 | `PreviewContext` | 14 | ⬜ |  |  |
 | `PreviewContextKey` | 14 | ⬜ |  |  |
-| `PreviewModifier` | 18 | ⬜ |  |  |
-| `PreviewProvider` | 13 | ⬜ |  |  |
+| `PreviewModifier` | 18 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
+| `PreviewProvider` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `ReadableDocument` | 27 | ⬜ |  |  |
-| `ReferenceFileDocument` | 14 | ⬜ |  | Deprecated |
+| `ReferenceFileDocument` | 14 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) | Deprecated |
 | `RoundedRectangularShape` | 26 | ✅ | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) |  |
 | `Scene` | 14 | ✅ |  |  |
 | `SceneAccessoryContent` | 27 | ⬜ |  |  |
@@ -70,15 +70,15 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `ToolbarContent` | 14 | 🟠 | [#43](https://github.com/MitchellSPeterson/OneSim/issues/43) | Supports compositions of renderer-backed toolbar items. Platform customization is pending. |
 | `TransactionKey` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `Transition` | 17 | 🟠 | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) | Built-in transitions run natively; custom `body(content:phase:)` extracts `opacity` and `offset` |
-| `UIGestureRecognizerRepresentable` | 18 | ⬜ |  |  |
+| `UIGestureRecognizerRepresentable` | 18 | ⬜ | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) |  |
 | `UIHostingSceneDelegate` | 26 | ⬜ |  |  |
-| `UIViewControllerRepresentable` | 13 | ⬜ |  |  |
-| `UIViewRepresentable` | 13 | ⬜ |  |  |
+| `UIViewControllerRepresentable` | 13 | ⬜ | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) |  |
+| `UIViewRepresentable` | 13 | ⬜ | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) |  |
 | `VectorArithmetic` | 13 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `View` | 13 | ✅ |  |  |
-| `ViewModifier` | 13 | ⬜ |  |  |
+| `ViewModifier` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `VisualEffect` | 17 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Standard geometry and color effect chains. Custom graph-based effects are a gap. |
-| `Widget` | 14 | ⬜ |  |  |
-| `WidgetBundle` | 14 | ⬜ |  |  |
-| `WidgetConfiguration` | 14 | ⬜ |  |  |
+| `Widget` | 14 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
+| `WidgetBundle` | 14 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
+| `WidgetConfiguration` | 14 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
 | `WritableDocument` | 27 | ⬜ |  |  |
