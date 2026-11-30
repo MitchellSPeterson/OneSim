@@ -5,7 +5,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | API | Since | iOS | Issue | Notes |
 |---|---|---|---|---|
 | `AnyShape` | 16 | ✅ | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) |  |
-| `ButtonBorderShape` | 15 | ⬜ |  |  |
+| `ButtonBorderShape` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
 | `Capsule` | 13 | ✅ | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) |  |
 | `Circle` | 13 | ✅ | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) |  |
 | `ConcentricRectangle` | 26 | 🟠 | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) | Resolves concentrically against enclosing `.containerShape`; no device display-bezel radius when uncontained; `.inset(by:)` and shape combinators fall back to fixed/minimum radii |

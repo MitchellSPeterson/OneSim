@@ -5,15 +5,15 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | API | Since | iOS | Issue | Notes |
 |---|---|---|---|---|
 | `AccessibilityFocusState` | 15 | 🟠 | [#48](https://github.com/MitchellSPeterson/OneSim/issues/48) | Bool and optional values, including default focus on appear. A technologies filter is stored and not applied |
-| `AppStorage` | 14 | 🟠 |  | No optionals, `URL`/`Data`/`Date`; in-memory on WASI |
+| `AppStorage` | 14 | 🟠 | [#154](https://github.com/MitchellSPeterson/OneSim/issues/154) | No optionals, `URL`/`Data`/`Date`; in-memory on WASI |
 | `Bindable` | 17 | ✅ | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) |  |
 | `Binding` | 13 | ✅ |  |  |
 | `Environment` | 13 | ✅ | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) | Key paths, `EnvironmentKey` values, `@Observable` objects (`Environment(Model.self)`) |
 | `EnvironmentObject` | 13 | ✅ |  |  |
 | `FetchRequest` | 13 | ⬜ |  |  |
-| `FocusedBinding` | 14 | ⬜ |  |  |
-| `FocusedObject` | 16 | ⬜ |  |  |
-| `FocusedValue` | 14 | ⬜ |  |  |
+| `FocusedBinding` | 14 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `FocusedObject` | 16 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `FocusedValue` | 14 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
 | `FocusState` | 15 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Boolean and optional hashable focus bindings for text controls. Other focusable views are a gap. |
 | `GestureState` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
 | `Namespace` | 14 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
@@ -21,6 +21,6 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `ScaledMetric` | 14 | ✅ | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) |  |
 | `SceneStorage` | 14 | 🟠 | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) | In memory: not restored after a relaunch; no optionals, `URL`/`Data` |
 | `SectionedFetchRequest` | 15 | ⬜ |  |  |
-| `State` | 13 | 🟠 |  | Only inside `View`s; any change re-evaluates the whole root |
+| `State` | 13 | 🟠 | [#154](https://github.com/MitchellSPeterson/OneSim/issues/154) | Only inside `View`s; any change re-evaluates the whole root |
 | `StateObject` | 14 | ✅ |  |  |
 | `UIApplicationDelegateAdaptor` | 14 | 🟠 | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | Launch and termination callbacks, environment object; no scene delegate (`configurationForConnecting`) or remote notifications; not on the web build |
