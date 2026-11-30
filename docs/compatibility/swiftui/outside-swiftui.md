@@ -6,7 +6,7 @@ APIs SwiftUI apps use from other modules (Combine, Observation, UIKit), reimplem
 
 | API | Since | iOS | Issue | Notes |
 |---|---|---|---|---|
-| `ObservableObject` | 13 | 🟠 | | `objectWillChange` is a stub |
+| `ObservableObject` | 13 | 🟠 | [#154](https://github.com/MitchellSPeterson/OneSim/issues/154) | `objectWillChange` is a stub |
 | `Published` | 13 | ✅ | | Any set or mutation marks the view dirty |
 | `Observable` (macro) | 17 | ✅ | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) | The real Observation module (re-exported); a property read during evaluation re-renders the tree after the event that changes it, like `@State` |
 | `Transferable` | 16 | 🟠 | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) | CoreTransferable, declared in OneSim's SwiftUI module: `TransferRepresentation` with its builder, `ProxyRepresentation`, `CodableRepresentation` (JSON), `DataRepresentation` and `FileRepresentation` (async closures run to completion), `exportingCondition`; `String`, `URL`, `Data`, `Image` conform. Items move as text: data that is not UTF-8 (images, binary files) has no text form |
