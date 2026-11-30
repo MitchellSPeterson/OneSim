@@ -40,6 +40,8 @@ struct AsyncLifecycleLab: View {
     @State private var first = PassthroughSubject<String?, Never>()
     @State private var second = PassthroughSubject<String?, Never>()
     @State private var appeared = PassthroughSubject<Void, Never>()
+    @State private var erasedFirst = CurrentValueSubject<String, Never>("initial")
+    @State private var erasedSecond = CurrentValueSubject<String, Never>("replacement")
 
     var body: some View {
         let currentID = id
@@ -51,10 +53,18 @@ struct AsyncLifecycleLab: View {
             Button("Change ID") { id = id == nil ? Int.min : Int.max }
             Button("Refresh from environment") { refreshRequest += 1 }
             Button("Replace publisher") { useSecond.toggle() }
-            Button("Send first") { first.send(nil); counter += 1 }
+            Button("Send first") {
+                first.send(nil)
+                erasedFirst.send("first-update")
+                counter += 1
+            }
             Button("Send second") {
                 let publisher = second
-                DispatchQueue.global().async { publisher.send("مرحبا") }
+                let current = erasedSecond
+                DispatchQueue.global().async {
+                    publisher.send("مرحبا")
+                    current.send("live")
+                }
             }
             probe(currentID)
         }
@@ -72,6 +82,13 @@ struct AsyncLifecycleLab: View {
             VStack {
                 RefreshReader(label: "Inside", request: refreshRequest)
                 List { Text("Refresh list") }
+                ForEach([useSecond], id: \.self) { useSecond in
+                    let current = useSecond ? erasedSecond : erasedFirst
+                    Text("Current publisher")
+                        .onReceive(current.map { $0 }.eraseToAnyPublisher()) { value in
+                            events.append("erased:\(value):\(capture)")
+                        }
+                }
             }
             .refreshable { @MainActor in
                 events.append("refresh-start")

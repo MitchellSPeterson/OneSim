@@ -271,7 +271,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.onPencilDoubleTap` | 17.5 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
 | `.onPencilSqueeze` | 17.5 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
 | `.onPreferenceChange` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
-| `.onReceive` | 13 | 🟠 | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Uses Apple Combine and delivers on the guest's main thread. Equatable and reference publishers keep their subscription when unchanged. Other value publishers resubscribe on reevaluation. |
+| `.onReceive` | 13 | 🟠 | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Uses Apple Combine and delivers on the guest's main thread. Reference and Equatable publishers resubscribe when they change. Replacing an opaque publisher with another of the same type requires a new structural view identity, such as a different keyed `ForEach` element. |
 | `.onScrollGeometryChange` | 18 | ⬜ | [#144](https://github.com/MitchellSPeterson/OneSim/issues/144) |  |
 | `.onScrollPhaseChange` | 18 | ⬜ | [#144](https://github.com/MitchellSPeterson/OneSim/issues/144) |  |
 | `.onScrollTargetVisibilityChange` | 18 | ⬜ |  |  |

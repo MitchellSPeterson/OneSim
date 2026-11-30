@@ -50,6 +50,8 @@ def run(exe):
             while_waiting.append(message)
             if message["type"] == "tree":
                 tree = message
+                seeds = [e for e in events() if e.startswith("erased:initial:")]
+                assert len(seeds) <= 1, f"publisher replayed during reevaluation: {seeds}"
             if message["type"] == "event" and message["name"] == "user_activity.changed":
                 advertisements.append(message["detail"])
         while_waiting.clear()
@@ -70,7 +72,7 @@ def run(exe):
         wait(lambda: expected <= set(events()))
 
     try:
-        wait(lambda: tree is not None and {"start:nil:low", "plain", "just:start", "executor", "executor:nil", "appeared"} <= set(events())
+        wait(lambda: tree is not None and {"start:nil:low", "plain", "just:start", "executor", "executor:nil", "appeared", "erased:initial:0"} <= set(events())
              and advertisements)
         assert "pair:nil:nil" in events() and events().count("plain") == 1, events()
         assert "legacy:nil" not in events(), events()
@@ -85,15 +87,18 @@ def run(exe):
         click("Increment")
         wait(lambda: "counter:1" in events())
         click("Send first")
-        wait(lambda: "receive:nil:1" in events() and "counter:2" in events())
+        wait(lambda: {"receive:nil:1", "counter:2", "erased:first-update:1"} <= set(events()))
         click("Replace publisher")
-        version = tree["version"]
-        wait(lambda: tree["version"] > version)
+        wait(lambda: "erased:replacement:2" in events())
         click("Send first")
         wait(lambda: "counter:3" in events())
+        assert sum(e.startswith("erased:first-update:") for e in events()) == 1, events()
         click("Send second")
-        wait(lambda: "receive:مرحبا:3" in events())
+        wait(lambda: {"receive:مرحبا:3", "erased:live:3"} <= set(events()))
         assert sum(e.startswith("receive:") for e in events()) == 2, events()
+        click("Send second")
+        wait(lambda: events().count("erased:live:3") == 2)
+        assert events().count("erased:replacement:2") == 1, events()
 
         lo, hi = -(2**63), 2**63 - 1
         change_id(lo, "nil")
@@ -134,7 +139,8 @@ def run(exe):
         wait(lambda: tree["version"] > version)
         assert events().count("second-handler") == 1, events()
         click("Hide or show")
-        wait(lambda: events().count("plain") == 2 and events().count(f"start:{hi}:low") == 2)
+        wait(lambda: events().count("plain") == 2 and events().count(f"start:{hi}:low") == 2
+             and "erased:live:4" in events())
         assert events().count("appeared") == 2, events()
         assert f"pair:{hi}:{hi}" in events(), events()
         assert "counter:4" not in events(), events()

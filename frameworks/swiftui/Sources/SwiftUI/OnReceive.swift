@@ -55,9 +55,11 @@ final class _ReceiveLifecycle {
             if let output = value as? P.Output { action(output) }
         }
         requests[key] = Request(matches: { previous in
+            guard let previous = previous as? P else { return false }
             if P.self is AnyObject.Type { return (publisher as AnyObject) === (previous as AnyObject) }
             if let value = publisher as? any Equatable { return equal(value, previous) }
-            return false
+            // Opaque values have no equality or upstream identity. Keep the subscription for this modifier's lifetime.
+            return true
         }, action: action, start: {
             let receiver = Receiver(publisher, action: action)
             receiver.subscription = publisher.sink { [weak receiver] value in receiver?.receive(value) }
