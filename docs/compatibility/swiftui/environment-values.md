@@ -5,34 +5,34 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | API | Since | iOS | Issue | Notes |
 |---|---|---|---|---|
 | `\.accessibilityAssistiveAccessEnabled` | 18 | ⬜ |  |  |
-| `\.accessibilityDifferentiateWithoutColor` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.accessibilityDifferentiateWithoutColor` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Defaults to false; host accessibility setting is not supplied. |
 | `\.accessibilityDimFlashingLights` | 17 | ⬜ |  |  |
 | `\.accessibilityEnabled` | 13 | ⬜ |  |  |
-| `\.accessibilityInvertColors` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.accessibilityInvertColors` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Defaults to false; host accessibility setting is not supplied. |
 | `\.accessibilityLargeContentViewerEnabled` | 15 | ⬜ |  |  |
 | `\.accessibilityPlayAnimatedImages` | 17 | ⬜ |  |  |
 | `\.accessibilityPrefersCrossFadeTransitions` | 26.4 | ⬜ |  |  |
 | `\.accessibilityQuickActionsEnabled` | 16 | ⬜ |  |  |
 | `\.accessibilityReduceHighlightingEffects` | 26.4 | ⬜ |  |  |
-| `\.accessibilityReduceMotion` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
-| `\.accessibilityReduceTransparency` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.accessibilityReduceMotion` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Defaults to false; host accessibility setting is not supplied. |
+| `\.accessibilityReduceTransparency` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Defaults to false; host accessibility setting is not supplied. |
 | `\.accessibilityShowBorders` | 14 | ⬜ |  |  |
-| `\.accessibilityShowButtonShapes` | 14 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Deprecated |
+| `\.accessibilityShowButtonShapes` | 14 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Defaults to false; host accessibility setting is not supplied. |
 | `\.accessibilitySwitchControlEnabled` | 15 | ⬜ |  |  |
-| `\.accessibilityVoiceOverEnabled` | 15 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.accessibilityVoiceOverEnabled` | 15 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Defaults to false; host accessibility setting is not supplied. |
 | `\.allowedDynamicRange` | 17 | ⬜ |  |  |
 | `\.allowsTightening` | 13 | ⬜ |  |  |
 | `\.appearsActive` | 18 | ⬜ |  |  |
 | `\.autocorrectionDisabled` | 13 | ✅ | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) |  |
 | `\.backgroundMaterial` | 15 | ⬜ |  |  |
 | `\.backgroundProminence` | 17 | ⬜ |  |  |
-| `\.backgroundStyle` | 16 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.backgroundStyle` | 16 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides use existing background paint; style coverage follows renderer support. |
 | `\.badgeProminence` | 17 | ⬜ |  |  |
 | `\.buttonRepeatBehavior` | 17 | ⬜ |  |  |
 | `\.buttonSizing` | 26 | ⬜ |  |  |
 | `\.calendar` | 13 | 🟠 | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Picker grids use Gregorian dates and honor the first weekday. |
 | `\.colorScheme` | 13 | ✅ |  |  |
-| `\.colorSchemeContrast` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.colorSchemeContrast` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Defaults to standard; host contrast is not supplied. |
 | `\.contentTransition` | 16 | ✅ | [#105](https://github.com/MitchellSPeterson/OneSim/issues/105) | The nearest environment write or `.contentTransition(_:)` controls the subtree. |
 | `\.contentTransitionAddsDrawingGroup` | 16 | ✅ | [#105](https://github.com/MitchellSPeterson/OneSim/issues/105) | Readable and writable per subtree. The host uses the same compositing path for both values. |
 | `\.controlSize` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
@@ -43,24 +43,24 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.dismiss` | 15 | ✅ |  |  |
 | `\.dismissSearch` | 15 | ✅ | [#43](https://github.com/MitchellSPeterson/OneSim/issues/43) | Clears and dismisses text search within the searchable view. |
 | `\.dismissWindow` | 17 | ⬜ |  |  |
-| `\.displayScale` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.displayScale` | 13 | ✅ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Follows the host display scale and accepts scoped overrides. |
 | `\.documentConfiguration` | 17 | ⬜ |  |  |
-| `\.dynamicTypeSize` | 15 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Read once at launch |
+| `\.dynamicTypeSize` | 15 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Follows host environment updates. Overrides change guest reads and scaled metrics; the host controls text sizing. |
 | `\.editMode` | 13 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) | Per NavigationStack screen (and root) unless set with `.environment`. |
 | `\.findContext` | 26 | ⬜ |  |  |
-| `\.font` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.font` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides use the existing font renderer. |
 | `\.fontResolutionContext` | 15 | ⬜ |  |  |
 | `\.headerProminence` | 15 | ⬜ |  |  |
 | `\.horizontalScrollBounceBehavior` | 16.4 | ⬜ |  |  |
 | `\.horizontalScrollIndicatorVisibility` | 16 | ⬜ | [#144](https://github.com/MitchellSPeterson/OneSim/issues/144) |  |
 | `\.horizontalSizeClass` | 13 | ✅ | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) | From the viewport: regular on iPad and landscape Plus/Max widths |
-| `\.imageScale` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.imageScale` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides use the existing symbol renderer. |
 | `\.isEnabled` | 13 | ✅ | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) |  |
-| `\.isFocused` | 14 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.isFocused` | 14 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Follows the scoped FocusState binding; focus without a binding is not supplied. |
 | `\.isFocusEffectEnabled` | 17 | ⬜ |  |  |
 | `\.isHoverEffectEnabled` | 17 | ⬜ |  |  |
-| `\.isLuminanceReduced` | 16 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
-| `\.isPresented` | 15 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.isLuminanceReduced` | 16 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Defaults to false; host setting is not supplied. |
+| `\.isPresented` | 15 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Reports sheet and navigation presentation. |
 | `\.isSceneCaptured` | 17 | ⬜ |  |  |
 | `\.isScrollEnabled` | 16 | ⬜ | [#144](https://github.com/MitchellSPeterson/OneSim/issues/144) |  |
 | `\.isSearching` | 15 | ✅ | [#43](https://github.com/MitchellSPeterson/OneSim/issues/43) | Reports the active presentation binding to descendants of the searchable view. |
@@ -71,34 +71,34 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.labelIconToTitleSpacing` | 26 | ⬜ |  |  |
 | `\.labelReservedIconWidth` | 26 | ⬜ |  |  |
 | `\.labelsVisibility` | 18 | ⬜ |  |  |
-| `\.layoutDirection` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
-| `\.legibilityWeight` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.layoutDirection` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Overrides affect guest shape mirroring and sliders; general layout does not mirror. |
+| `\.legibilityWeight` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Defaults to nil; host setting is not supplied. |
 | `\.lineHeight` | 26 | ⬜ |  |  |
-| `\.lineLimit` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
-| `\.lineSpacing` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.lineLimit` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides use the existing line limit renderer. |
+| `\.lineSpacing` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides add spacing between text lines. The renderer keeps line pitch positive for extreme negative spacing. |
 | `\.locale` | 13 | 🟠 | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Native picker labels use Foundation formatting. WASI uses US English. |
 | `\.managedObjectContext` | 13 | ⬜ |  |  |
 | `\.materialActiveAppearance` | 18 | ⬜ |  |  |
 | `\.menuIndicatorVisibility` | 15 | ⬜ |  |  |
 | `\.menuOrder` | 16 | ⬜ |  |  |
-| `\.minimumScaleFactor` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
-| `\.multilineTextAlignment` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.minimumScaleFactor` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides use the existing text scaling renderer. |
+| `\.multilineTextAlignment` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides use the existing text alignment renderer. |
 | `\.navigationLinkIndicatorVisibility` | 17 | ⬜ |  |  |
 | `\.openURL` | 14 | 🟠 | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) | System URLs are reported as a `module.called` event (nothing opens); not on the web build |
 | `\.openWindow` | 16 | ⬜ |  |  |
 | `\.overlayArrangementZIndex` | 13 | ⬜ |  |  |
-| `\.pixelLength` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.pixelLength` | 13 | ✅ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Reciprocal of `displayScale`, with scoped overrides. |
 | `\.preferredPencilDoubleTapAction` | 17.5 | ⬜ |  |  |
 | `\.preferredPencilSqueezeAction` | 17.5 | ⬜ |  |  |
-| `\.presentationMode` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Deprecated |
-| `\.redactionReasons` | 14 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.presentationMode` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Deprecated; reports and dismisses sheet and navigation presentations. |
+| `\.redactionReasons` | 14 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and modifier work; redaction does not affect rendering. |
 | `\.refresh` | 15 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Optional async `RefreshAction` scoped to the subtree of `.refreshable` in the native guest. |
 | `\.rename` | 16 | ⬜ |  |  |
 | `\.scenePhase` | 14 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | Follows the host scene phase (`app.setScenePhase`, `open_url`, a hidden web page) |
 | `\.scrollDismissesKeyboardMode` | 16 | ⬜ |  |  |
 | `\.searchSuggestionsPlacement` | 16 | ⬜ |  |  |
 | `\.sidebarRowSize` | 16 | ⬜ |  |  |
-| `\.sizeCategory` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Deprecated |
+| `\.sizeCategory` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Deprecated; maps to dynamicTypeSize. Overrides do not change host text sizing. |
 | `\.splitArrangementAxis` | 13 | ⬜ |  |  |
 | `\.springLoadingBehavior` | 17 | ⬜ |  |  |
 | `\.supportsMultipleWindows` | 16 | ⬜ |  |  |
@@ -106,17 +106,17 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.symbolColorRenderingMode` | 26 | ⬜ |  |  |
 | `\.symbolRenderingMode` | 15 | ⬜ |  |  |
 | `\.symbolVariableValueMode` | 26 | ⬜ |  |  |
-| `\.symbolVariants` | 15 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.symbolVariants` | 15 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and modifier work; variants do not affect rendering. |
 | `\.systemPrefersReducedResourceUsage` | 13 | ⬜ |  |  |
 | `\.tabBarPlacement` | 18 | ⬜ |  |  |
 | `\.tabViewBottomAccessoryPlacement` | 26 | ⬜ |  |  |
-| `\.textCase` | 14 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.textCase` | 14 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides use the existing text case renderer. |
 | `\.textSelectionAffinity` | 18 | ⬜ |  |  |
 | `\.timeZone` | 13 | 🟠 | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Native uses Foundation time zones. WASI supports fixed offsets. |
 | `\.toolbarLabelStyle` | 18 | ⬜ |  |  |
 | `\.toolbarTitleAlignment` | 13 | ⬜ |  |  |
 | `\.toolbarVerticalEdge` | 13 | ⬜ |  |  |
-| `\.truncationMode` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.truncationMode` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides use the existing truncation renderer. |
 | `\.undoManager` | 13 | ⬜ |  |  |
 | `\.verticalScrollBounceBehavior` | 16.4 | ⬜ |  |  |
 | `\.verticalScrollIndicatorVisibility` | 16 | ⬜ |  |  |

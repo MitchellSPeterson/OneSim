@@ -37,6 +37,7 @@ gest="$guests/gestures"
 shp="$guests/shapes"
 layout="$guests/layout"
 typeapp="$guests/type"
+linespacing="$guests/line-spacing"
 anim="$guests/animation"
 blurreplace="$guests/blur-replace"
 controls="$guests/controls"
@@ -59,6 +60,7 @@ if want swiftui && [ -z "$smoke" ]; then
   scripts/build-swift-app.sh examples/swiftui-shapes "$shp"
   scripts/build-swift-app.sh examples/swiftui-layout "$layout"
   scripts/build-swift-app.sh examples/swiftui-type "$typeapp"
+  scripts/build-swift-app.sh examples/swiftui-line-spacing "$linespacing"
   scripts/build-swift-app.sh examples/swiftui-animation "$anim"
   scripts/build-swift-app.sh examples/swiftui-blur-replace "$blurreplace"
   scripts/build-swift-app.sh examples/swiftui-controls "$controls"
@@ -186,6 +188,12 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     yshot type-dark --dark
     echo "== SwiftUI type (swiftui-type, iOS $ios)"
     python3 scripts/compare_ios.py $fx/swiftui-type-ios "$yout/onesim" "$yout" || rc=1
+    # SwiftUI line spacing: the default, modifier, and environment override share one reference.
+    lsout=$out/swiftui-line-spacing; mkdir -p "$lsout/onesim"
+    lsshot() { local name=$1; ./target/debug/onesim run "$linespacing" "${base[@]}" --screenshot "$lsout/onesim/$name.png" >/dev/null; }
+    lsshot line-spacing
+    echo "== SwiftUI line spacing (iOS $ios)"
+    python3 scripts/compare_ios.py "$fx/swiftui-line-spacing-ios" "$lsout/onesim" "$lsout" || rc=1
     # SwiftUI animation: tests/fixtures/swiftui-animation-ios (see its README). --wait 600 settles all spring/ease animations.
     aout=$out/swiftui-animation; mkdir -p "$aout/onesim"
     ashot() { local name=$1; shift; ./target/debug/onesim run "$anim" "${base[@]}" "$@" --screenshot "$aout/onesim/$name.png" >/dev/null; }

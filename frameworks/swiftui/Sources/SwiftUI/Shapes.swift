@@ -1353,7 +1353,7 @@ struct _CtxView<Content: View>: View, _Flattenable {
 }
 
 extension View {
-    public func font(_ font: Font?) -> some View { _modified { ["font": font?.json ?? ["style": "body"] as Node] } }
+    public func font(_ font: Font?) -> some View { _modified { ["font": font?.json ?? ["style": "body"] as Node] }._settingEnvironment(\.font, font) }
     public func fontWeight(_ weight: Font.Weight?) -> some View { _modified { ["fontWeight": weight?.name ?? "regular"] } }
     public func bold() -> some View { _modified { ["fontWeight": "bold"] } }
     public func strikethrough(_ active: Bool = true) -> some View { _modified { ["strikethrough": active] } }
@@ -1375,29 +1375,29 @@ extension View {
     public func textScale(_ scale: Text.Scale, isEnabled: Bool = true) -> some View {
         _modified { ["textScale": scale == .secondary && isEnabled ? "secondary" : "default"] }
     }
-    public func truncationMode(_ mode: Text.TruncationMode) -> some View { _modified { ["truncationMode": mode._wire] } }
+    public func truncationMode(_ mode: Text.TruncationMode) -> some View { _modified { ["truncationMode": mode._wire] }._settingEnvironment(\.truncationMode, mode) }
     public func lineLimit(_ number: Int?) -> some View {
-        _modified { ["lineLimit": number.map { ["max": $0] as Node } ?? NSNull()] }
+        _modified { ["lineLimit": number.map { ["max": $0] as Node } ?? NSNull()] }._settingEnvironment(\.lineLimit, number)
     }
     public func lineLimit(_ limit: Int, reservesSpace: Bool) -> some View {
         var box: Node = ["max": limit]
         if reservesSpace { box["reserves"] = true }
-        return _modified { ["lineLimit": box] }
+        return _modified { ["lineLimit": box] }._settingEnvironment(\.lineLimit, limit)
     }
     public func lineLimit(_ limit: PartialRangeFrom<Int>) -> some View {
-        _modified { ["lineLimit": ["min": limit.lowerBound]] }
+        _modified { ["lineLimit": ["min": limit.lowerBound]] }._settingEnvironment(\.lineLimit, nil)
     }
     public func lineLimit(_ limit: PartialRangeThrough<Int>) -> some View {
-        _modified { ["lineLimit": ["max": limit.upperBound]] }
+        _modified { ["lineLimit": ["max": limit.upperBound]] }._settingEnvironment(\.lineLimit, limit.upperBound)
     }
     public func lineLimit(_ limit: ClosedRange<Int>) -> some View {
-        _modified { ["lineLimit": ["min": limit.lowerBound, "max": limit.upperBound]] }
+        _modified { ["lineLimit": ["min": limit.lowerBound, "max": limit.upperBound]] }._settingEnvironment(\.lineLimit, limit.upperBound)
     }
     public func allowsTightening(_ flag: Bool) -> some View { _modified { ["allowsTightening": flag] } }
-    public func minimumScaleFactor(_ factor: CGFloat) -> some View { _modified { ["minimumScaleFactor": Double(factor)] } }
-    public func textCase(_ textCase: Text.Case?) -> some View { _modified { ["textCase": _orNull(textCase?._wire)] } }
+    public func minimumScaleFactor(_ factor: CGFloat) -> some View { _modified { ["minimumScaleFactor": Double(factor)] }._settingEnvironment(\.minimumScaleFactor, factor) }
+    public func textCase(_ textCase: Text.Case?) -> some View { _modified { ["textCase": _orNull(textCase?._wire)] }._settingEnvironment(\.textCase, textCase) }
     public func multilineTextAlignment(_ a: TextAlignment) -> some View {
-        _modified { ["multilineTextAlignment": a == .leading ? "leading" : a == .center ? "center" : "trailing"] }
+        _modified { ["multilineTextAlignment": a == .leading ? "leading" : a == .center ? "center" : "trailing"] }._settingEnvironment(\.multilineTextAlignment, a)
     }
     public func overlay<V: View>(alignment: Alignment = .center, @ViewBuilder content: () -> V) -> some View {
         overlay(content(), alignment: alignment)

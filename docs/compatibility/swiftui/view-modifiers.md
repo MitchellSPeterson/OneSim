@@ -162,7 +162,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.fullScreenCover` | 14 | ✅ |  | Settled states only (no animation) |
 | `.gaugeStyle` | 16 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
 | `.geometryGroup` | 17 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
-| `.gesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | A gesture never waits for a higher-priority one to fail (a double tap also fires a single tap on the same view) |
+| `.gesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Competing multi-taps use a fixed 350 ms interval |
 | `.glassEffect` | 26 | 🟠 | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) | `interactive` has no visual effect |
 | `.glassEffectID` | 26 | ⬜ | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) |  |
 | `.glassEffectTransition` | 26 | ⬜ |  |  |
@@ -178,7 +178,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.headerProminence` | 15 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
 | `.help` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
 | `.hidden` | 13 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
-| `.highPriorityGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Wins only once it commits; it never holds back a gesture that commits first |
+| `.highPriorityGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Competing multi-taps use a fixed 350 ms interval |
 | `.hoverEffect` | 13.4 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
 | `.hoverEffectDisabled` | 17 | ⬜ |  |  |
 | `.hueRotation` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Uses a device-space color matrix. |
@@ -209,7 +209,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.layoutValue` | 16 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
 | `.lineHeight` | 26 | ⬜ |  |  |
 | `.lineLimit` | 13 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | `max` truncates. `min` reserves line height. `nil` clears the limit |
-| `.lineSpacing` | 13 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.lineSpacing` | 13 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Adds spacing between text lines. The renderer keeps line pitch positive for extreme negative spacing. |
 | `.listItemTint` | 14 | ⬜ |  |  |
 | `.listRowBackground` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
 | `.listRowInsets` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
@@ -277,7 +277,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.onScrollTargetVisibilityChange` | 18 | ⬜ |  |  |
 | `.onScrollVisibilityChange` | 18 | ⬜ |  |  |
 | `.onSubmit` | 15 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Return-key actions for text controls and text search. |
-| `.onTapGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | `count: 1` is a plain button node (button accessibility); a double tap does not hold back a single tap on the same view |
+| `.onTapGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Standalone `count: 1` is a plain button node (button accessibility); competing multi-taps use a fixed 350 ms interval |
 | `.opacity` | 13 | ✅ |  |  |
 | `.overlay` | 13 | ✅ |  |  |
 | `.overlayArrangementEdge` | 13 | ⬜ |  |  |
@@ -309,7 +309,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.privacySensitive` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
 | `.progressViewStyle` | 14 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
 | `.projectionEffect` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Projects the layer with a 3 × 3 matrix. Sampling is nearest neighbor and hit testing uses layout coordinates. |
-| `.redacted` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.redacted` | 14 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Updates environment only; does not affect rendering. |
 | `.refreshable` | 15 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Native guest. Vertical scrolling containers pull to refresh. Custom views can call `\.refresh`. |
 | `.renameAction` | 16 | ⬜ |  |  |
 | `.reorderContainer` | 27 | ⬜ |  |  |
@@ -376,7 +376,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.symbolEffectsRemoved` | 17 | ⬜ |  |  |
 | `.symbolRenderingMode` | 15 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Palette is the foreground at full, 0.6, and 0.3 alpha. The fallback stays a mask |
 | `.symbolVariableValueMode` | 26 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | No variable value is sent |
-| `.symbolVariant` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.symbolVariant` | 15 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Updates environment only; does not affect rendering. |
 | `.tabBarMinimizeBehavior` | 26 | ⬜ | [#151](https://github.com/MitchellSPeterson/OneSim/issues/151) |  |
 | `.tabItem` | 13 | ✅ |  | Deprecated |
 | `.tableColumnHeaders` | 17 | ⬜ |  |  |
@@ -429,7 +429,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.typeSelectEquivalent` | 16 | ⬜ |  |  |
 | `.typesettingLanguage` | 17 | ⬜ | [#147](https://github.com/MitchellSPeterson/OneSim/issues/147) |  |
 | `.underline` | 16 | ✅ | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Pattern and color |
-| `.unredacted` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.unredacted` | 14 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Clears environment reasons; does not affect rendering. |
 | `.userActivity` | 14 | 🟠 | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Both activation overloads report session-local activity changes on Darwin. JSON-compatible user info is forwarded. OS Handoff and indexing need an OS activity provider. |
 | `.visualEffect` | 17 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Geometry-dependent affine and color effects. Scroll coordinate spaces, safe-area accuracy and additional native effects are gaps. |
 | `.windowToolbarFullScreenVisibility` | 18 | ⬜ |  |  |

@@ -433,7 +433,9 @@ def gview(t, prefix):
 def gkeys(t, prefix): return [x["gesture"]["key"] for x in gview(t, prefix)["modifiers"] if "gesture" in x]
 def touch(keys, phase, time, *pts):
     send(p, type="gesture", phase=phase, time=time, points=[list(q) for q in pts], targets=[{"key": k, "frame": F} for k in keys])
-    return recv(p)  # every touch event is answered with a tree
+    m = recv(p)
+    while m["type"] == "schedule": m = recv(p)
+    return m  # every touch event is answered with a tree
 def txt(t, prefix): return next(s for s in alltexts(t["root"]) if s.startswith(prefix))
 def taps(keys, time, at=(130, 215)):
     touch(keys, "start", time, at); return touch(keys, "end", time + 50, at)
@@ -509,6 +511,49 @@ t = taps(gkeys(t, "Only "), 20000); assert txt(t, "Only ") == "Only p", txt(t, "
 assert not any("gesture" in x for m in walk(t["root"]) if "Hidden 0" in alltexts(m) for x in m.get("modifiers", [])), "isEnabled: false"
 t = taps(gkeys(t, "Either "), 21000); assert txt(t, "Either ") == "Either 1", "only the chosen branch runs: " + txt(t, "Either ")
 assert not any("gesture" in x for m in walk(t["root"]) if "Off 0" in alltexts(m) for x in m.get("modifiers", [])), "disabled views take no gestures"
+for label in ("Priority ", "Wait "):
+    k = gkeys(t, label)
+    touch(k, "start", 22000, (120, 210))
+    t = touch(k, "move", 22050, (130, 210))
+    assert txt(t, label) == label, "drag must wait for the long press: " + txt(t, label)
+    t = touch(k, "move", 22350, (130, 210))
+    assert txt(t, label) == label + "L", "long press suppresses drag: " + txt(t, label)
+    touch(k, "end", 22400, (130, 210))
+    touch(k, "start", 23000, (120, 210))
+    touch(k, "move", 23050, (130, 210))
+    t = touch(k, "end", 23100, (130, 210))
+    assert txt(t, label) == label + "LdD", "failed press releases drag: " + txt(t, label)
+k = gkeys(t, "Prediction ")
+touch(k, "start", 24000, (100, 210))
+touch(k, "move", 24050, (150, 210))
+t = touch(k, "end", 24100, (200, 210))
+assert txt(t, "Prediction ") == "Prediction 599", txt(t, "Prediction ")
+for tap_index, label in enumerate(("TapsA ", "TapsB ", "TapsC ", "TapsD ")):
+    k = gkeys(t, label)
+    t = taps(k, 25000)
+    assert txt(t, label) == label, "single waits for double: " + txt(t, label)
+    t = taps(k, 25100)
+    assert txt(t, label) == label + "d", "double suppresses single: " + txt(t, label)
+    t = taps(k, 26000)
+    assert txt(t, label) == label + "d"
+    send(p, type="tick", time=350 * (tap_index + 1))
+    m = recv(p)
+    if m["type"] == "tree": t = m; m = recv(p)
+    assert m["type"] == "schedule"
+    assert txt(t, label) == label + "ds", "timeout releases single: " + txt(t, label)
+k = gkeys(t, "TapsD ")
+t = taps(k, 26500)
+send(p, type="tick", time=1749)
+m = recv(p)
+assert m["type"] == "schedule" and txt(t, "TapsD ") == "TapsD ds", "no early single"
+send(p, type="tick", time=1750)
+t = recv(p); assert t["type"] == "tree" and txt(t, "TapsD ") == "TapsD dss"
+assert recv(p)["type"] == "schedule"
+k = gkeys(t, "Spatial ")
+t = touch(k, "start", 27000, (130, 215), (140, 215)); assert txt(t, "Spatial ") == "Spatial 2:30:true:true"
+t = touch(k, "end", 27050, (130, 215), (140, 215)); assert txt(t, "Spatial ") == "Spatial 2:30:true:true:true:true"
+t = touch(k, "start", 27100, (130, 215)); assert txt(t, "Spatial ") == "Spatial 1:30:true:true"
+t = touch(k, "cancel", 27120, (131, 215)); assert txt(t, "Spatial ") == "Spatial 1:31:true:false:cancelled"
 t = touch(["stale#g0"], "start", 17000, (1, 1)); t = touch(["stale#g0"], "end", 17050, (1, 1))  # unknown keys: no-op
 finish(p)
 

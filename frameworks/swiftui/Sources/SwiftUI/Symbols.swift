@@ -67,7 +67,7 @@ struct _AspectView<Content: View>: View, _Flattenable {
 
 extension View {
     public func imageScale(_ scale: ImageScale) -> some View {
-        _modified { ["imageScale": scale == .small ? "small" : scale == .large ? "large" : "medium"] }
+        _modified { ["imageScale": scale == .small ? "small" : scale == .large ? "large" : "medium"] }._settingEnvironment(\.imageScale, scale)
     }
     public func scaledToFit() -> some View { _AspectView(content: self, mode: "fit") }
     public func scaledToFill() -> some View { _AspectView(content: self, mode: "fill") }
