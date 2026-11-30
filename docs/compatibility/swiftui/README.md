@@ -33,11 +33,11 @@ are the ones that matter most.
 | [Gestures](gestures.md) | 79% (11/14) |
 | [Scenes](scenes.md) | 67% (15.5/23) |
 | [Property wrappers](property-wrappers.md) | 60% (12/20) |
-| [Environment values](environment-values.md) | 13% (15/118) |
+| [Environment values](environment-values.md) | 14% (16/118) |
 | [Protocols](protocols.md) | 31% (24/78) |
 | [Other types](other-types.md) | 37% (153.5/410) |
 | [Outside SwiftUI](outside-swiftui.md) | 64% (7/11) |
-| **Total** | **41% (566.5/1390)** |
+| **Total** | **41% (567.5/1390)** |
 <!-- coverage:end -->
 
 Refresh with `node scripts/api-coverage.mjs`; CI runs it with `--check`.

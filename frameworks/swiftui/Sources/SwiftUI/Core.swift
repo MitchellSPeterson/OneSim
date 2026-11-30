@@ -24,7 +24,15 @@ protocol _Flattenable { func _children(_ path: String) -> [Node] }
 
 /// Expand any view into sibling nodes; composites bind @State then recurse into body.
 func _children<V: View>(_ v: V, _ path: String) -> [Node] {
-    if let p = v as? _Primitive { return [p._emit(path)] }
+    if let p = v as? _Primitive {
+        var node = p._emit(path)
+        // Emit the effective value where the view is evaluated. Navigation and presentation
+        // can move the resulting node outside the modifier's wire subtree.
+        if let transition = _Runtime.shared.envObjects[ObjectIdentifier(_ContentTransitionKey.self)] as? ContentTransition {
+            node["modifiers"] = ((node["modifiers"] as? [Node]) ?? []) + [["contentTransition": transition.wireName]]
+        }
+        return [node]
+    }
     if let f = v as? _Flattenable { return f._children(path) }
     _bindState(v, path)
     return _children(v.body, path)
@@ -288,8 +296,6 @@ final class _Runtime {
     var pendingTransaction: Transaction? = nil
     var activeTransaction: Transaction? = nil
     var animSeen: [String: Any] = [:], animNow: [String: Any] = [:]
-    var contentTransition: ContentTransition = .identity
-    var contentTransitionAddsDrawingGroup = false
     var clockMs: Double = 0
     var baseEpoch: Double = 1_700_000_000
     var nextScheduleMs: Double? = nil
@@ -427,7 +433,7 @@ final class _Runtime {
         appStorage = nil
         layers = []; autoDismiss = nil; dismissHook = nil
         lifecycleNow = [:]; lifecycleOrder = []; changeNow = [:]; changePending = []
-        animNow = [:]; contentTransition = .identity; contentTransitionAddsDrawingGroup = false
+        animNow = [:]
         nextScheduleMs = nil; tickHandlers = []
         visualEffectIDs.removeAll(keepingCapacity: true)
         gestures = [:]; gesturesOff = false

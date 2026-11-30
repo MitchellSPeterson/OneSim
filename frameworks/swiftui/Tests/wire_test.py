@@ -554,7 +554,26 @@ assert recv(p)["type"] == "hello"
 t, scheds = recv_tree(p)
 # One-shot keyframeAnimator(repeating: false) runs from launch (16ms schedule); Periodic/Animation/EveryMinute schedules pass.
 assert scheds and scheds[-1] <= 20.0, scheds
-assert "tl:0" in alltexts(t["root"]) and "ct:numeric" in alltexts(t["root"]) and "sched:ok" in alltexts(t["root"]), alltexts(t["root"])
+assert "tl:0" in alltexts(t["root"]) and "sched:ok" in alltexts(t["root"]), alltexts(t["root"])
+
+def content_transitions(n, inherited="identity"):
+    for modifier in reversed(n.get("modifiers", [])):
+        inherited = modifier.get("contentTransition", inherited)
+    if n.get("kind") == "text":
+        yield n["text"], inherited
+    for child in kids(n):
+        yield from content_transitions(child, inherited)
+
+transitions = dict(content_transitions(t["root"]))
+assert {s: ct for s, ct in transitions.items() if s.startswith("ct:")} == {
+    "ct:inherited:up:true": "numericTextUp",
+    "ct:inner-direct:down:true": "numericTextDown",
+    "ct:inner-environment:interpolate:true": "interpolate",
+    "ct:reset:identity:false": "identity",
+    "ct:after-reset:up:true": "numericTextUp",
+    "ct:direct:symbol:false": "symbolEffect",
+    "ct:sibling:identity:false": "identity",
+}, transitions
 assert "phase:0" in alltexts(t["root"]) and "kf:0,0" in alltexts(t["root"]), alltexts(t["root"])
 oneshot_node = next(n for n in walk(t["root"]) if n.get("text") == "oneshot")
 assert any(m.get("offset", {}).get("x") == 0 for m in oneshot_node.get("modifiers", [])), oneshot_node
@@ -600,6 +619,9 @@ t, _ = recv_tree(p)
 cnt_node = next(n for n in walk(t["root"]) if n.get("text") == "Count:1")
 assert any("animation" in m and m["animation"]["curve"] == "easeInOut" for m in cnt_node.get("modifiers", [])), cnt_node
 assert any(m.get("contentTransition") == "numericTextUp" for m in cnt_node.get("modifiers", [])), cnt_node
+env_count_node = next(n for n in walk(t["root"]) if n.get("text") == "Environment count:1")
+assert any(m.get("animation", {}).get("curve") == "easeInOut" for m in env_count_node.get("modifiers", [])), env_count_node
+assert dict(content_transitions(t["root"]))["Environment count:1"] == "numericTextUp"
 sup_node = next(n for n in walk(t["root"]) if n.get("text") == "Suppressed:1")
 assert any("animation" in m and m["animation"] is None for m in sup_node.get("modifiers", [])), sup_node
 # One-shot keyframeAnimator must hold its final value (40) on subsequent re-renders instead of snapping back to 0.
@@ -653,6 +675,11 @@ t, _ = recv_tree(p)
 assert "tl:2" in alltexts(t["root"]), alltexts(t["root"])
 sched = recv(p)
 assert sched["type"] == "schedule" and "afterMs" not in sched, f"exhausted timeline should stop scheduling: {sched}"
+send(p, type="action", id=button(t, "Show transition destination")["action"], version=t["version"])
+t, _ = recv_tree(p)
+transitions = dict(content_transitions(t["root"]))
+assert transitions.get("ct:destination:opacity:true") == "opacity", transitions
+assert transitions.get("ct:sibling:identity:false") == "identity", transitions
 finish(p)
 
 # --- shapes & paths (section N)
