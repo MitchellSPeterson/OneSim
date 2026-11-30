@@ -70,7 +70,7 @@ def run(exe):
         wait(lambda: expected <= set(events()))
 
     try:
-        wait(lambda: tree is not None and {"start:nil:low", "plain", "just:start", "executor", "executor:nil"} <= set(events())
+        wait(lambda: tree is not None and {"start:nil:low", "plain", "just:start", "executor", "executor:nil", "appeared"} <= set(events())
              and advertisements)
         assert "pair:nil:nil" in events() and events().count("plain") == 1, events()
         assert "legacy:nil" not in events(), events()
@@ -135,6 +135,7 @@ def run(exe):
         assert events().count("second-handler") == 1, events()
         click("Hide or show")
         wait(lambda: events().count("plain") == 2 and events().count(f"start:{hi}:low") == 2)
+        assert events().count("appeared") == 2, events()
         assert f"pair:{hi}:{hi}" in events(), events()
         assert "counter:4" not in events(), events()
 

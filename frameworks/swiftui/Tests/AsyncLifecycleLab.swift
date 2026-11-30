@@ -39,6 +39,7 @@ struct AsyncLifecycleLab: View {
     @State private var useSecond = false
     @State private var first = PassthroughSubject<String?, Never>()
     @State private var second = PassthroughSubject<String?, Never>()
+    @State private var appeared = PassthroughSubject<Void, Never>()
 
     var body: some View {
         let currentID = id
@@ -108,6 +109,8 @@ struct AsyncLifecycleLab: View {
                 events.append("receive:\(value ?? "nil"):\(capture)")
             }
             .onReceive(Just("start")) { events.append("just:\($0)") }
+            .onReceive(appeared) { _ in events.append("appeared") }
+            .onAppear { appeared.send() }
             .userActivity("org.onesim.visible") { activity in
                 activity.title = "Visible"
                 activity.targetContentIdentifier = "entry/مرحبا"

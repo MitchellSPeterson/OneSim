@@ -389,7 +389,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.tabViewSidebarHeader` | 18 | ⬜ |  |  |
 | `.tabViewStyle` | 14 | 🟠 | [#44](https://github.com/MitchellSPeterson/OneSim/issues/44) | Automatic, tab-bar-only, sidebar-adaptable (compact iPhone) and page styles. |
 | `.tag` | 13 | ✅ |  |  |
-| `.task` | 15 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Native Swift tasks with optional ID, name, priority, source location and executor preference. Cancels on ID change or view removal. |
+| `.task` | 15 | 🟠 | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | All native overloads. Cancels on ID change or removal from the evaluated tree. Viewport-driven starts and cancellation for eager offscreen rows need host visibility feedback. |
 | `.textCase` | 14 | ✅ | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Uppercase and lowercase. The stored label is folded |
 | `.textContentType` | 13 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Carries the content type through the view tree. Autofill is a gap. |
 | `.textEditorStyle` | 17 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Built-in and custom styles. The plain style shares the automatic appearance. |

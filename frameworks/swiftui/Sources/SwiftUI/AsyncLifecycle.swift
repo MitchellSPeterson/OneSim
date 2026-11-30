@@ -55,9 +55,6 @@ final class _AsyncLifecycle {
             control.cancel()
             refreshControls.removeValue(forKey: key)
         }
-        #if canImport(Combine)
-        receivers.commit()
-        #endif
         beginEvaluation()
     }
 
