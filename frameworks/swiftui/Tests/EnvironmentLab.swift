@@ -49,6 +49,7 @@ struct EnvironmentLab: View {
                 .environment(\.accessibilityInvertColors, true).environment(\.accessibilityShowButtonShapes, true)
                 .environment(\.legibilityWeight, .bold).backgroundStyle(Color.red)
             EnvironmentProbe(name: "nested").environment(\.lineLimit, 4).environment(\.lineLimit, 3)
+                .environment(\.pixelLength, 0.125)
             EnvironmentProbe(name: "sibling")
         }
     }

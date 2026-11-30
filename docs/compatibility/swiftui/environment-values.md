@@ -43,7 +43,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.dismiss` | 15 | ✅ |  |  |
 | `\.dismissSearch` | 15 | ✅ | [#43](https://github.com/MitchellSPeterson/OneSim/issues/43) | Clears and dismisses text search within the searchable view. |
 | `\.dismissWindow` | 17 | ⬜ |  |  |
-| `\.displayScale` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Defaults to 1; host display scale is not supplied. |
+| `\.displayScale` | 13 | ✅ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Follows the host display scale and accepts scoped overrides. |
 | `\.documentConfiguration` | 17 | ⬜ |  |  |
 | `\.dynamicTypeSize` | 15 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Follows host environment updates. Overrides change guest reads and scaled metrics; the host controls text sizing. |
 | `\.editMode` | 13 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) | Per NavigationStack screen (and root) unless set with `.environment`. |
@@ -87,7 +87,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.openURL` | 14 | 🟠 | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) | System URLs are reported as a `module.called` event (nothing opens); not on the web build |
 | `\.openWindow` | 16 | ⬜ |  |  |
 | `\.overlayArrangementZIndex` | 13 | ⬜ |  |  |
-| `\.pixelLength` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Reciprocal of displayScale; host display scale is not supplied. |
+| `\.pixelLength` | 13 | ✅ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Reciprocal of `displayScale`, with scoped overrides. |
 | `\.preferredPencilDoubleTapAction` | 17.5 | ⬜ |  |  |
 | `\.preferredPencilSqueezeAction` | 17.5 | ⬜ |  |  |
 | `\.presentationMode` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Deprecated; reports and dismisses sheet and navigation presentations. |

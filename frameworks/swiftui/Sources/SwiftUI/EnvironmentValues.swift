@@ -60,7 +60,8 @@ private struct _TextCaseKey: EnvironmentKey { static let defaultValue: Text.Case
 private struct _MinimumScaleKey: EnvironmentKey { static let defaultValue: CGFloat = 1 }
 private struct _LineSpacingKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 private struct _DirectionKey: EnvironmentKey { static let defaultValue: LayoutDirection = .leftToRight }
-private struct _DisplayScaleKey: EnvironmentKey { static let defaultValue: CGFloat = 1 }
+private struct _DisplayScaleKey: EnvironmentKey { static var defaultValue: CGFloat { _Runtime.shared.displayScale } }
+private struct _PixelLengthKey: EnvironmentKey { static let defaultValue: CGFloat? = nil }
 private struct _ContrastKey: EnvironmentKey { static let defaultValue: ColorSchemeContrast = .standard }
 private struct _ImageScaleKey: EnvironmentKey { static let defaultValue: ImageScale = .medium }
 private struct _LuminanceKey: EnvironmentKey { static let defaultValue = false }
@@ -75,6 +76,7 @@ private struct _PresentedKey: EnvironmentKey {
     static var defaultValue: Bool { _Runtime.shared.dismissHook != nil || (_Runtime.shared.nav?.collectingDepth ?? 0) > 0 }
 }
 private struct _FocusedKey: EnvironmentKey { static var defaultValue: Bool { _Runtime.shared.textInput.focus.contains { $0.isFocused() } } }
+private struct _PresentationModeKey: EnvironmentKey { static let defaultValue: Binding<PresentationMode>? = nil }
 private struct _RedactionKey: EnvironmentKey { static let defaultValue: RedactionReasons = [] }
 private struct _BackgroundStyleKey: EnvironmentKey { static let defaultValue: AnyShapeStyle? = nil }
 private struct _SymbolVariantsKey: EnvironmentKey { static let defaultValue: SymbolVariants = .none }
@@ -89,7 +91,10 @@ extension EnvironmentValues {
     public var lineSpacing: CGFloat { get { self[_LineSpacingKey.self] } set { self[_LineSpacingKey.self] = newValue } }
     public var layoutDirection: LayoutDirection { get { self[_DirectionKey.self] } set { self[_DirectionKey.self] = newValue } }
     public var displayScale: CGFloat { get { self[_DisplayScaleKey.self] } set { self[_DisplayScaleKey.self] = newValue } }
-    public var pixelLength: CGFloat { 1 / displayScale }
+    public var pixelLength: CGFloat {
+        get { self[_PixelLengthKey.self] ?? 1 / displayScale }
+        set { self[_PixelLengthKey.self] = newValue }
+    }
     public var colorSchemeContrast: ColorSchemeContrast { get { self[_ContrastKey.self] } set { self[_ContrastKey.self] = newValue } }
     public var sizeCategory: ContentSizeCategory {
         get { ContentSizeCategory.allCases[DynamicTypeSize.allCases.firstIndex(of: dynamicTypeSize)!] }
@@ -110,7 +115,11 @@ extension EnvironmentValues {
     public var backgroundStyle: AnyShapeStyle? { get { self[_BackgroundStyleKey.self] } set { self[_BackgroundStyleKey.self] = newValue } }
     public var symbolVariants: SymbolVariants { get { self[_SymbolVariantsKey.self] } set { self[_SymbolVariantsKey.self] = newValue } }
     public var presentationMode: Binding<PresentationMode> {
-        let mode = PresentationMode(presented: isPresented, action: dismiss.action)
-        return Binding(get: { mode }, set: { _ in })
+        get {
+            if let override = self[_PresentationModeKey.self] { return override }
+            let mode = PresentationMode(presented: isPresented, action: dismiss.action)
+            return Binding(get: { mode }, set: { _ in })
+        }
+        set { self[_PresentationModeKey.self] = newValue }
     }
 }

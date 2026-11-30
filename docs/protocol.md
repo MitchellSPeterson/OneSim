@@ -83,7 +83,7 @@ Guest → host:
 Host → guest (guest stdin):
 - `{"type":"action","id":<u64>,"version":<u64>}` — `version` = tree version the
   action id came from. Guest ignores actions whose version is not current.
-- `{"type":"environment","appearance":"light"|"dark","viewport":{"width","height"},"dynamicTypeSize"?:"large"}` — guest re-evaluates and sends a new tree. An omitted `dynamicTypeSize` means `large`, including on updates. The guest also gets `SIMCORE_DYNAMIC_TYPE` at launch. The host does the text sizing (below), and the guest exposes the current size through `@Environment(\.dynamicTypeSize)`.
+- `{"type":"environment","appearance":"light"|"dark","viewport":{"width","height"},"dynamicTypeSize"?:"large","displayScale"?:number}` — guest re-evaluates and sends a new tree. An omitted `dynamicTypeSize` means `large`, including on updates. An omitted `displayScale` keeps the previous scale. The SwiftUI guest exposes these as `@Environment(\.dynamicTypeSize)` and `@Environment(\.displayScale)` and reads `SIMCORE_DYNAMIC_TYPE` and `SIMCORE_SCALE` at native launch.
 - `{"type":"scene_phase","phase":"active"|"inactive"|"background"}` and `{"type":"open_url","url"}` — app lifecycle
   (SwiftUI: section V; React Native: AppState and Linking, section H); the guest answers each with a tree.
 - `{"type":"continue_user_activity","activityType","attributes"?:{...}}` sends a simulated activity to SwiftUI (section Y). The guest answers with a tree.

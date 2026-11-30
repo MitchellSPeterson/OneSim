@@ -351,9 +351,9 @@ struct _EnvironmentValueView<Content: View, Value>: View, _Flattenable {
     let keyPath: WritableKeyPath<EnvironmentValues, Value>
     let value: Value
     func _children(_ path: String) -> [Node] {
+        var env = EnvironmentValues()
+        env[keyPath: keyPath] = value
         let view = _CtxView(content: content) { rt in
-            var env = EnvironmentValues()
-            env[keyPath: keyPath] = value
             rt.envObjects = env.values
             rt.envLocal.formUnion(env.setKeys)
             rt.disabled = rt.disabled || !env.isEnabled   // a disabled ancestor wins, as with `.disabled`
@@ -361,7 +361,6 @@ struct _EnvironmentValueView<Content: View, Value>: View, _Flattenable {
         }
         let savedDirection = _Runtime.shared.layoutDirection
         defer { _Runtime.shared.layoutDirection = savedDirection }
-        let env = { () -> EnvironmentValues in var e = EnvironmentValues(); e[keyPath: keyPath] = value; return e }()
         let key = keyPath as AnyKeyPath
         var modifier: Node = [:]
         if key == \EnvironmentValues.font { modifier["font"] = env.font?.json ?? ["style": "body"] as Node }
@@ -370,7 +369,7 @@ struct _EnvironmentValueView<Content: View, Value>: View, _Flattenable {
         if key == \EnvironmentValues.truncationMode { modifier["truncationMode"] = env.truncationMode._wire }
         if key == \EnvironmentValues.textCase { modifier["textCase"] = _orNull(env.textCase?._wire) }
         if key == \EnvironmentValues.minimumScaleFactor { modifier["minimumScaleFactor"] = Double(env.minimumScaleFactor) }
-        if key == \EnvironmentValues.lineSpacing { modifier["lineSpacing"] = Double(env.lineSpacing) }
+        if key == \EnvironmentValues.lineSpacing, env.lineSpacing.isFinite { modifier["lineSpacing"] = Double(env.lineSpacing) }
         if key == \EnvironmentValues.imageScale { modifier["imageScale"] = env.imageScale == .small ? "small" : env.imageScale == .large ? "large" : "medium" }
         if key == \EnvironmentValues.backgroundStyle, let style = env.backgroundStyle { modifier["backgroundPaint"] = style._json }
         if modifier.isEmpty { return SwiftUI._children(view, path) }

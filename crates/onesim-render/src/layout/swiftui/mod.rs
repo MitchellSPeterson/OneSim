@@ -1042,10 +1042,14 @@ mod tests {
         );
         let plain = scene_for("one\\ntwo\\nthree", 0.0);
         let spaced = scene_for("one\\ntwo\\nthree", 8.0);
+        let tight = scene_for("one\\ntwo\\nthree", -8.0);
+        let overlapping = scene_for("one\\ntwo\\nthree", -10_000.0);
         let single = scene_for("one", 0.0);
         let single_spaced = scene_for("one", 8.0);
         let delta = by_id(&spaced, "t").bounds.h - by_id(&plain, "t").bounds.h;
         assert!((delta - 16.0).abs() < 1.0, "three lines gain two gaps, got {delta}");
+        assert!((by_id(&plain, "t").bounds.h - by_id(&tight, "t").bounds.h - 16.0).abs() < 1.0);
+        assert!(by_id(&overlapping, "t").bounds.h > 0.0);
         assert!((by_id(&single, "t").bounds.h - by_id(&single_spaced, "t").bounds.h).abs() < 1.0);
     }
 

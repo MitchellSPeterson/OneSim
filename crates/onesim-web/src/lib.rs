@@ -42,16 +42,20 @@ mod tests {
     }
 
     #[test]
-    fn dynamic_type_updates_and_resets_reach_guest() {
+    fn display_scale_and_dynamic_type_updates_reach_guest() {
         ENV_LINES.with(|lines| lines.borrow_mut().clear());
         simcore_runtime_set_callbacks(std::ptr::null_mut(), None, Some(on_env));
         simcore_runtime_set_layout_callback(Some(on_layout));
         assert_eq!(simcore_web_set_dynamic_type(11), 0);
         assert_eq!(simcore_web_set_dark(1), 0);
         assert_eq!(simcore_web_set_dynamic_type(3), 0);
+        simcore_web_set_scale(2.0);
         ENV_LINES.with(|lines| {
-            let sizes: Vec<_> = lines.borrow().iter().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["dynamicTypeSize"].as_str().unwrap().to_owned()).collect();
-            assert_eq!(sizes, ["accessibility5", "accessibility5", "large"]);
+            let updates: Vec<_> = lines.borrow().iter().map(|line| {
+                let value: serde_json::Value = serde_json::from_str(line).unwrap();
+                (value["dynamicTypeSize"].as_str().unwrap().to_owned(), value["displayScale"].as_f64().unwrap())
+            }).collect();
+            assert_eq!(updates, [("accessibility5".into(), 3.0), ("accessibility5".into(), 3.0), ("large".into(), 3.0), ("large".into(), 2.0)]);
         });
     }
 

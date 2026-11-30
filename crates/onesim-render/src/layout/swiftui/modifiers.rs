@@ -440,7 +440,11 @@ impl Ctx<'_> {
                     spec.design = big.design;
                     spec.width = big.width;
                 }
-                spec.pitch = (spec.pitch + env.line_spacing).max(0.0);
+                let pitch = spec.pitch + env.line_spacing;
+                if pitch.is_finite() {
+                    // cosmic-text requires a positive line height, even when adjacent lines overlap.
+                    spec.pitch = pitch.max(f32::EPSILON);
+                }
                 let mut l = self.text_lay_runs(&v.id, text, spec, fg, wrap, spans);
                 if let Some(n) = l.node.as_mut() {
                     if let Some(t) = n.text.as_mut() { t.strike = env.strike; }

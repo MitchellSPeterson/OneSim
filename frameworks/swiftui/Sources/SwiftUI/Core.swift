@@ -266,6 +266,7 @@ final class _Runtime {
     var autoDismiss: (() -> Void)?   // runs after any Button in an alert's actions
     var dismissHook: (() -> Void)?   // `@Environment(\.dismiss)` inside a sheet
     var dynamicType = DynamicTypeSize.large
+    var displayScale: CGFloat = 1
     // onAppear/onDisappear: keys seen in this evaluation vs. the previous one (value = that key's onDisappear).
     var lifecycleNow: [String: (appear: () -> Void, disappear: () -> Void)] = [:]
     var lifecycleOrder: [String] = []
@@ -611,6 +612,7 @@ func _onesimStart(_ render: @escaping () -> Node) -> Never {
         rt.safeTop = ins[0]; rt.safeBottom = ins[1]
     }
     if let d = env["SIMCORE_DYNAMIC_TYPE"], let s = DynamicTypeSize.allCases.first(where: { "\($0)" == d }) { rt.dynamicType = s }
+    if let scale = env["SIMCORE_SCALE"].flatMap(Double.init), scale.isFinite, scale > 0 { rt.displayScale = CGFloat(scale) }
     if let pb = env["SIMCORE_PASTEBOARD"] { rt.pasteboard = [pb] }
     if let t = env["SIMCORE_TIME"].flatMap(Double.init) { rt.baseEpoch = t } else { rt.baseEpoch = Date().timeIntervalSince1970 }
     rt.render = render
@@ -720,6 +722,8 @@ func _applyLayout(_ line: String) {
     if type == "environment" {
         let name = obj["dynamicTypeSize"] as? String ?? "large"
         if let size = DynamicTypeSize.allCases.first(where: { "\($0)" == name }) { rt.dynamicType = size }
+        let scale = _f64(obj["displayScale"])
+        if scale.isFinite, scale > 0 { rt.displayScale = CGFloat(scale) }
     } else if type == "layout" {
         guard let frames = obj["frames"] as? [String: Any] else { return }
         for (id, raw) in frames {

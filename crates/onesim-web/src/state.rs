@@ -364,6 +364,7 @@ pub(crate) fn push_environment() -> i32 {
         rn.outbox.push(HostMessage::Environment {
             appearance: if dark { Appearance::Dark } else { Appearance::Light },
             viewport: Viewport { width: vp.0, height: vp.1 },
+            display_scale: None,
             dynamic_type_size: (dt != DynamicTypeSize::Large).then_some(dt),
         });
         Some(())
@@ -388,14 +389,14 @@ pub(crate) fn push_environment() -> i32 {
     }
     #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
     {
-        let (ctx, cb, layout, dark, vp, dt) = with(|s| (s.ctx, s.on_env, s.on_layout, s.dark, s.viewport, s.dynamic_type));
+        let (ctx, cb, layout, dark, vp, dt, scale) = with(|s| (s.ctx, s.on_env, s.on_layout, s.dark, s.viewport, s.dynamic_type, s.scale));
         let Some(cb) = cb else {
             set_err("app did not register callbacks");
             return 1;
         };
         let a = CString::new(if dark { "dark" } else { "light" }).unwrap_or_default();
         if let Some(layout) = layout {
-            let line = CString::new(serde_json::json!({"type": "environment", "dynamicTypeSize": dt.name()}).to_string()).unwrap_or_default();
+            let line = CString::new(serde_json::json!({"type": "environment", "dynamicTypeSize": dt.name(), "displayScale": scale}).to_string()).unwrap_or_default();
             unsafe { layout(ctx as *mut c_void, line.as_ptr()) };
         }
         unsafe { cb(ctx as *mut c_void, a.as_ptr(), vp.0, vp.1) };
