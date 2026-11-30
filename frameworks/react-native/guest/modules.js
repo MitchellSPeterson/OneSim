@@ -68,7 +68,9 @@ module.exports = function createRegistry(rt, h) {
   const storeGet = (key, o) => store.read()[storeKey(key, o)] ?? null;
   const storeSet = (value, key, o) => { const s = store.read(); s[storeKey(key, o)] = String(value); store.write(s); return true; };
 
-  const files = require('./filesystem.js')(h);
+  const nodeIos = !android && process.platform !== 'browser';
+  const files = require('./filesystem.js')(h, nodeIos ? emitOn : null);
+  const sqlite = nodeIos && require('./sqlite.js')(h, files);
   const asyncStorage = require('./asyncstorage.js')(h);
   const hash = (alg, buf) => crypto.createHash(String(alg).replace('-', '').toLowerCase()).update(buf), granted = { status: 'granted', expires: 'never', granted: true, canAskAgain: true };
   const PORTRAIT_LOCKS = [0, 2, 3], ZERO_UUID = '00000000-0000-0000-0000-000000000000'; // OrientationLock DEFAULT, PORTRAIT, PORTRAIT_UP
@@ -363,10 +365,11 @@ module.exports = function createRegistry(rt, h) {
 
     // ---- expo modules (globalThis.expo.modules) ----
     { name: 'ExpoFetchModule', package: 'expo', kind: 'expo', status: 'implemented', methods: () => rt.expoFetch(SharedObject) },
+    ...(sqlite ? [sqlite] : []),
     { name: 'FileSystem', package: 'expo-file-system', kind: 'expo', status: 'implemented', async: true, events: ['downloadProgress'], constants: files.constants,
-      methods: { ...files.methods, ...all(['downloadFileAsync', 'cancelDownloadAsync', 'pickDirectoryAsync', 'pickFileAsync', 'canPreview', 'preview']) } },
+      methods: { ...all(['downloadFileAsync', 'cancelDownloadAsync', 'pickDirectoryAsync', 'pickFileAsync', 'canPreview', 'preview']), ...files.methods } },
     { name: 'ExponentFileSystem', package: 'expo-file-system', kind: 'expo', status: 'implemented', async: true, events: ['expo-file-system.downloadProgress', 'expo-file-system.uploadProgress'], constants: files.legacyConstants,
-      methods: { ...files.legacy, ...all(['downloadAsync', 'uploadAsync', 'uploadTaskStartAsync', 'downloadResumableStartAsync', 'downloadResumablePauseAsync', 'networkTaskCancelAsync']) } },
+      methods: { ...all(['downloadAsync', 'uploadAsync', 'uploadTaskStartAsync', 'downloadResumableStartAsync', 'downloadResumablePauseAsync', 'networkTaskCancelAsync']), ...files.legacy } },
     { name: 'ExpoAsset', package: 'expo-asset', kind: 'expo', status: 'implemented', methods: { downloadAsync: assetDownload } },
     // iOS registers no isLoaded / unloadAsync natively (expo-font's JS answers isLoaded from getLoadedFonts).
     { name: 'ExpoFontLoader', package: 'expo-font', kind: 'expo', status: 'implemented', strict: true, methods: {

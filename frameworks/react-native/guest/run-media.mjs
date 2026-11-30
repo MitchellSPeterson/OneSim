@@ -63,6 +63,7 @@ try {
   assert.equal(file.lastModified, 0);
   assert.equal(file.size, 0);
   assert.equal(readFileSync(new URL(file.uri)).length, 0);
+  assert.equal(await registry.expoModules.ExponentFileSystem.readAsStringAsync(file.uri), '');
   const pickerImage = registry.expoModules.ExponentImagePicker;
   assert.equal((await pickerImage.requestMediaLibraryPermissionsAsync(false)).accessPrivileges, 'all');
   const legacy = registry.expoModules.ExpoMediaLibrary;

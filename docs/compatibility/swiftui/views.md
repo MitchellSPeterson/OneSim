@@ -5,12 +5,12 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | API | Since | iOS | Issue | Notes |
 |---|---|---|---|---|
 | `AngularGradient` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Full, partial and multi-turn sweeps. Interpolation color spaces are approximated. |
-| `AnyView` | 13 | ⬜ |  |  |
+| `AnyView` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `ArrangementView` | 13 | ⬜ |  |  |
 | `AsyncImage` | 15 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | A file URL loads on the first evaluation. HTTP arrives on a later frame. `nil` is empty. The transaction is ignored, and the iOS 27 `URLRequest` initializers are omitted |
 | `Button` | 13 | ✅ |  |  |
 | `Canvas` | 15 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Paths, strokes, text, images, tagged symbols, layers and clips. Color mode, asynchronous delivery, tiled images, shaders and Core Graphics access are gaps. |
-| `Color` | 13 | 🟠 |  | RGB and semantic colors support chained opacity and resolve in light and dark appearance. Asset colors and HDR are pending. |
+| `Color` | 13 | 🟠 | [#147](https://github.com/MitchellSPeterson/OneSim/issues/147) | RGB and semantic colors support chained opacity and resolve in light and dark appearance. Asset colors and HDR are pending. |
 | `ColorPicker` | 14 | 🟠 | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Grid, spectrum, RGB sliders, and opacity selection. Localized titles, eyedropper, persistent favorites and native tab appearance are incomplete. CGColor bindings require CoreGraphics. |
 | `ContentUnavailableView` | 17 | 🟠 | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) | `.search` reads the nearest searchable query. Both search factories return the SDK's `SearchUnavailableContent` types. The asset-image initializer needs asset image support. |
 | `ControlGroup` | 15 | 🟠 | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) | A row of equal-width buttons, or a menu (`.menu`, `.compactMenu`). Inside a `Menu` its buttons become ordinary items (no compact row); toolbar placement waits on `.toolbar` (#43); no asset-image `init(_:image:content:)`. |
@@ -29,12 +29,12 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `EditButton` | 13 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) | Toggles the screen's edit mode; label Edit / Done. |
 | `EllipticalGradient` | 15 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Relative radii and center. Degenerate radii and interpolation color spaces are approximated. |
 | `EmptyView` | 13 | ✅ |  |  |
-| `EquatableView` | 13 | ⬜ |  |  |
+| `EquatableView` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `ForEach` | 13 | ✅ |  |  |
 | `Form` | 13 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
 | `Gauge` | 16 | 🟠 | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) | No `markedValueLabels`; accessory styles draw in the primary color (no `tint`) |
 | `GeometryReader` | 13 | 🟠 | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) | One correction pass. `safeAreaInsets` are the device insets. `frame(in: .local)` origin is zero; `.global` and a named space are the host screen frame |
-| `GlassEffectContainer` | 26 | 🟠 |  | Pass-through: no merge/morph |
+| `GlassEffectContainer` | 26 | 🟠 | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) | Pass-through: no merge/morph |
 | `Grid` | 16 | ✅ | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) |  |
 | `GridRow` | 16 | ✅ | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) |  |
 | `Group` | 13 | ✅ |  |  |
@@ -42,7 +42,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `GroupElementsOfContent` | 18 | ⬜ |  |  |
 | `GroupSectionsOfContent` | 18 | ⬜ |  |  |
 | `HStack` | 13 | ✅ |  |  |
-| `Image` | 13 | 🟠 |  | SF Symbols only (`systemName:`), monochrome; no asset or `uiImage:` images |
+| `Image` | 13 | 🟠 | [#147](https://github.com/MitchellSPeterson/OneSim/issues/147) | SF Symbols only (`systemName:`), monochrome; no asset or `uiImage:` images |
 | `KeyframeAnimator` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `Label` | 14 | ✅ |  |  |
 | `LabeledContent` | 16 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
@@ -57,10 +57,10 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `List` | 13 | 🟠 | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) | Styles, sections, edit mode and swipe actions. No `List(selection:)`; a reorder drag lands on whole rows without shuffling the others live. |
 | `Menu` | 14 | 🟠 | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) | A tap opens it. With `primaryAction`, a tap runs the action and a hold opens the menu. A nested menu opens its own card. Asset titles, section headers, menu order, and the menu indicator are pending. |
 | `MeshGradient` | 18 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Point and Bézier grids, both color forms, optional smoothing and background. Folded patches and Apple's interpolation are approximated. |
-| `ModifiedContent` | 13 | ⬜ |  |  |
+| `ModifiedContent` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `MultiDatePicker` | 16 | 🟠 | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Gregorian day selection and range navigation. Localized title-key and title-resource overloads, narrow parent layouts and non-Gregorian dates are incomplete. |
 | `NavigationLink` | 13 | ✅ |  |  |
-| `NavigationSplitView` | 16 | 🟠 | [#43](https://github.com/MitchellSPeterson/OneSim/issues/43) | Two- and three-column initializers and the preferred compact column binding. Regular-width layouts, visibility changes, and selection-driven column routing are pending. |
+| `NavigationSplitView` | 16 | 🟠 | [#151](https://github.com/MitchellSPeterson/OneSim/issues/151) | Two- and three-column initializers and the preferred compact column binding. Regular-width layouts, visibility changes, and selection-driven column routing are pending. |
 | `NavigationStack` | 16 | ✅ |  |  |
 | `NavigationView` | 13 | 🟠 | [#43](https://github.com/MitchellSPeterson/OneSim/issues/43) | Deprecated. Uses a compact navigation stack. The legacy column styles, selection-based links, and adaptive composition are pending. |
 | `NewDocumentButton` | 18 | ⬜ |  |  |
@@ -89,7 +89,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `SubviewsCollectionSlice` | 18 | ⬜ |  |  |
 | `Table` | 16 | 🟠 | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) | Compact width (every iPhone): the first column as a plain list. Column headers, sorting, selection, row builders and regular-width columns are unsupported. |
 | `TabView` | 13 | 🟠 | [#44](https://github.com/MitchellSPeterson/OneSim/issues/44) | iPhone tab bar and pager. Sidebar, `TabSection` and stack reset on reselect are unsupported. |
-| `Text` | 13 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | `String` only (no `LocalizedStringKey`, date or format interpolation). Runs carry kerning, tracking, baseline, design, width, and underline or strikethrough pattern and color |
+| `Text` | 13 | 🟠 | [#147](https://github.com/MitchellSPeterson/OneSim/issues/147) | `String` only (no `LocalizedStringKey`, date or format interpolation). Runs carry kerning, tracking, baseline, design, width, and underline or strikethrough pattern and color |
 | `TextEditor` | 14 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Multiline editing with a String binding. Selection bindings, caret placement and attributed text are gaps. |
 | `TextField` | 13 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | String bindings, prompts and horizontal or vertical axes. Formatter and selection overloads, caret placement and editing-change callbacks are gaps. |
 | `TimelineView` | 15 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |

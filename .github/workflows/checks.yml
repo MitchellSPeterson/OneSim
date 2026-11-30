@@ -144,13 +144,13 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '24.22'
           cache: npm
           cache-dependency-path: examples/expo-*/package-lock.json
       - name: Install Expo fixture dependencies
         run: |
           apps="expo-showcase"
-          [ "$LEVEL" = fast ] || apps="expo-showcase expo-router-stack expo-default expo-ui expo-apis expo-media expo-prism"
+          [ "$LEVEL" = fast ] || apps="expo-showcase expo-router-stack expo-default expo-ui expo-apis expo-prism expo-media expo-modules"
           for a in $apps; do npm ci --prefix "examples/$a"; done
       - name: Install Pillow for screenshot comparisons
         run: python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow

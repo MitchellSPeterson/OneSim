@@ -2,27 +2,41 @@
 // expo-file-system for the OneSim guest: the real file system, confined to the session sandbox.
 //   FileSystem        = the SDK 54+ object API (File / Directory / file handles; ios/FileSystemModule.swift)
 //   ExponentFileSystem = the legacy `expo-file-system/legacy` string API (core methods only)
-// Only <dataDir>/{Documents,Caches,Bundle} resolve (Bundle is read-only); any other path is "Missing permission", as on iOS.
+// Only Documents, Caches, the picker Inbox under tmp, and the read-only Bundle are exposed inside <dataDir>.
 // Async natives run the sync node:fs call inside an async function (promise semantics, no worker threads).
-// Not provided (the caller marks them unsupported): network tasks, downloads, pickers, Quick Look preview, directory watching.
+// Pickers, Quick Look preview and directory watching are not provided.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { URL, fileURLToPath, pathToFileURL } = require('node:url'); // node's own: RN's polyfills replace the globals Buffer and URL
 const { Buffer } = require('node:buffer');
 
-module.exports = function createFileSystem({ cfg, unsupported, expo: { SharedObject } }) {
-  const dir = (n) => { const d = path.join(path.resolve(cfg.dataDir), n); fs.mkdirSync(d, { recursive: true }); return d; };
+module.exports = function createFileSystem(host, emitOn) {
+  const { cfg, unsupported, expo: { SharedObject } } = host;
+  const sessionRoot = path.resolve(cfg.dataDir);
+  const dir = (n) => { const d = path.join(sessionRoot, n); fs.mkdirSync(d, { recursive: true }); return d; };
   const [docs, caches, bundle, tmp] = ['Documents', 'Caches', 'Bundle', 'tmp'].map(dir);
   const uriOf = (p, isDir) => pathToFileURL(p).href.replace(/\/*$/, isDir ? '/' : '');
   const within = (p, r) => p === r || p.startsWith(r + path.sep);
+  const realRoot = fs.realpathSync?.(sessionRoot) ?? sessionRoot;
   const nope = (m) => unsupported('FileSystem', m, 'expo-file-system');
 
   // The trust boundary: URI -> absolute path, or throw.
   const local = (u, write) => {
     let p;
     try { p = path.resolve(fileURLToPath(u)); } catch (_) { throw new Error(`Missing permission for uri: ${u}`); }
-    if (![docs, caches, bundle, tmp].some((r) => within(p, r)) || (write && within(p, bundle))) throw new Error(`Missing permission for uri: ${u}`);
+    // SQLite reports the resolved path, including macOS's /private/var alias for a /var session.
+    if (realRoot !== sessionRoot && within(p, realRoot)) p = path.join(sessionRoot, path.relative(realRoot, p));
+    const root = (write ? [docs, caches, tmp] : [docs, caches, bundle, tmp]).find((r) => within(p, r));
+    if (!root) throw new Error(`Missing permission for uri: ${u}`);
+    for (let entry = p; ; entry = path.dirname(entry)) {
+      try {
+        if (fs.lstatSync(entry).isSymbolicLink?.()) throw new Error(`Missing permission for uri: ${u}`);
+      } catch (error) {
+        if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+      }
+      if (entry === root) break;
+    }
     return p;
   };
   const buf = (c, enc) => (typeof c === 'string' ? Buffer.from(c, enc === 'base64' ? 'base64' : 'utf8') : ArrayBuffer.isView(c) ? Buffer.from(c.buffer, c.byteOffset, c.byteLength) : Buffer.from(c));
@@ -193,15 +207,21 @@ module.exports = function createFileSystem({ cfg, unsupported, expo: { SharedObj
   };
 
   const where = { documentDirectory: uriOf(docs, true), cacheDirectory: uriOf(caches, true), bundleDirectory: uriOf(bundle, true) };
+  const transfers = emitOn && require('./file-transfers.js')(host, local, emitOn, (uri) => new FileSystemFile(uri).type);
   return {
+    local, documentsPath: docs,
     // disk space is a property natively; here a snapshot taken when the module is first used
     constants: () => ({ ...where, appleSharedContainers: {}, totalDiskSpace: space.bsize * space.blocks, availableDiskSpace: space.bsize * space.bavail }),
     methods: {
       info: (u) => { const s = attempt(() => lstat(local(u))); return s ? { exists: true, isDirectory: s.isDirectory() } : { exists: false }; },
       FileSystemFile, FileSystemDirectory, FileSystemFileHandle,
-      FileSystemUploadTask: noClass('FileSystemUploadTask'), FileSystemDownloadTask: noClass('FileSystemDownloadTask'), FileSystemWatcher: noClass('FileSystemWatcher'),
+      FileSystemWatcher: noClass('FileSystemWatcher'),
+      ...(transfers?.methods ?? {
+        FileSystemUploadTask: noClass('FileSystemUploadTask'),
+        FileSystemDownloadTask: noClass('FileSystemDownloadTask'),
+      }),
     },
     legacyConstants: where,
-    legacy,
+    legacy: { ...legacy, ...transfers?.legacy },
   };
 };

@@ -5,64 +5,64 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | API | Since | iOS | Issue | Notes |
 |---|---|---|---|---|
 | `\.accessibilityAssistiveAccessEnabled` | 18 | ⬜ |  |  |
-| `\.accessibilityDifferentiateWithoutColor` | 13 | ⬜ |  |  |
+| `\.accessibilityDifferentiateWithoutColor` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.accessibilityDimFlashingLights` | 17 | ⬜ |  |  |
 | `\.accessibilityEnabled` | 13 | ⬜ |  |  |
-| `\.accessibilityInvertColors` | 13 | ⬜ |  |  |
+| `\.accessibilityInvertColors` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.accessibilityLargeContentViewerEnabled` | 15 | ⬜ |  |  |
 | `\.accessibilityPlayAnimatedImages` | 17 | ⬜ |  |  |
 | `\.accessibilityPrefersCrossFadeTransitions` | 26.4 | ⬜ |  |  |
 | `\.accessibilityQuickActionsEnabled` | 16 | ⬜ |  |  |
 | `\.accessibilityReduceHighlightingEffects` | 26.4 | ⬜ |  |  |
-| `\.accessibilityReduceMotion` | 13 | ⬜ |  |  |
-| `\.accessibilityReduceTransparency` | 13 | ⬜ |  |  |
+| `\.accessibilityReduceMotion` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.accessibilityReduceTransparency` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.accessibilityShowBorders` | 14 | ⬜ |  |  |
-| `\.accessibilityShowButtonShapes` | 14 | ⬜ |  | Deprecated |
+| `\.accessibilityShowButtonShapes` | 14 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Deprecated |
 | `\.accessibilitySwitchControlEnabled` | 15 | ⬜ |  |  |
-| `\.accessibilityVoiceOverEnabled` | 15 | ⬜ |  |  |
+| `\.accessibilityVoiceOverEnabled` | 15 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.allowedDynamicRange` | 17 | ⬜ |  |  |
 | `\.allowsTightening` | 13 | ⬜ |  |  |
 | `\.appearsActive` | 18 | ⬜ |  |  |
 | `\.autocorrectionDisabled` | 13 | ✅ | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) |  |
 | `\.backgroundMaterial` | 15 | ⬜ |  |  |
 | `\.backgroundProminence` | 17 | ⬜ |  |  |
-| `\.backgroundStyle` | 16 | ⬜ |  |  |
+| `\.backgroundStyle` | 16 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.badgeProminence` | 17 | ⬜ |  |  |
 | `\.buttonRepeatBehavior` | 17 | ⬜ |  |  |
 | `\.buttonSizing` | 26 | ⬜ |  |  |
 | `\.calendar` | 13 | 🟠 | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Picker grids use Gregorian dates and honor the first weekday. |
 | `\.colorScheme` | 13 | ✅ |  |  |
-| `\.colorSchemeContrast` | 13 | ⬜ |  |  |
+| `\.colorSchemeContrast` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.contentTransition` | 16 | 🟠 | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) | Read reflects `.contentTransition(_:)`; `.environment(\.contentTransition, _)` is ignored |
 | `\.contentTransitionAddsDrawingGroup` | 16 | 🟠 | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) | Read-only default `false`; `.environment(\.contentTransitionAddsDrawingGroup, _)` is ignored |
-| `\.controlSize` | 15 | ⬜ |  |  |
+| `\.controlSize` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
 | `\.defaultMinListHeaderHeight` | 13 | ⬜ |  |  |
-| `\.defaultMinListRowHeight` | 13 | ⬜ |  |  |
+| `\.defaultMinListRowHeight` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
 | `\.description` | 13 | ⬜ |  |  |
 | `\.disableAutocorrection` | 13 | ✅ | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Deprecated |
 | `\.dismiss` | 15 | ✅ |  |  |
 | `\.dismissSearch` | 15 | ✅ | [#43](https://github.com/MitchellSPeterson/OneSim/issues/43) | Clears and dismisses text search within the searchable view. |
 | `\.dismissWindow` | 17 | ⬜ |  |  |
-| `\.displayScale` | 13 | ⬜ |  |  |
+| `\.displayScale` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.documentConfiguration` | 17 | ⬜ |  |  |
-| `\.dynamicTypeSize` | 15 | 🟠 |  | Read once at launch |
+| `\.dynamicTypeSize` | 15 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Read once at launch |
 | `\.editMode` | 13 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) | Per NavigationStack screen (and root) unless set with `.environment`. |
 | `\.findContext` | 26 | ⬜ |  |  |
-| `\.font` | 13 | ⬜ |  |  |
+| `\.font` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.fontResolutionContext` | 15 | ⬜ |  |  |
 | `\.headerProminence` | 15 | ⬜ |  |  |
 | `\.horizontalScrollBounceBehavior` | 16.4 | ⬜ |  |  |
-| `\.horizontalScrollIndicatorVisibility` | 16 | ⬜ |  |  |
+| `\.horizontalScrollIndicatorVisibility` | 16 | ⬜ | [#144](https://github.com/MitchellSPeterson/OneSim/issues/144) |  |
 | `\.horizontalSizeClass` | 13 | ✅ | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) | From the viewport: regular on iPad and landscape Plus/Max widths |
-| `\.imageScale` | 13 | ⬜ |  |  |
+| `\.imageScale` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.isEnabled` | 13 | ✅ | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) |  |
-| `\.isFocused` | 14 | ⬜ |  |  |
+| `\.isFocused` | 14 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.isFocusEffectEnabled` | 17 | ⬜ |  |  |
 | `\.isHoverEffectEnabled` | 17 | ⬜ |  |  |
-| `\.isLuminanceReduced` | 16 | ⬜ |  |  |
-| `\.isPresented` | 15 | ⬜ |  |  |
+| `\.isLuminanceReduced` | 16 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.isPresented` | 15 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.isSceneCaptured` | 17 | ⬜ |  |  |
-| `\.isScrollEnabled` | 16 | ⬜ |  |  |
+| `\.isScrollEnabled` | 16 | ⬜ | [#144](https://github.com/MitchellSPeterson/OneSim/issues/144) |  |
 | `\.isSearching` | 15 | ✅ | [#43](https://github.com/MitchellSPeterson/OneSim/issues/43) | Reports the active presentation binding to descendants of the searchable view. |
 | `\.isTabBarShowingSections` | 18 | ⬜ |  |  |
 | `\.isTabViewSidebarAvailable` | 27 | 🟠 | [#44](https://github.com/MitchellSPeterson/OneSim/issues/44) | Always `false` on the supported compact iPhone layouts. |
@@ -71,34 +71,34 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.labelIconToTitleSpacing` | 26 | ⬜ |  |  |
 | `\.labelReservedIconWidth` | 26 | ⬜ |  |  |
 | `\.labelsVisibility` | 18 | ⬜ |  |  |
-| `\.layoutDirection` | 13 | ⬜ |  |  |
-| `\.legibilityWeight` | 13 | ⬜ |  |  |
+| `\.layoutDirection` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.legibilityWeight` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.lineHeight` | 26 | ⬜ |  |  |
-| `\.lineLimit` | 13 | ⬜ |  |  |
-| `\.lineSpacing` | 13 | ⬜ |  |  |
+| `\.lineLimit` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.lineSpacing` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.locale` | 13 | 🟠 | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Native picker labels use Foundation formatting. WASI uses US English. |
 | `\.managedObjectContext` | 13 | ⬜ |  |  |
 | `\.materialActiveAppearance` | 18 | ⬜ |  |  |
 | `\.menuIndicatorVisibility` | 15 | ⬜ |  |  |
 | `\.menuOrder` | 16 | ⬜ |  |  |
-| `\.minimumScaleFactor` | 13 | ⬜ |  |  |
-| `\.multilineTextAlignment` | 13 | ⬜ |  |  |
+| `\.minimumScaleFactor` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.multilineTextAlignment` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.navigationLinkIndicatorVisibility` | 17 | ⬜ |  |  |
 | `\.openURL` | 14 | 🟠 | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) | System URLs are reported as a `module.called` event (nothing opens); not on the web build |
 | `\.openWindow` | 16 | ⬜ |  |  |
 | `\.overlayArrangementZIndex` | 13 | ⬜ |  |  |
-| `\.pixelLength` | 13 | ⬜ |  |  |
+| `\.pixelLength` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.preferredPencilDoubleTapAction` | 17.5 | ⬜ |  |  |
 | `\.preferredPencilSqueezeAction` | 17.5 | ⬜ |  |  |
-| `\.presentationMode` | 13 | ⬜ |  | Deprecated |
-| `\.redactionReasons` | 14 | ⬜ |  |  |
-| `\.refresh` | 15 | ⬜ |  |  |
+| `\.presentationMode` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Deprecated |
+| `\.redactionReasons` | 14 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
+| `\.refresh` | 15 | ⬜ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) |  |
 | `\.rename` | 16 | ⬜ |  |  |
 | `\.scenePhase` | 14 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | Follows the host scene phase (`app.setScenePhase`, `open_url`, a hidden web page) |
 | `\.scrollDismissesKeyboardMode` | 16 | ⬜ |  |  |
 | `\.searchSuggestionsPlacement` | 16 | ⬜ |  |  |
 | `\.sidebarRowSize` | 16 | ⬜ |  |  |
-| `\.sizeCategory` | 13 | ⬜ |  | Deprecated |
+| `\.sizeCategory` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Deprecated |
 | `\.splitArrangementAxis` | 13 | ⬜ |  |  |
 | `\.springLoadingBehavior` | 17 | ⬜ |  |  |
 | `\.supportsMultipleWindows` | 16 | ⬜ |  |  |
@@ -106,17 +106,17 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.symbolColorRenderingMode` | 26 | ⬜ |  |  |
 | `\.symbolRenderingMode` | 15 | ⬜ |  |  |
 | `\.symbolVariableValueMode` | 26 | ⬜ |  |  |
-| `\.symbolVariants` | 15 | ⬜ |  |  |
+| `\.symbolVariants` | 15 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.systemPrefersReducedResourceUsage` | 13 | ⬜ |  |  |
 | `\.tabBarPlacement` | 18 | ⬜ |  |  |
 | `\.tabViewBottomAccessoryPlacement` | 26 | ⬜ |  |  |
-| `\.textCase` | 14 | ⬜ |  |  |
+| `\.textCase` | 14 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.textSelectionAffinity` | 18 | ⬜ |  |  |
 | `\.timeZone` | 13 | 🟠 | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Native uses Foundation time zones. WASI supports fixed offsets. |
 | `\.toolbarLabelStyle` | 18 | ⬜ |  |  |
 | `\.toolbarTitleAlignment` | 13 | ⬜ |  |  |
 | `\.toolbarVerticalEdge` | 13 | ⬜ |  |  |
-| `\.truncationMode` | 13 | ⬜ |  |  |
+| `\.truncationMode` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
 | `\.undoManager` | 13 | ⬜ |  |  |
 | `\.verticalScrollBounceBehavior` | 16.4 | ⬜ |  |  |
 | `\.verticalScrollIndicatorVisibility` | 16 | ⬜ |  |  |
