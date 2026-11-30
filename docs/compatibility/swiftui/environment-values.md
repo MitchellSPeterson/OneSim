@@ -75,7 +75,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.legibilityWeight` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Defaults to nil; host setting is not supplied. |
 | `\.lineHeight` | 26 | ⬜ |  |  |
 | `\.lineLimit` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides use the existing line limit renderer. |
-| `\.lineSpacing` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides add line spacing to text pitch; pixel reference capture is pending. |
+| `\.lineSpacing` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides add spacing between text lines. The renderer keeps line pitch positive for extreme negative spacing. |
 | `\.locale` | 13 | 🟠 | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Native picker labels use Foundation formatting. WASI uses US English. |
 | `\.managedObjectContext` | 13 | ⬜ |  |  |
 | `\.materialActiveAppearance` | 18 | ⬜ |  |  |

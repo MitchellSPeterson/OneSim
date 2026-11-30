@@ -209,7 +209,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.layoutValue` | 16 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
 | `.lineHeight` | 26 | ⬜ |  |  |
 | `.lineLimit` | 13 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | `max` truncates. `min` reserves line height. `nil` clears the limit |
-| `.lineSpacing` | 13 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Changes text line pitch; pixel reference capture is pending. |
+| `.lineSpacing` | 13 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Adds spacing between text lines. The renderer keeps line pitch positive for extreme negative spacing. |
 | `.listItemTint` | 14 | ⬜ |  |  |
 | `.listRowBackground` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
 | `.listRowInsets` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
