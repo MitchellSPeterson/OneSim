@@ -209,7 +209,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.layoutValue` | 16 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
 | `.lineHeight` | 26 | ⬜ |  |  |
 | `.lineLimit` | 13 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | `max` truncates. `min` reserves line height. `nil` clears the limit |
-| `.lineSpacing` | 13 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.lineSpacing` | 13 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Changes text line pitch; pixel reference capture is pending. |
 | `.listItemTint` | 14 | ⬜ |  |  |
 | `.listRowBackground` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
 | `.listRowInsets` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
@@ -309,7 +309,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.privacySensitive` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
 | `.progressViewStyle` | 14 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
 | `.projectionEffect` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Projects the layer with a 3 × 3 matrix. Sampling is nearest neighbor and hit testing uses layout coordinates. |
-| `.redacted` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.redacted` | 14 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Updates environment only; does not affect rendering. |
 | `.refreshable` | 15 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Native guest. Vertical scrolling containers pull to refresh. Custom views can call `\.refresh`. |
 | `.renameAction` | 16 | ⬜ |  |  |
 | `.reorderContainer` | 27 | ⬜ |  |  |
@@ -376,7 +376,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.symbolEffectsRemoved` | 17 | ⬜ |  |  |
 | `.symbolRenderingMode` | 15 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Palette is the foreground at full, 0.6, and 0.3 alpha. The fallback stays a mask |
 | `.symbolVariableValueMode` | 26 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | No variable value is sent |
-| `.symbolVariant` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.symbolVariant` | 15 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Updates environment only; does not affect rendering. |
 | `.tabBarMinimizeBehavior` | 26 | ⬜ | [#151](https://github.com/MitchellSPeterson/OneSim/issues/151) |  |
 | `.tabItem` | 13 | ✅ |  | Deprecated |
 | `.tableColumnHeaders` | 17 | ⬜ |  |  |
@@ -429,7 +429,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.typeSelectEquivalent` | 16 | ⬜ |  |  |
 | `.typesettingLanguage` | 17 | ⬜ | [#147](https://github.com/MitchellSPeterson/OneSim/issues/147) |  |
 | `.underline` | 16 | ✅ | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Pattern and color |
-| `.unredacted` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.unredacted` | 14 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Clears environment reasons; does not affect rendering. |
 | `.userActivity` | 14 | 🟠 | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Both activation overloads report session-local activity changes on Darwin. JSON-compatible user info is forwarded. OS Handoff and indexing need an OS activity provider. |
 | `.visualEffect` | 17 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Geometry-dependent affine and color effects. Scroll coordinate spaces, safe-area accuracy and additional native effects are gaps. |
 | `.windowToolbarFullScreenVisibility` | 18 | ⬜ |  |  |

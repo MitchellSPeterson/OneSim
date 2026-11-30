@@ -1035,6 +1035,21 @@ mod tests {
     }
 
     #[test]
+    fn line_spacing_changes_only_multiline_height() {
+        let scene_for = |text: &str, spacing: f32| scene(
+            &format!(r#"{{"kind":"text","id":"t","text":"{text}","modifiers":[{{"lineSpacing":{spacing}}}]}}"#),
+            (300.0, 300.0),
+        );
+        let plain = scene_for("one\\ntwo\\nthree", 0.0);
+        let spaced = scene_for("one\\ntwo\\nthree", 8.0);
+        let single = scene_for("one", 0.0);
+        let single_spaced = scene_for("one", 8.0);
+        let delta = by_id(&spaced, "t").bounds.h - by_id(&plain, "t").bounds.h;
+        assert!((delta - 16.0).abs() < 1.0, "three lines gain two gaps, got {delta}");
+        assert!((by_id(&single, "t").bounds.h - by_id(&single_spaced, "t").bounds.h).abs() < 1.0);
+    }
+
+    #[test]
     fn type_style_changes_measure_case_and_scale() {
         let plain = scene(r#"{"kind":"text","id":"t","text":"Tracking","modifiers":[{"font":{"size":17,"weight":"regular"}}]}"#, (400.0, 80.0));
         let wide = scene(r#"{"kind":"text","id":"t","text":"Tracking","modifiers":[{"tracking":4},{"font":{"size":17,"weight":"regular"}}]}"#, (400.0, 80.0));
