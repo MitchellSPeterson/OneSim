@@ -33,8 +33,8 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.calendar` | 13 | 🟠 | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Picker grids use Gregorian dates and honor the first weekday. |
 | `\.colorScheme` | 13 | ✅ |  |  |
 | `\.colorSchemeContrast` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
-| `\.contentTransition` | 16 | 🟠 | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) | Read reflects `.contentTransition(_:)`; `.environment(\.contentTransition, _)` is ignored |
-| `\.contentTransitionAddsDrawingGroup` | 16 | 🟠 | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) | Read-only default `false`; `.environment(\.contentTransitionAddsDrawingGroup, _)` is ignored |
+| `\.contentTransition` | 16 | ✅ | [#105](https://github.com/MitchellSPeterson/OneSim/issues/105) | The nearest environment write or `.contentTransition(_:)` controls the subtree. |
+| `\.contentTransitionAddsDrawingGroup` | 16 | ✅ | [#105](https://github.com/MitchellSPeterson/OneSim/issues/105) | Readable and writable per subtree. The host uses the same compositing path for both values. |
 | `\.controlSize` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
 | `\.defaultMinListHeaderHeight` | 13 | ⬜ |  |  |
 | `\.defaultMinListRowHeight` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
