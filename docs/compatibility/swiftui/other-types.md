@@ -254,7 +254,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `RectangleCornerRadii` | 16 | ✅ | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) |  |
 | `RedactionReasons` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
 | `ReferenceFileDocumentConfiguration` | 14 | ⬜ |  | Deprecated |
-| `RefreshAction` | 15 | ⬜ |  |  |
+| `RefreshAction` | 15 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Await `callAsFunction()` to run the scoped refresh handler in the native guest. |
 | `RenameAction` | 16 | ⬜ |  |  |
 | `ReorderableSingleCollectionIdentifier` | 13 | ⬜ |  |  |
 | `ReorderDifference` | 13 | ⬜ |  |  |

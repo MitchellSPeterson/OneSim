@@ -27,9 +27,21 @@ struct KfVals {
 }
 
 struct ContentTransitionReader: View {
-    @Environment(\.contentTransition) var ct
+    let label: String
+    @Environment(\.contentTransition) private var transition
+    @Environment(\.contentTransitionAddsDrawingGroup) private var drawingGroup
+
     var body: some View {
-        Text(ct == .numericText() ? "ct:numeric" : "ct:other")
+        let name = switch transition {
+        case .identity: "identity"
+        case .interpolate: "interpolate"
+        case .opacity: "opacity"
+        case .numericText(countsDown: false): "up"
+        case .numericText(countsDown: true): "down"
+        case .symbolEffect: "symbol"
+        default: "unknown"
+        }
+        Text("ct:\(label):\(name):\(drawingGroup)")
     }
 }
 
@@ -95,8 +107,7 @@ struct AnimationLab: View {
             Text("Count:\(count)")
                 .contentTransition(.numericText())
                 .animation(.easeInOut(duration: 0.3), value: count)
-            ContentTransitionReader()
-                .contentTransition(.numericText())
+            transitionEnvironment
 
             Text("Suppressed:\(count)")
                 .animation(nil, value: count)
@@ -147,6 +158,38 @@ struct AnimationLab: View {
                         }
                     }
                 Text(AnimationLab.scheduleChecks(t0: t0))
+            }
+        }
+    }
+
+    var transitionEnvironment: some View {
+        VStack {
+            VStack {
+                Text("Environment count:\(count)")
+                    .animation(.easeInOut(duration: 0.3), value: count)
+                ContentTransitionReader(label: "inherited")
+                ContentTransitionReader(label: "inner-direct")
+                    .contentTransition(.numericText(countsDown: true))
+                ContentTransitionReader(label: "inner-environment")
+                    .environment(\.contentTransition, .interpolate)
+                    .contentTransition(.opacity)
+                ContentTransitionReader(label: "reset")
+                    .environment(\.contentTransition, .identity)
+                    .environment(\.contentTransitionAddsDrawingGroup, false)
+                ContentTransitionReader(label: "after-reset")
+            }
+            .environment(\.contentTransition, .numericText())
+            .environment(\.contentTransitionAddsDrawingGroup, true)
+
+            ContentTransitionReader(label: "direct").contentTransition(.symbolEffect)
+            ContentTransitionReader(label: "sibling")
+
+            NavigationStack {
+                NavigationLink("Show transition destination") {
+                    ContentTransitionReader(label: "destination")
+                }
+                .environment(\.contentTransition, .opacity)
+                .environment(\.contentTransitionAddsDrawingGroup, true)
             }
         }
     }

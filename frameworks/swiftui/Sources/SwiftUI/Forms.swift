@@ -429,7 +429,12 @@ func _list(_ path: String, style: String, _ rows: () -> [Node]) -> Node {
     for i in sections.indices {
         sections[i]["rows"] = ((sections[i]["rows"] as? [Node]) ?? []).map { _decorateRow($0, editing: editing) }
     }
-    return ["kind": "list", "id": path, "style": style, "sections": sections]
+    let node: Node = ["kind": "list", "id": path, "style": style, "sections": sections]
+    #if os(WASI)
+    return node
+    #else
+    return _withRefreshControl(node, at: path)
+    #endif
 }
 
 extension List {

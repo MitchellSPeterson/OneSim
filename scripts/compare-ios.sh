@@ -47,6 +47,7 @@ keypads="$guests/keypads"
 pickers="$guests/pickers"
 navigation="$guests/navigation"
 forms="$guests/forms"
+refresh="$guests/refresh"
 popovers="$guests/popovers"
 if want swiftui; then
   scripts/build-swift-app.sh examples/swiftui-showcase "$app"
@@ -68,6 +69,7 @@ if want swiftui && [ -z "$smoke" ]; then
   scripts/build-swift-app.sh examples/swiftui-pickers "$pickers"
   scripts/build-swift-app.sh examples/swiftui-navigation "$navigation"
   scripts/build-swift-app.sh examples/swiftui-forms "$forms"
+  scripts/build-swift-app.sh examples/swiftui-refresh "$refresh"
   scripts/build-swift-app.sh examples/swiftui-popovers "$popovers"
 fi
 # Every supported iOS release has its own reference set, captured on its pinned runtime and device
@@ -360,6 +362,24 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     fshot table            "${down[@]}" --click Table
     echo "== SwiftUI forms and containers (iOS $ios)"
     python3 scripts/compare_ios.py "$fmfx" "$fmout/onesim" "$fmout" || rc=1
+
+    refreshout=$out/swiftui-refresh
+    refreshfx=$fx/swiftui-refresh-ios
+    mkdir -p "$refreshout/onesim"
+    refreshshot() {
+      local name=$1
+      shift
+      if [ ! -f "$refreshfx/$name.png" ]; then
+        echo "Missing iOS $ios refresh reference: $refreshfx/$name.png" >&2
+        rc=1
+        return
+      fi
+      ./target/debug/onesim run "$refresh" "${base[@]}" "$@" --screenshot "$refreshout/onesim/$name.png" >/dev/null
+    }
+    refreshshot idle
+    refreshshot refreshing --drag 201,130,0,690
+    echo "== SwiftUI pull to refresh (iOS $ios)"
+    python3 scripts/compare_ios.py "$refreshfx" "$refreshout/onesim" "$refreshout" || rc=1
   fi
   # React Native / Expo showcase: tests/fixtures/rn-showcase-ios (see its README). Needs node + `npm install` in the example.
   if want expo; then

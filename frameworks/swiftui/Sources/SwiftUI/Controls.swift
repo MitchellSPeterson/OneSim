@@ -23,10 +23,14 @@ public struct ScrollView<Content: View>: View, _Primitive {
         let rt = _Runtime.shared
         rt.scrollStack.append(path)
         defer { rt.scrollStack.removeLast() }
-        return ["kind": "scroll", "id": path,
+        let node: Node = ["kind": "scroll", "id": path,
                 "axis": axes.contains(.horizontal) && !axes.contains(.vertical) ? "horizontal" : "vertical",
                 "indicators": showsIndicators ? "automatic" : "hidden",
                 "child": _eval(content, path + "/0")]
+        #if !os(WASI)
+        if axes.contains(.vertical) { return _withRefreshControl(node, at: path) }
+        #endif
+        return node
     }
 }
 

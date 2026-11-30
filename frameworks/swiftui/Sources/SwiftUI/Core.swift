@@ -2,10 +2,11 @@
 import WASILibc
 #else
 import Foundation
+import CoreFoundation
 #endif
 internal import OneSimBridge
 
-public protocol View {
+@MainActor @preconcurrency public protocol View {
     associatedtype Body: View
     @ViewBuilder var body: Body { get }
 }
@@ -24,7 +25,15 @@ protocol _Flattenable { func _children(_ path: String) -> [Node] }
 
 /// Expand any view into sibling nodes; composites bind @State then recurse into body.
 func _children<V: View>(_ v: V, _ path: String) -> [Node] {
-    if let p = v as? _Primitive { return [p._emit(path)] }
+    if let p = v as? _Primitive {
+        var node = p._emit(path)
+        // Emit the effective value where the view is evaluated. Navigation and presentation
+        // can move the resulting node outside the modifier's wire subtree.
+        if let transition = _Runtime.shared.envObjects[ObjectIdentifier(_ContentTransitionKey.self)] as? ContentTransition {
+            node["modifiers"] = ((node["modifiers"] as? [Node]) ?? []) + [["contentTransition": transition.wireName]]
+        }
+        return [node]
+    }
     if let f = v as? _Flattenable { return f._children(path) }
     _bindState(v, path)
     return _children(v.body, path)
@@ -264,6 +273,13 @@ final class _Runtime {
     // onChange: last value seen per structural path (committed at the end of each pass) and the callbacks this pass queued.
     var changeSeen: [String: Any] = [:], changeNow: [String: Any] = [:]
     var changePending: [() -> Void] = []
+    #if !os(WASI)
+    let asyncLifecycle = _AsyncLifecycle()
+    private var submissionQueued = false
+    #if canImport(Darwin)
+    let userActivities = _UserActivityLifecycle()
+    #endif
+    #endif
     // Gestures (section L): registered by this evaluation by key; `gesturesOff` while a `GestureMask` excludes subviews.
     var gestures: [String: _GestureEntry] = [:]
     var gesturesOff = false
@@ -288,8 +304,6 @@ final class _Runtime {
     var pendingTransaction: Transaction? = nil
     var activeTransaction: Transaction? = nil
     var animSeen: [String: Any] = [:], animNow: [String: Any] = [:]
-    var contentTransition: ContentTransition = .identity
-    var contentTransitionAddsDrawingGroup = false
     var clockMs: Double = 0
     var baseEpoch: Double = 1_700_000_000
     var nextScheduleMs: Double? = nil
@@ -324,6 +338,19 @@ final class _Runtime {
     }
 
     func markDirty() {
+        #if !os(WASI)
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.markDirty() }
+            return
+        }
+        if !submissionQueued {
+            submissionQueued = true
+            DispatchQueue.main.async {
+                self.submissionQueued = false
+                if self.dirty { self.submitTree() }
+            }
+        }
+        #endif
         dirty = true
         if var tx = currentTransaction {
             pendingTransaction = _mergeTransaction(pendingTransaction, tx)
@@ -353,11 +380,15 @@ final class _Runtime {
 
     /// Compare `value` with the previous pass's; queue `fire(old, new)` on a change (or on first sight when `initial`).
     func noteChange<V: Equatable>(_ path: String, _ value: V, initial: Bool, _ fire: @escaping (V, V) -> Void) {
+        guard pageIsActive else { return }
         var k = path
         while changeNow[k] != nil { k += "'" }   // several onChange on one view
         changeNow[k] = value
-        if let old = changeSeen[k] as? V { if old != value { changePending.append { fire(old, value) } } }
-        else if initial { changePending.append { fire(value, value) } }
+        if let prior = changeSeen[k], let old = prior as? V {
+            if old != value { changePending.append { fire(old, value) } }
+        } else if initial {
+            changePending.append { fire(value, value) }
+        }
     }
 
     func noteLifecycle(_ path: String, _ appear: (() -> Void)?, _ disappear: (() -> Void)?) {
@@ -423,11 +454,15 @@ final class _Runtime {
         #if !os(WASI)
         imageSession = nil
         urlHandlers.removeAll(keepingCapacity: true)
+        asyncLifecycle.beginEvaluation()
+        #if canImport(Darwin)
+        userActivities.beginEvaluation()
+        #endif
         #endif
         appStorage = nil
         layers = []; autoDismiss = nil; dismissHook = nil
         lifecycleNow = [:]; lifecycleOrder = []; changeNow = [:]; changePending = []
-        animNow = [:]; contentTransition = .identity; contentTransitionAddsDrawingGroup = false
+        animNow = [:]
         nextScheduleMs = nil; tickHandlers = []
         visualEffectIDs.removeAll(keepingCapacity: true)
         gestures = [:]; gesturesOff = false
@@ -436,7 +471,7 @@ final class _Runtime {
         scrollPos.removeAll(keepingCapacity: true)
         touched.removeAll(keepingCapacity: true)
         // Any `@Observable` property read while evaluating dirties the tree when it next changes (one-shot; re-armed each pass).
-        var tree = withObservationTracking(render) { _Runtime.shared.dirty = true }
+        var tree = withObservationTracking(render) { _Runtime.shared.markDirty() }
         emittedNavigationStates.removeAll(keepingCapacity: true)
         if !layers.isEmpty { tree = ["kind": "presentation", "id": "presentation", "content": tree, "layers": layers] }
         slots = slots.filter { touched.contains($0.key) }
@@ -445,6 +480,9 @@ final class _Runtime {
         animSeen = animNow
         anchorScroll = anchorScrollNow   // a later button action (stack empty) can still scrollTo
         dirty = false
+        #if canImport(Combine) && !os(WASI)
+        asyncLifecycle.receivers.commit()
+        #endif
         for target in previousFocus.values.joined() where target.isFocused() {
             if !textFocus.values.joined().contains(where: { $0.matches(target) }) { target.blur() }
         }
@@ -470,6 +508,9 @@ final class _Runtime {
             guard dirty else { break }
             tree = _evaluate()
         }
+        #if !os(WASI)
+        asyncLifecycle.commit()
+        #endif
         activeTransaction = nil
         // Attach any explicit `withAnimation` / `withTransaction` animation to the root node.
         if let tx {
@@ -514,6 +555,9 @@ final class _Runtime {
         let rc = data.withUnsafeBytes { simcore_submit_tree($0.bindMemory(to: UInt8.self).baseAddress, data.count, version) }
         #endif
         if rc != 0, let e = simcore_last_error() { simcore_report_error(e) }
+        #if canImport(Darwin)
+        userActivities.commit()
+        #endif
     }
 
     func _sendSchedule(force: Bool) {
@@ -526,7 +570,7 @@ final class _Runtime {
     }
 }
 
-/// Drain Foundation's autoreleased bridging objects each cycle (no run loop here to do it).
+/// Drain Foundation's autoreleased bridging objects after evaluating a pass.
 func _pool(_ f: () -> Void) {
     #if canImport(ObjectiveC)
     autoreleasepool(invoking: f)
@@ -570,12 +614,30 @@ func _onesimStart(_ render: @escaping () -> Node) -> Never {
     if let t = env["SIMCORE_TIME"].flatMap(Double.init) { rt.baseEpoch = t } else { rt.baseEpoch = Date().timeIntervalSince1970 }
     rt.render = render
     _onesimRegisterCallbacks()
-    _installImageWake()
     rt.launching = true
     rt.submitTree()
-    let rc = simcore_runtime_run()
-    _appWillTerminate()
-    exit(rc)
+
+    // Keep Rust's thread-local wire state and Swift's main actor on the same thread.
+    // Only reading stdin blocks. Hand each completed line back before reading the next.
+    DispatchQueue.global().async {
+        while let line = readLine() {
+            let keepGoing = DispatchQueue.main.sync {
+                line.withCString { simcore_runtime_handle_line($0) != 0 }
+            }
+            if !keepGoing { break }
+        }
+        DispatchQueue.main.async {
+            rt.asyncLifecycle.stop()
+            _appWillTerminate()
+            exit(0)
+        }
+    }
+    var context = CFRunLoopSourceContext()
+    context.perform = { _ in }
+    let keepAlive = CFRunLoopSourceCreate(nil, 0, &context)
+    CFRunLoopAddSource(CFRunLoopGetMain(), keepAlive, .defaultMode)
+    CFRunLoopRun()
+    exit(0)
 }
 #endif
 
@@ -687,6 +749,13 @@ func _applyLayout(_ line: String) {
         #else
         _applyOpenURL(obj["url"] as? String ?? "")
         #endif
+    } else if type == "continue_user_activity" {
+        #if canImport(Darwin) && !os(WASI)
+        if let type = obj["activityType"] as? String, !type.isEmpty {
+            rt.userActivities.deliver(type: type, attributes: obj["attributes"] as? Node ?? [:])
+        }
+        #endif
+        rt.markDirty()
     } else if type == "scroll_position", let scroll = obj["scroll"] as? String {
         rt.scrollPos[scroll]?(obj["target"] as? String)   // NSNull target becomes nil
     } else if type == "tick" {

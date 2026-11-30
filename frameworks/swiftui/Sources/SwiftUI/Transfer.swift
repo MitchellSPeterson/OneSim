@@ -222,18 +222,11 @@ func _async<T>(_ f: @escaping @Sendable () async throws -> T, _ done: @escaping 
     let box = _AsyncResult<T>()
     Task.detached {
         box.value = try? await f()
-        box.finished.signal()
         _onGuestThread { done(box.value) }
-    }
-    // The guest thread only drains main-actor jobs when woken, so keep waking it while the closure runs.
-    // ponytail: a 5 ms nudge loop per conversion; a main-queue hook in the runtime would make it event-driven.
-    Thread.detachNewThread {
-        while box.finished.wait(timeout: .now() + .milliseconds(5)) == .timedOut { _wakeGuest() }
     }
 }
 final class _AsyncResult<T>: @unchecked Sendable {
     var value: T?
-    let finished = DispatchSemaphore(value: 0)
 }
 #endif
 
