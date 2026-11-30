@@ -102,6 +102,12 @@ falls back to JS) returns early instead of throwing, in dev and minified shapes 
 #129). Checks: `node --test frameworks/react-native/guest/bundle-patches.test.mjs` (shapes, no deps) and
 `node frameworks/react-native/guest/run-export.mjs` (exports examples/expo-prism for iOS and Android and boots it).
 
+The iOS Node guest stores Expo SQLite databases and downloaded files in the session sandbox. The files survive
+guest reloads and the session supervisor removes them when the session ends. Check the public Expo APIs with
+`npm ci --prefix examples/expo-modules` and `node frameworks/react-native/guest/run-storage-transfer.mjs`.
+Use Node 24.10 or later for SQLite. See the [Expo SDK compatibility table](../../docs/compatibility/expo/expo-sdk.md)
+for feature-specific runtime requirements and gaps.
+
 Milestone 3 (Expo Router): react-native-screens (`RNSScreenStack`/`RNSScreen`/header config, `RNSTabsHostIOS`/`RNSTabsScreenIOS`)
 and safe-area-context views are known native views; the guest fires their lifecycle events after each committed tree
 (push/pop, tab selection, insets; `SIMCORE_NAV_MS` sets the 350 ms transition time) and takes `native_back` / `select_tab`
