@@ -1,9 +1,9 @@
 use super::vector::rrect;
 use crate::scene::Shadow;
-use std::borrow::Borrow;
+use crate::lookup::{impl_lookup, Lookup};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 use std::ops::Range;
 use std::rc::Rc;
 use tiny_skia::{FillRule, FilterQuality, Mask, Paint, Pixmap, PixmapPaint, Transform};
@@ -82,43 +82,7 @@ struct ShadowKey {
     meta: ShadowGeom,
 }
 
-trait ShadowLookup {
-    fn key(&self) -> (&str, ShadowGeom);
-}
-
-impl ShadowLookup for ShadowKey {
-    fn key(&self) -> (&str, ShadowGeom) {
-        (&self.id, self.meta)
-    }
-}
-
-impl ShadowLookup for (&str, ShadowGeom) {
-    fn key(&self) -> (&str, ShadowGeom) {
-        *self
-    }
-}
-
-impl<'a> Borrow<dyn ShadowLookup + 'a> for ShadowKey {
-    fn borrow(&self) -> &(dyn ShadowLookup + 'a) {
-        self
-    }
-}
-
-impl PartialEq for dyn ShadowLookup + '_ {
-    fn eq(&self, other: &Self) -> bool {
-        self.key() == other.key()
-    }
-}
-
-impl Eq for dyn ShadowLookup + '_ {}
-
-impl Hash for dyn ShadowLookup + '_ {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        let (id, meta) = self.key();
-        id.hash(state);
-        meta.hash(state);
-    }
-}
+impl_lookup!(ShadowKey, id, ShadowGeom);
 
 #[derive(Default)]
 struct ShadowCache {
@@ -170,7 +134,7 @@ pub(super) fn draw_shadow_dev(pm: &mut Pixmap, id: &str, sh: &DevShadow, mask: O
         let mut cache = c.borrow_mut();
         let lookup: (&str, ShadowGeom) = (id, meta);
         let next_tick = cache.tick + 1;
-        if let Some(entry) = cache.entries.get_mut(&lookup as &dyn ShadowLookup) {
+        if let Some(entry) = cache.entries.get_mut(&lookup as &dyn Lookup<ShadowGeom>) {
             entry.0 = next_tick;
             let res = (entry.1.clone(), entry.2);
             cache.tick = next_tick;

@@ -613,17 +613,13 @@ fn deepest<'a>(n: &'a UiNode, x: f64, y: f64, chain: &mut Vec<&'a UiNode>) -> bo
     true
 }
 
-fn center(n: &UiNode) -> (f64, f64) {
-    (n.frame.x + n.frame.width / 2.0, n.frame.y + n.frame.height / 2.0)
-}
-
 /// Where an input lands: `element` (UiNode centre), `label` (CLI `--click` syntax) or a point.
 fn target(h: &mut Host, sid: &str, a: &TargetP) -> Result<(f64, f64), ApiError> {
     if let Some(el) = &a.element {
         let (_, root) = h.inspect(sid)?;
         let mut chain = vec![];
         return find_chain(&root, &|n| &n.id == el, &mut chain)
-            .then(|| center(chain.last().expect("non-empty")))
+            .then(|| chain.last().expect("non-empty").center())
             .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no element {el:?}")));
     }
     if let Some(l) = &a.label {

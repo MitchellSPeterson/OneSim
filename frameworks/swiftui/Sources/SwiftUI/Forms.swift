@@ -74,9 +74,7 @@ final class _EditModeBox { var mode = EditMode.inactive }
 func _withEditMode<T>(_ key: String, _ f: () -> T) -> T {
     let rt = _Runtime.shared, k = ObjectIdentifier(_EditModeKey.self)
     let slot = key + "#EditMode"
-    rt.touched.insert(slot)
-    let box = (rt.slots[slot] as? _EditModeBox) ?? _EditModeBox()
-    rt.slots[slot] = box
+    let box = _slot(slot) { _EditModeBox() }
     if rt.envObjects[k] != nil { return f() }
     let saved = rt.envObjects
     rt.envObjects[k] = Binding<EditMode>?.some(Binding(get: { box.mode }, set: { box.mode = $0; _Runtime.shared.markDirty() }))
@@ -324,9 +322,7 @@ func _decorateRow(_ row: Node, editing: Bool) -> Node {
     var n = row
     var lr: Node = [:]
     let swipeKey = id + "#Swipe"
-    rt.touched.insert(swipeKey)
-    let st = (rt.slots[swipeKey] as? _SwipeState) ?? _SwipeState()
-    rt.slots[swipeKey] = st
+    let st = _slot(swipeKey) { _SwipeState() }
     // Entering or leaving edit mode closes the row, and so does disabling it.
     let off = meta.disabled || rt.disabled
     if st.editing != editing || off { st.open = nil; st.offset = 0; st.full = false; st.editing = editing }
@@ -356,9 +352,7 @@ func _decorateRow(_ row: Node, editing: Bool) -> Node {
             kids.append(_eval(Image(systemName: "line.3.horizontal").font(.system(size: _editControl.handle)).foregroundStyle(Color(json: ["semantic": "tertiary"])),
                               id + "#handle"))
             let rk = id + "#Reorder"
-            rt.touched.insert(rk)
-            let rs = (rt.slots[rk] as? _ReorderState) ?? _ReorderState()
-            rt.slots[rk] = rs
+            let rs = _slot(rk) { _ReorderState() }
             if off { rs.lift = 0 } else {
                 let key = id + "#reorder"
                 rt.gestures[key] = _GestureEntry(kind: .normal) { _ in _ReorderR(rs, move.index, move.count, move.perform) }
@@ -394,7 +388,7 @@ func _decorateRow(_ row: Node, editing: Bool) -> Node {
         if st.full { s["full"] = true }
         lr["swipe"] = s
     }
-    if !lr.isEmpty { n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [["listRow": lr] as Node] }
+    if !lr.isEmpty { n.appendModifier(["listRow": lr] as Node) }
     return n
 }
 
@@ -635,10 +629,10 @@ func _columnsForm(_ path: String, _ rows: () -> [Node]) -> Node {
         let pad: Node = ["padding": ["top": gap, "leading": 0.0, "bottom": 0.0, "trailing": 0.0] as Node]
         var left: Node = c.left ?? ["kind": "empty", "id": "\(path)#c\(i)/e"]
         left["_columns"] = nil
-        left["modifiers"] = ((left["modifiers"] as? [Node]) ?? []) + [["frame": ["maxWidth": "inf", "alignment": "trailing"] as Node] as Node, pad]
+        left.appendModifiers(["frame": ["maxWidth": "inf", "alignment": "trailing"] as Node] as Node, pad)
         var right = c.right
         right["_columns"] = nil
-        right["modifiers"] = ((right["modifiers"] as? [Node]) ?? []) + [pad]
+        right.appendModifier(pad)
         gridRows.append(["alignment": "topLeading", "cells": [left, right]])
     }
     let grid: Node = ["kind": "grid", "id": path + "/grid", "alignment": "topLeading", "horizontalSpacing": _columnsGap.columns,
@@ -705,7 +699,7 @@ public struct LabeledContent<Label: View, Content: View>: View, _Primitive {
         let l = _group(makeLabel(path + "/l"), path + "/l")
         var c = _group(_without({ $0.columnsForm = false }) { makeContent(path + "/c") }, path + "/c")
         // `.foregroundStyle(.secondary)` around the content: its own styles still win.
-        c["modifiers"] = ((c["modifiers"] as? [Node]) ?? []) + [["foregroundColor": ["semantic": "secondary", "hierarchical": true]] as Node]
+        c.appendModifier(["foregroundColor": ["semantic": "secondary", "hierarchical": true]] as Node)
         if rt.styles.columnsForm {
             // Hand the columns form its two cells.
             return ["kind": "hstack", "id": path, "spacing": 8.0, "alignment": "center", "children": [l, c], "_columns": [l, c]]
@@ -792,9 +786,7 @@ public struct DisclosureGroup<Label: View, Content: View>: View, _Flattenable {
         let expanded: Binding<Bool>
         if let isExpanded { expanded = isExpanded } else {
             let key = path + "#DisclosureGroup"
-            rt.touched.insert(key)
-            let box = (rt.slots[key] as? _ExpandedBox) ?? _ExpandedBox()
-            rt.slots[key] = box
+            let box = _slot(key) { _ExpandedBox() }
             expanded = Binding(get: { box.on }, set: { box.on = $0; _Runtime.shared.markDirty() })
         }
         let (label, content) = (label, content)
@@ -828,7 +820,7 @@ func _disclosure(_ path: String, _ expanded: Binding<Bool>, label: (String) -> [
     if inList {
         let rows = content(path + "/c").map { r -> Node in
             var r = r
-            r["modifiers"] = ((r["modifiers"] as? [Node]) ?? []) + [["padding": ["top": 0.0, "leading": _disclosureIndent, "bottom": 0.0, "trailing": 0.0]] as Node]
+            r.appendModifier(["padding": ["top": 0.0, "leading": _disclosureIndent, "bottom": 0.0, "trailing": 0.0]] as Node)
             return r
         }
         return [header] + rows
@@ -1169,7 +1161,7 @@ public struct ContentUnavailableView<Label: View, Description: View, Actions: Vi
 
 func _titled(_ n: Node) -> Node {
     var t = n
-    t["modifiers"] = ((t["modifiers"] as? [Node]) ?? []) + [["font": ["style": "title3", "weight": "bold"]] as Node, ["multilineTextAlignment": "center"] as Node]
+    t.appendModifiers(["font": ["style": "title3", "weight": "bold"]] as Node, ["multilineTextAlignment": "center"] as Node)
     return t
 }
 

@@ -24,6 +24,8 @@ export const run = (body, ms) => {
   setTimeout(() => fail('overall timeout'), ms).unref();
   body().then(() => { cleanup(); process.exit(0); }, (e) => fail(e.message));
 };
+export const ok = (m) => console.log('ok:', m);
+export const expect = (c, m) => { if (!c) throw new Error(m); };
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const walk = (n, f) => { f(n); n.children.forEach((c) => walk(c, f)); };

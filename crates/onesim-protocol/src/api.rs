@@ -322,6 +322,21 @@ pub struct UiNode {
     pub children: Vec<UiNode>,
 }
 
+impl UiNode {
+    /// First node (pre-order, self included) satisfying `pred`.
+    pub fn find(&self, pred: &dyn Fn(&UiNode) -> bool) -> Option<&UiNode> {
+        if pred(self) {
+            return Some(self);
+        }
+        self.children.iter().find_map(|c| c.find(pred))
+    }
+
+    /// Centre of the frame.
+    pub fn center(&self) -> (f64, f64) {
+        (self.frame.x + self.frame.width / 2.0, self.frame.y + self.frame.height / 2.0)
+    }
+}
+
 /// Accessibility record on an inspection node (protocol section U). Omitted when the node has none.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

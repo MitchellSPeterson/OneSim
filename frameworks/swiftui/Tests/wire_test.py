@@ -56,6 +56,28 @@ def finish(p):
     send(p, type="shutdown")
     assert p.wait(timeout=5) == 0, "guest must exit 0 on shutdown"
 
+def boot(i, env=None):
+    p = spawn(sys.argv[i], env); assert recv(p)["type"] == "hello"; return p, recv(p)
+
+def recv_tree(p):
+    """Read until the next `tree` message, returning `(tree, schedules)`."""
+    scheds = []
+    while True:
+        m = recv(p)
+        if m["type"] == "tree":
+            return m, scheds
+        if m["type"] == "schedule":
+            scheds.append(m.get("afterMs"))
+
+def tick(p, ms):
+    send(p, type="tick", time=ms); return recv_tree(p)[0]
+
+def press(p, t, label):
+    send(p, type="action", id=button(t, label)["action"], version=t["version"]); return recv_tree(p)[0]
+
+
+btn_in = lambda n, label: next(m for m in walk(n) if m.get("kind") == "button" and label in alltexts(m))
+
 # --- counter
 p = spawn(sys.argv[1])
 assert recv(p) == {"type": "hello", "protocol": 1}
@@ -79,9 +101,7 @@ assert growth < 4096, f"RSS grew {growth} KB"
 finish(p)
 
 # --- app entry: print() must go to stderr, not the wire
-p = spawn(sys.argv[2])
-assert recv(p)["type"] == "hello"
-t = recv(p)
+p, t = boot(2)
 tog = find(t["root"], lambda n: n.get("kind") == "button" and "Toggle" in texts(n))
 send(p, type="action", id=tog["action"], version=t["version"])
 t = recv(p); assert "On" in texts(t["root"]), texts(t["root"])
@@ -91,9 +111,7 @@ assert "toggled true" in p.stderr.read(), "print() should reach stderr"
 print("entry: ok, print() on stderr, EOF exit 0")
 
 # --- showcase: navigation, observable objects, controls, text input
-p = spawn(sys.argv[3])
-assert recv(p)["type"] == "hello"
-t = recv(p); r = t["root"]
+p, t = boot(3); r = t["root"]
 assert r["kind"] == "navigation" and r["title"] == "Showcase" and "back" not in r, r
 lst = r["content"]; assert lst["kind"] == "list"
 assert [s.get("header") for s in lst["sections"]] == ["Screens", "Summary"]
@@ -141,7 +159,6 @@ assert "You will be notified" in alltexts(t["root"]) and "Volume: 3" in alltexts
 # Presentation layers: alert, sheet (+detents, drag indicator, swipe dismiss, nesting), dialog, cover; Text runs; ButtonRole
 layers = lambda t: t["root"]["layers"]
 under = lambda t: t["root"]["content"]
-btn_in = lambda n, label: next(m for m in walk(n) if m.get("kind") == "button" and label in alltexts(m))
 assert t["root"]["kind"] == "navigation"  # nothing presented: no presentation wrapper
 t = act(p, t, button(t, "Show alert")["action"])
 assert t["root"]["kind"] == "presentation" and [l["kind"] for l in layers(t)] == ["alert"], t["root"]["kind"]
@@ -275,9 +292,7 @@ assert growth < 4096, f"RSS grew {growth} KB"
 finish(p)
 
 # --- dataflow: value navigation, environment objects, lifecycle, dismiss, Group, List(data)
-p = spawn(sys.argv[4])
-assert recv(p)["type"] == "hello"
-t = recv(p)
+p, t = boot(4)
 navs = lambda t: [m for m in walk(t["root"]) if m.get("kind") == "navigation"]
 home = lambda t: navs(t)[0]
 tx = lambda t: alltexts(home(t))
@@ -342,19 +357,16 @@ tap = button(t, "Tap me"); assert tap["style"] == "plain" and alltexts(tap) == [
 t = act(p, t, tap["action"]); assert "Tapped: 1" in rx(t), rx(t)
 t = act(p, t, button(t, "Store")["action"]); assert all(s in rx(t) for s in ["Launches: 1", "Flag: on", "Name: set"]), rx(t)
 finish(p)
-p = spawn(sys.argv[4]); assert recv(p)["type"] == "hello"; t = recv(p)  # UserDefaults.standard survived the restart
+p, t = boot(4)  # UserDefaults.standard survived the restart
 assert all(s in rx(t) for s in ["Launches: 1", "Flag: on", "Name: set"]), rx(t)
 t = act(p, t, button(t, "Reset store")["action"]); assert all(s in rx(t) for s in ["Launches: 0", "Flag: off", "Name: none"]), rx(t)
 finish(p)
 # dynamicTypeSize follows the launch environment
-p = spawn(sys.argv[4], {**os.environ, "SIMCORE_DYNAMIC_TYPE": "accessibility2"})
-assert recv(p)["type"] == "hello"
-assert "Type size: accessibility2" in tx(recv(p))
+p, t = boot(4, {**os.environ, "SIMCORE_DYNAMIC_TYPE": "accessibility2"})
+assert "Type size: accessibility2" in tx(t)
 finish(p)
 # --- presentation: item / presenting variants, onDismiss, locked sheets, detents
-p = spawn(sys.argv[5])
-assert recv(p)["type"] == "hello"
-t = recv(p)
+p, t = boot(5)
 L = lambda t: t["root"].get("layers", [])
 base = lambda t: t["root"]["content"] if t["root"]["kind"] == "presentation" else t["root"]
 def tap(t, label): return act(p, t, next(m for m in walk(base(t)) if m.get("kind") == "button" and label in alltexts(m))["action"])
@@ -382,7 +394,7 @@ assert dg["kind"] == "dialog" and [alltexts(b)[0] for b in dg["actions"]] == ["U
 finish(p)
 
 # --- tabs: only the selected tab is sent; each tab's state survives switching; NavigationStack inside a tab
-p = spawn(sys.argv[6]); assert recv(p)["type"] == "hello"; t = recv(p)
+p, t = boot(6)
 tv = lambda t: t["root"]
 def tab(t, i): return act(p, t, tv(t)["tabs"][i]["action"])
 assert tv(t)["kind"] == "tabview" and tv(t)["selected"] == 0, tv(t)
@@ -398,7 +410,7 @@ t = tab(t, 0); assert "You picked Apple" in alltexts(tv(t)) and tv(t)["content"]
 finish(p)
 
 # --- Tab(_:systemImage:value:) and tabBarOnly with an enum selection and text badge
-p = spawn(sys.argv[7]); assert recv(p)["type"] == "hello"; t = recv(p)
+p, t = boot(7)
 assert tv(t)["selected"] == 1 and [(x["title"], x.get("badge")) for x in tv(t)["tabs"]] == [("One", None), ("Two", "New"), ("Lifecycle", None)], tv(t)
 t = act(p, t, button(t, "two 0")["action"]); assert "two 1" in alltexts(tv(t))
 t = tab(t, 0); assert tv(t)["selected"] == 0 and "one 0" in alltexts(tv(t))
@@ -412,7 +424,7 @@ assert "visits 1, sidebar false" in alltexts(tv(t))
 finish(p)
 
 # --- page selection works in both directions and survives leaving its enclosing tab
-p = spawn(sys.argv[15]); assert recv(p)["type"] == "hello"; t = recv(p)
+p, t = boot(15)
 def pager(t): return next(m for m in walk(t["root"]) if m["kind"] == "pagetabview")
 assert [item.get("badge") for item in tv(t)["tabs"]] == [None, "New", "12"]
 assert pager(t)["selected"] == 0 and pager(t)["indexBackground"] == "always"
@@ -426,7 +438,7 @@ t = tab(t, 0); assert pager(t)["selected"] == 2 and "Page 3 of 3" in alltexts(tv
 finish(p)
 
 # --- gestures (protocol section L): touches at gesture keys drive recognizers, composition and arbitration
-p = spawn(sys.argv[8]); assert recv(p)["type"] == "hello"; t = recv(p)
+p, t = boot(8)
 F = [100, 200, 300, 40]  # every target's frame: local = point - (100, 200)
 def gview(t, prefix):
     return next(m for m in walk(t["root"]) if any("gesture" in x for x in m.get("modifiers", [])) and any(s.startswith(prefix) for s in alltexts(m)))
@@ -558,7 +570,7 @@ t = touch(["stale#g0"], "start", 17000, (1, 1)); t = touch(["stale#g0"], "end", 
 finish(p)
 
 # --- layout (protocol section M). The layout example app is not required here.
-p = spawn(sys.argv[9]); assert recv(p)["type"] == "hello"; t = recv(p)
+p, t = boot(9)
 kinds = {m.get("kind") for m in walk(t["root"])}
 assert {"grid", "lazyGrid", "geometry", "viewThatFits"} <= kinds, kinds
 geo = next(m for m in walk(t["root"]) if m.get("kind") == "geometry")
@@ -583,16 +595,6 @@ assert line["type"] == "scroll_to_id" and isinstance(line.get("scroll"), str) an
 finish(p)
 
 # --- animation & transitions (protocol section P).
-def recv_tree(p):
-    """Read until the next `tree` message, returning `(tree, schedules)`."""
-    scheds = []
-    while True:
-        m = recv(p)
-        if m["type"] == "tree":
-            return m, scheds
-        if m["type"] == "schedule":
-            scheds.append(m.get("afterMs"))
-
 env = dict(os.environ, SIMCORE_TIME="1700000000")
 p = subprocess.Popen([sys.argv[12]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
 assert recv(p)["type"] == "hello"
@@ -642,25 +644,21 @@ assert trs[2]["removal"]["scale"] < 1 < trs[3]["removal"]["scale"]
 assert trs[2]["removal"]["blur"] == trs[3]["removal"]["blur"] == trs[2]["insertion"]["blur"]
 
 # Advance clock to 200 ms -> completion fires ONCE even though two @State props mutated (done:1, multi:1), and one-shot keyframeAnimator finishes at offset.x == 40.
-send(p, type="tick", time=200.0)
-t, _ = recv_tree(p)
+t = tick(p, 200.0)
 assert any("done:1 multi:1" in s for s in alltexts(t["root"])), alltexts(t["root"])
 oneshot_node = next(n for n in walk(t["root"]) if n.get("text") == "oneshot")
 assert any(m.get("offset", {}).get("x") == 40 for m in oneshot_node.get("modifiers", [])), oneshot_node
 
 # onChange calling withAnimation consumes its transaction on the same submission without leaking to the next action.
-send(p, type="action", id=button(t, "OnChg")["action"], version=t["version"])
-t, _ = recv_tree(p)
+t = press(p, t, "OnChg")
 assert any("oc:1" in s for s in alltexts(t["root"])), alltexts(t["root"])
 oc_anims = [m["animation"] for m in t["root"].get("modifiers", []) if "animation" in m]
 assert len(oc_anims) == 1 and oc_anims[0]["duration"] == 0.25, oc_anims
-send(p, type="action", id=button(t, "Other")["action"], version=t["version"])
-t, _ = recv_tree(p)
+t = press(p, t, "Other")
 assert not any("animation" in m for m in t["root"].get("modifiers", [])), "onChange transaction must not leak"
 
 # .animation(_:value:) fires ONLY when `count` changes, NOT when `other` changes; .animation(nil, value:) emits null.
-send(p, type="action", id=button(t, "Inc")["action"], version=t["version"])
-t, _ = recv_tree(p)
+t = press(p, t, "Inc")
 cnt_node = next(n for n in walk(t["root"]) if n.get("text") == "Count:1")
 assert any("animation" in m and m["animation"]["curve"] == "easeInOut" for m in cnt_node.get("modifiers", [])), cnt_node
 assert any(m.get("contentTransition") == "numericTextUp" for m in cnt_node.get("modifiers", [])), cnt_node
@@ -673,14 +671,12 @@ assert any("animation" in m and m["animation"] is None for m in sup_node.get("mo
 oneshot_node = next(n for n in walk(t["root"]) if n.get("text") == "oneshot")
 assert any(m.get("offset", {}).get("x") == 40 for m in oneshot_node.get("modifiers", [])), oneshot_node
 
-send(p, type="action", id=button(t, "Other")["action"], version=t["version"])
-t, _ = recv_tree(p)
+t = press(p, t, "Other")
 cnt_node = next(n for n in walk(t["root"]) if n.get("text") == "Count:1")
 assert not any("animation" in m for m in cnt_node.get("modifiers", [])), "unchanged value must not re-animate"
 
 # CustomAnimation + TransactionKey via withTransaction + .transaction(_:) reading the active transaction.
-send(p, type="action", id=button(t, "Tx")["action"], version=t["version"])
-t, _ = recv_tree(p)
+t = press(p, t, "Tx")
 assert any("tx:7" in s for s in alltexts(t["root"])), alltexts(t["root"])
 root_anims = [m["animation"] for m in t["root"].get("modifiers", []) if "animation" in m]
 assert len(root_anims) == 1 and "samples" in root_anims[0]["curve"], root_anims
@@ -688,40 +684,31 @@ txmod_node = next(n for n in walk(t["root"]) if n.get("text") == "txmod:7")
 assert any("animation" in m and m["animation"] is None for m in txmod_node.get("modifiers", [])), txmod_node
 
 # PhaseAnimator + .phaseAnimator modifier: trigger advances 0 -> 1 (pm opacity 0.5) immediately, then 1 -> 2 at +100ms, then 2 -> 0 at +200ms and stops.
-send(p, type="action", id=button(t, "Phase")["action"], version=t["version"])
-t, _ = recv_tree(p)
+t = press(p, t, "Phase")
 assert "phase:1" in alltexts(t["root"]), alltexts(t["root"])
 pm_node = next(n for n in walk(t["root"]) if n.get("text") == "pm")
 assert any(m.get("opacity") == 0.5 for m in pm_node.get("modifiers", [])), pm_node
-send(p, type="tick", time=300.0)
-t, _ = recv_tree(p)
+t = tick(p, 300.0)
 assert "phase:2" in alltexts(t["root"]), alltexts(t["root"])
-send(p, type="tick", time=400.0)
-t, _ = recv_tree(p)
+t = tick(p, 400.0)
 assert "phase:0" in alltexts(t["root"]), alltexts(t["root"])
 
 # KeyframeAnimator: trigger at t=400ms; at t=500ms (halfway through 0.2s) x == 50 and y between 10 and 50; at t=600ms x == 100, y == 50.
-send(p, type="action", id=button(t, "Keyframe")["action"], version=t["version"])
-t, _ = recv_tree(p)
-send(p, type="tick", time=500.0)
-t, _ = recv_tree(p)
+t = press(p, t, "Keyframe")
+t = tick(p, 500.0)
 kf_mid = next(s for s in alltexts(t["root"]) if s.startswith("kf:"))
 assert kf_mid.startswith("kf:50,"), kf_mid
-send(p, type="tick", time=600.0)
-t, _ = recv_tree(p)
+t = tick(p, 600.0)
 assert "kf:100,50" in alltexts(t["root"]), alltexts(t["root"])
 
 # TimelineView(.explicit): advance to 1000ms -> tl:1 (and kf holds 100,50!), advance to 2000ms -> tl:2 and schedule clears (afterMs absent).
-send(p, type="tick", time=1000.0)
-t, _ = recv_tree(p)
+t = tick(p, 1000.0)
 assert "tl:1" in alltexts(t["root"]) and "kf:100,50" in alltexts(t["root"]), alltexts(t["root"])
-send(p, type="tick", time=2000.0)
-t, _ = recv_tree(p)
+t = tick(p, 2000.0)
 assert "tl:2" in alltexts(t["root"]), alltexts(t["root"])
 sched = recv(p)
 assert sched["type"] == "schedule" and "afterMs" not in sched, f"exhausted timeline should stop scheduling: {sched}"
-send(p, type="action", id=button(t, "Show transition destination")["action"], version=t["version"])
-t, _ = recv_tree(p)
+t = press(p, t, "Show transition destination")
 transitions = dict(content_transitions(t["root"]))
 assert transitions.get("ct:destination:opacity:true") == "opacity", transitions
 assert transitions.get("ct:sibling:identity:false") == "identity", transitions
@@ -774,7 +761,7 @@ assert t2["root"]["children"][10]["path"] == [{"m": [7, 7]}, {"l": [33, 7]}, {"l
 finish(p)
 
 # --- type (protocol section O)
-p = spawn(sys.argv[11]); assert recv(p)["type"] == "hello"; t = recv(p)
+p, t = boot(11)
 hello = next(m for m in walk(t["root"]) if m.get("text") == "Hello")
 assert any(m.get("textCase") == "uppercase" for m in hello.get("modifiers", [])), hello
 joined = next(m for m in walk(t["root"]) if m.get("text") == "AB")
@@ -795,8 +782,7 @@ assert bm["bitmap"]["width"] == 8 and bm["bitmap"]["height"] == 8, bm
 finish(p)
 
 # --- state and environment (#47)
-p = spawn(sys.argv[13], env={**os.environ, "SIMCORE_DYNAMIC_TYPE": "accessibility1"})
-assert recv(p)["type"] == "hello"; t = recv(p)
+p, t = boot(13, {**os.environ, "SIMCORE_DYNAMIC_TYPE": "accessibility1"})
 tx = alltexts(t["root"])
 assert tx[:4] == ["Accent: plain enabled: true", "Accent: loud enabled: true", "Accent: outer enabled: false",
                   "Accent: inner enabled: false"], tx  # nearest .environment wins; .disabled reaches isEnabled
@@ -832,10 +818,10 @@ assert "Pushed: night inner" in alltexts(t["root"]), alltexts(t["root"])
 finish(p)
 
 # --- controls (protocol section Q)
-p = spawn(sys.argv[14]); assert recv(p)["type"] == "hello"; t = recv(p)
+p, t = boot(14)
 def tree(t): return t["root"]["content"] if t["root"]["kind"] == "presentation" else t["root"]
 def layers(t): return t["root"].get("layers", []) if t["root"]["kind"] == "presentation" else []
-def btn(t, label): return next(m for m in walk(tree(t)) if m.get("kind") == "button" and label in alltexts(m))
+def btn(t, label): return btn_in(tree(t), label)
 def has(t, s): return any(s in x for x in alltexts(tree(t)))
 def node(t, kind): return [m for m in walk(tree(t)) if m.get("kind") == kind]
 # Menu: a button that opens a centred menu layer; items carry icon, role and dividers (Divider and Section).
@@ -955,9 +941,7 @@ fl = next(m for m in node(t, "picker") if m["style"] == "menu"); assert fl["labe
 assert any(m["label"]["kind"] == "empty" for m in node(t, "toggle")), "labelsHidden hides a toggle's label"
 finish(p)
 # --- Canvas and visual effects (protocol section R)
-p = spawn(sys.argv[16])
-assert recv(p)["type"] == "hello"
-t = recv(p)
+p, t = boot(16)
 canvas = lambda t: next(n for n in walk(t["root"]) if n["kind"] == "canvas")
 effect = lambda t: next(n for n in walk(t["root"]) if n["kind"] == "visualEffect")
 cid, eid = canvas(t)["id"], effect(t)["id"]
@@ -991,9 +975,7 @@ assert canvas(t)["children"][-3]["origin"] == [0, 0]
 assert effect(t)["effects"][0]["matrix"][4] == 114
 finish(p)
 # --- text input: modifier scopes, Unicode bindings, focus movement, and submission
-p = spawn(sys.argv[17])
-assert recv(p)["type"] == "hello"
-t = recv(p)
+p, t = boot(17)
 
 def input_field(t, placeholder):
     return next(m for m in walk(t["root"]) if m["kind"] == "text_field" and m["placeholder"] == placeholder)
@@ -1062,9 +1044,7 @@ print("text input: secure and multiline bindings, inherited submission, focus tr
 
 
 # --- DatePicker, MultiDatePicker and ColorPicker
-p = spawn(sys.argv[18])
-assert recv(p)["type"] == "hello"
-recv(p)
+p, _ = boot(18)
 send(p, type="environment", appearance="light", viewport={"width": 402, "height": 874})
 t = recv(p)
 
@@ -1185,9 +1165,7 @@ assert "OPACITY" not in alltexts(layers(t)[0]["content"])
 finish(p)
 # A custom style can delegate to Apple's corresponding built-in style API.
 # For a same-day range, the wheel must disable times as well as dates.
-p = spawn(sys.argv[19], {**os.environ, "SIMCORE_TIME": "1746057600"})
-assert recv(p)["type"] == "hello"
-t = recv(p)
+p, t = boot(19, {**os.environ, "SIMCORE_TIME": "1746057600"})
 wheel = next(n for n in walk(tree(t)) if n["kind"] == "wheel")
 hours, minutes, _ = wheel["columns"]
 assert next(n for n in hours["options"] if n["text"] == "3")["disabled"]
@@ -1228,9 +1206,7 @@ t = act(p, t, picker_button(layers(t)[0]["content"], "20")["action"])
 assert "Jan 20, 2020" in alltexts(tree(t))
 finish(p)
 # --- compact navigation, toolbar actions, and search binding/focus
-p = spawn(sys.argv[20])
-assert recv(p)["type"] == "hello"
-t = recv(p)
+p, t = boot(20)
 assert title(t) == "Library" and "back" not in tree(t)
 split_id = tree(t)["id"]
 item, = tree(t)["chrome"]["items"]
@@ -1289,9 +1265,7 @@ assert title(t) == "Library" and "search" not in tree(t)["chrome"]
 finish(p)
 print("navigation: compact column changes, toolbar actions, and search binding and dismissal ok")
 
-p = spawn(sys.argv[21])
-assert recv(p)["type"] == "hello"
-t = recv(p)
+p, t = boot(21)
 assert title(t) == "Content" and search(t)["field"]["placeholder"] == "Find a title"
 assert search(t)["field"]["text"] == "Prefilled" and not search(t)["field"]["focused"]
 t = act(p, t, button(t, "Dismiss search")["action"])
@@ -1342,9 +1316,7 @@ assert title(t) == "Outer" and toolbar_action(tree(t), "Toolbar count: 2")
 finish(p)
 print("navigation lab: inactive dismissal, search submission, and three compact columns ok")
 
-p = spawn(sys.argv[21])
-assert recv(p)["type"] == "hello"
-t = recv(p)
+p, t = boot(21)
 t = act(p, t, tree(t)["back"]["action"])
 t = act(p, t, button(t, "Test destinations")["action"])
 assert title(t) == "Integer 9223372036854775807"
@@ -1413,9 +1385,7 @@ assert title(t) == "Mixed root" and "Mixed count: 0" in alltexts(tree(t))
 finish(p)
 print("navigation lab: restored paths, Boolean and item destinations, and nested binding writeback ok")
 # --- forms and containers (section T)
-p = spawn(sys.argv[22])
-assert recv(p)["type"] == "hello"
-recv(p)
+p, _ = boot(22)
 send(p, type="environment", appearance="light", viewport={"width": 402, "height": 874})
 t = recv(p)
 
@@ -1624,9 +1594,7 @@ for text in ["s1", "s2"]:
 finish(p)
 
 # The forms example runs and pushes every screen.
-p = spawn(sys.argv[23])
-assert recv(p)["type"] == "hello"
-t = recv(p)
+p, t = boot(23)
 for screen in ["Grouped", "Plain", "Inset", "Sidebar", "Boxes", "Columns", "Empty", "Outline", "Edit", "Swipe", "Table"]:
     t = act(p, t, fbtn(tree(t), screen)["action"])
     assert title(t) == screen, title(t)
@@ -1644,9 +1612,7 @@ def axs(node):
 def ax_has(node, **kw):
     return any(all(a.get(k) == v for k, v in kw.items()) for a in axs(node))
 
-p = spawn(sys.argv[24])
-assert recv(p)["type"] == "hello"
-t = recv(p)
+p, t = boot(24)
 alpha = axs(ax_node(t, "Alpha"))
 assert [(k, a[k]) for a in alpha for k in ("hint", "value", "identifier", "label") if k in a] == [
     ("hint", "Hint"), ("value", "Val"), ("identifier", "alpha"), ("label", "Outer")], alpha
@@ -1872,22 +1838,18 @@ t = act(p, t, paste[0]["action"]); assert ptext(t, "pasted:") == "pasted: seeded
 finish(p)
 print("presentation lab: popover adaptations, presentation modifiers, context menus, share sheet, paste button ok")
 # --- scenes and app lifecycle (#49)
-p = spawn(sys.argv[25])
-assert recv(p)["type"] == "hello"
-t = recv(p)
-def has(t, s): return any(s in x for x in alltexts(t["root"]))
-def line(t, prefix): return next(x for x in alltexts(t["root"]) if x.startswith(prefix))
+p, t = boot(25)
 # Launch: the delegate ran before the first body (inactive), got no launch options, and is in the environment.
-assert line(t, "Delegate:") == "Delegate: will:inactive,did:nil,active", line(t, "Delegate:")
-assert line(t, "App delegate is SwiftUI's:") == "App delegate is SwiftUI's: true"
-assert line(t, "Phase:") == "Phase: active" and line(t, "UIKit:") == "UIKit: active"
-assert line(t, "Theme:") == "Theme: night!", line(t, "Theme:")   # environment, then transformEnvironment
-assert line(t, "Inner:").endswith("theme:NIGHT!"), line(t, "Inner:")   # View.transformEnvironment below it
-assert line(t, "Legacy:") == "Legacy: 1"
-assert line(t, "Scene log:") == "Scene log: taps,inactive>active", line(t, "Scene log:")   # initial: true once; launch activates
+assert txt(t, "Delegate:") == "Delegate: will:inactive,did:nil,active", txt(t, "Delegate:")
+assert txt(t, "App delegate is SwiftUI's:") == "App delegate is SwiftUI's: true"
+assert txt(t, "Phase:") == "Phase: active" and txt(t, "UIKit:") == "UIKit: active"
+assert txt(t, "Theme:") == "Theme: night!", txt(t, "Theme:")   # environment, then transformEnvironment
+assert txt(t, "Inner:").endswith("theme:NIGHT!"), txt(t, "Inner:")   # View.transformEnvironment below it
+assert txt(t, "Legacy:") == "Legacy: 1"
+assert txt(t, "Scene log:") == "Scene log: taps,inactive>active", txt(t, "Scene log:")   # initial: true once; launch activates
 # App-level @State re-renders the window; the scene's onChange sees it.
 t = act(p, t, button(t, "Tap app")["action"])
-assert line(t, "App taps:") == "App taps: 1" and line(t, "Scene log:") == "Scene log: taps,inactive>active,taps", alltexts(t["root"])
+assert txt(t, "App taps:") == "App taps: 1" and txt(t, "Scene log:") == "Scene log: taps,inactive>active,taps", alltexts(t["root"])
 # Scene phase: each step re-renders; onChange on the scene and the App see it; notifications post; the
 # UIApplicationDelegate's scene-era callbacks stay silent.
 for phase, log, uikit in [("inactive", "taps,inactive>active,taps,active>inactive", "inactive"),
@@ -1896,62 +1858,57 @@ for phase, log, uikit in [("inactive", "taps,inactive>active,taps,active>inactiv
                           ("active", "taps,inactive>active,taps,active>inactive,inactive>background,background>inactive,inactive>active", "active")]:
     send(p, type="scene_phase", phase=phase); t = recv(p)
     assert t["type"] == "tree", t
-    assert line(t, "Phase:") == f"Phase: {phase}" and line(t, "UIKit:") == f"UIKit: {uikit}", alltexts(t["root"])
-    assert line(t, "Scene log:") == f"Scene log: {log}", line(t, "Scene log:")
-assert line(t, "Delegate:") == "Delegate: will:inactive,did:nil,active,resign,bg,fg,active", line(t, "Delegate:")
-assert "app-saw-background" in line(t, "Opened:"), line(t, "Opened:")
+    assert txt(t, "Phase:") == f"Phase: {phase}" and txt(t, "UIKit:") == f"UIKit: {uikit}", alltexts(t["root"])
+    assert txt(t, "Scene log:") == f"Scene log: {log}", txt(t, "Scene log:")
+assert txt(t, "Delegate:") == "Delegate: will:inactive,did:nil,active,resign,bg,fg,active", txt(t, "Delegate:")
+assert "app-saw-background" in txt(t, "Opened:"), txt(t, "Opened:")
 # The same phase again changes nothing but still answers a tree.
 send(p, type="scene_phase", phase="active"); t = recv(p)
-assert line(t, "Delegate:") == "Delegate: will:inactive,did:nil,active,resign,bg,fg,active"
+assert txt(t, "Delegate:") == "Delegate: will:inactive,did:nil,active,resign,bg,fg,active"
 # An unknown phase is reported and ignored (and still answered with a tree).
 send(p, type="scene_phase", phase="asleep"); e = recv(p)
 assert e["type"] == "error" and "asleep" in e["message"], e
-t = recv(p); assert line(t, "Phase:") == "Phase: active"
+t = recv(p); assert txt(t, "Phase:") == "Phase: active"
 # open_url: every onOpenURL in the window runs, outer before inner, with the exact URL.
 send(p, type="open_url", url="app://item/7?q=1#frag"); t = recv(p)
-assert line(t, "Opened:") == "Opened: app-saw-background,app://item/7?q=1#frag,inner:item", line(t, "Opened:")
+assert txt(t, "Opened:") == "Opened: app-saw-background,app://item/7?q=1#frag,inner:item", txt(t, "Opened:")
 # Unicode survives (percent-encoded the way URL(string:) encodes it).
 send(p, type="open_url", url="app://x/café"); t = recv(p)
-assert line(t, "Opened:").endswith("app://x/caf%C3%A9,inner:x"), line(t, "Opened:")
+assert txt(t, "Opened:").endswith("app://x/caf%C3%A9,inner:x"), txt(t, "Opened:")
 # Not a URL: reported, no handler runs.
 send(p, type="open_url", url=""); e = recv(p)
 assert e["type"] == "error" and "URL" in e["message"], e
-t = recv(p); assert line(t, "Opened:").endswith("inner:x"), line(t, "Opened:")
+t = recv(p); assert txt(t, "Opened:").endswith("inner:x"), txt(t, "Opened:")
 # defaultAppStorage: the scene's suite, a view's own suite below it, an explicit store: .standard.
 t = act(p, t, button(t, "Store")["action"])
-assert line(t, "Stored:") == "Stored: 1 std:0 suite:1", line(t, "Stored:")
-assert line(t, "Explicit:") == "Explicit: 1 std:1", line(t, "Explicit:")
+assert txt(t, "Stored:") == "Stored: 1 std:0 suite:1", txt(t, "Stored:")
+assert txt(t, "Explicit:") == "Explicit: 1 std:1", txt(t, "Explicit:")
 t = act(p, t, button(t, "Store inner")["action"])
-assert line(t, "Inner:").startswith("Inner: 10 inner:10"), line(t, "Inner:")
-assert line(t, "Stored:") == "Stored: 1 std:0 suite:1", line(t, "Stored:")
+assert txt(t, "Inner:").startswith("Inner: 10 inner:10"), txt(t, "Inner:")
+assert txt(t, "Stored:") == "Stored: 1 std:0 suite:1", txt(t, "Stored:")
 # Commands inside a builder `if` evaluate with App state; still one window.
 for _ in range(5): t = act(p, t, button(t, "Tap app")["action"])
-assert line(t, "App taps:") == "App taps: 6" and not has(t, "Secondary"), alltexts(t["root"])
+assert txt(t, "App taps:") == "App taps: 6" and not has(t, "Secondary"), alltexts(t["root"])
 send(p, type="shutdown")
 assert p.wait(timeout=5) == 0
 assert "lab: willTerminate" in p.stderr.read(), "applicationWillTerminate runs on shutdown while in front"
 
 # A backgrounded app is not told it terminates (iOS suspends it first).
-p = spawn(sys.argv[25])
-assert recv(p)["type"] == "hello"; recv(p)
+p, _ = boot(25)
 for phase in ["inactive", "background"]:
     send(p, type="scene_phase", phase=phase); recv(p)
 finish(p)
 assert "willTerminate" not in p.stderr.read()
 
 # WindowGroup(for:defaultValue:) is the window; its binding is scene state that survives App re-renders.
-p = spawn(sys.argv[26])
-assert recv(p)["type"] == "hello"
-t = recv(p)
+p, t = boot(26)
 assert has(t, "Item 5") and not has(t, "Never shown"), alltexts(t["root"])
 t = act(p, t, button(t, "Next")["action"]); assert has(t, "Item 6")
 t = act(p, t, button(t, "App")["action"]); assert has(t, "Item 6") and has(t, "App 1"), alltexts(t["root"])
 finish(p)
 
 # WindowGroup(for:) opens with nil and can set and clear it.
-p = spawn(sys.argv[27])
-assert recv(p)["type"] == "hello"
-t = recv(p); assert has(t, "Value none"), alltexts(t["root"])
+p, t = boot(27); assert has(t, "Value none"), alltexts(t["root"])
 assert has(t, "Delegate true false") and not has(t, "Second in the group: never shown"), alltexts(t["root"])
 t = act(p, t, button(t, "Set")["action"]); assert has(t, "Value set")
 t = act(p, t, button(t, "Clear")["action"]); assert has(t, "Value none")

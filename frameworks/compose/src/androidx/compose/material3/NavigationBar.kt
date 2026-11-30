@@ -222,41 +222,26 @@ class NavigationBarItemColors(
         disabledTextColor.takeOrElse { this.disabledTextColor },
     )
 
-    @Stable
-    internal fun iconColor(selected: Boolean, enabled: Boolean): Color = when {
-        !enabled -> disabledIconColor
-        selected -> selectedIconColor
-        else -> unselectedIconColor
-    }
+    internal fun iconColor(selected: Boolean, enabled: Boolean): Color =
+        navItemColor(selected, enabled, selectedIconColor, unselectedIconColor, disabledIconColor)
 
-    @Stable
-    internal fun textColor(selected: Boolean, enabled: Boolean): Color = when {
-        !enabled -> disabledTextColor
-        selected -> selectedTextColor
-        else -> unselectedTextColor
-    }
+    internal fun textColor(selected: Boolean, enabled: Boolean): Color =
+        navItemColor(selected, enabled, selectedTextColor, unselectedTextColor, disabledTextColor)
 
     internal val indicatorColor: Color get() = selectedIndicatorColor
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is NavigationBarItemColors) return false
-        return selectedIconColor == other.selectedIconColor && unselectedIconColor == other.unselectedIconColor &&
-            selectedTextColor == other.selectedTextColor && unselectedTextColor == other.unselectedTextColor &&
-            selectedIndicatorColor == other.selectedIndicatorColor && disabledIconColor == other.disabledIconColor &&
-            disabledTextColor == other.disabledTextColor
+        return colorList() == other.colorList()
     }
 
-    override fun hashCode(): Int {
-        var result = selectedIconColor.hashCode()
-        result = 31 * result + unselectedIconColor.hashCode()
-        result = 31 * result + selectedTextColor.hashCode()
-        result = 31 * result + unselectedTextColor.hashCode()
-        result = 31 * result + selectedIndicatorColor.hashCode()
-        result = 31 * result + disabledIconColor.hashCode()
-        result = 31 * result + disabledTextColor.hashCode()
-        return result
-    }
+    override fun hashCode(): Int = colorList().hashCode()
+
+    private fun colorList() = listOf(
+        selectedIconColor, unselectedIconColor, selectedTextColor, unselectedTextColor,
+        selectedIndicatorColor, disabledIconColor, disabledTextColor,
+    )
 }
 
 /** `NavigationBarTokens.TallContainerHeight`. */
@@ -264,10 +249,7 @@ private val NavigationBarHeight: Dp = 80.dp
 internal val NavigationBarItemHorizontalPadding: Dp = 8.dp
 internal val NavigationBarIndicatorToLabelPadding: Dp = 4.dp
 /** `NavigationBarVerticalItemTokens.ActiveIndicatorWidth` x `ActiveIndicatorHeight`. */
-private val IndicatorWidth: Dp = 56.dp
 private val IndicatorHeight: Dp = 32.dp
 /** (indicator height - 24 dp icon) / 2. */
 private val IndicatorVerticalPadding: Dp = 4.dp
 private val IndicatorVerticalOffset: Dp = 12.dp
-/** How far the icon moves with `alwaysShowLabel = false`: (one 16 dp label line + 8 dp) / 2. */
-private val LabelIconDistance: Dp = 12.dp

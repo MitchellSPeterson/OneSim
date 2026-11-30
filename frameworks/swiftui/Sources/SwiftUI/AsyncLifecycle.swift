@@ -181,7 +181,7 @@ func _withRefreshControl(_ node: Node, at path: String) -> Node {
     var refreshMod: Node = ["refreshing": control.isRefreshing]
     if let action { refreshMod["action"] = action }
     var node = node
-    node["modifiers"] = ((node["modifiers"] as? [Node]) ?? []) + [["scrollRefresh": refreshMod]]
+    node.appendModifier(["scrollRefresh": refreshMod])
     return node
 }
 #endif

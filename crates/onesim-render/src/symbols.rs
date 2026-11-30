@@ -71,8 +71,8 @@ pub fn capability() -> &'static str {
     }
 }
 
-use std::borrow::Borrow;
-use std::hash::{Hash, Hasher};
+use crate::lookup::{impl_lookup, Lookup};
+use std::hash::Hash;
 
 const METRICS_CACHE_MAX: usize = 4096;
 const MASKS_CACHE_MAX: usize = 1024;
@@ -94,43 +94,7 @@ struct MetricsKey {
     meta: MetricsMeta,
 }
 
-trait MetricsLookup {
-    fn key(&self) -> (&str, MetricsMeta);
-}
-
-impl MetricsLookup for MetricsKey {
-    fn key(&self) -> (&str, MetricsMeta) {
-        (&self.name, self.meta)
-    }
-}
-
-impl MetricsLookup for (&str, MetricsMeta) {
-    fn key(&self) -> (&str, MetricsMeta) {
-        *self
-    }
-}
-
-impl<'a> Borrow<dyn MetricsLookup + 'a> for MetricsKey {
-    fn borrow(&self) -> &(dyn MetricsLookup + 'a) {
-        self
-    }
-}
-
-impl PartialEq for dyn MetricsLookup + '_ {
-    fn eq(&self, other: &Self) -> bool {
-        self.key() == other.key()
-    }
-}
-
-impl Eq for dyn MetricsLookup + '_ {}
-
-impl Hash for dyn MetricsLookup + '_ {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        let (name, meta) = self.key();
-        name.hash(state);
-        meta.hash(state);
-    }
-}
+impl_lookup!(MetricsKey, name, MetricsMeta);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct MaskMeta {
@@ -147,43 +111,7 @@ struct MaskKey {
     meta: MaskMeta,
 }
 
-trait MaskLookup {
-    fn key(&self) -> (&str, MaskMeta);
-}
-
-impl MaskLookup for MaskKey {
-    fn key(&self) -> (&str, MaskMeta) {
-        (&self.name, self.meta)
-    }
-}
-
-impl MaskLookup for (&str, MaskMeta) {
-    fn key(&self) -> (&str, MaskMeta) {
-        *self
-    }
-}
-
-impl<'a> Borrow<dyn MaskLookup + 'a> for MaskKey {
-    fn borrow(&self) -> &(dyn MaskLookup + 'a) {
-        self
-    }
-}
-
-impl PartialEq for dyn MaskLookup + '_ {
-    fn eq(&self, other: &Self) -> bool {
-        self.key() == other.key()
-    }
-}
-
-impl Eq for dyn MaskLookup + '_ {}
-
-impl Hash for dyn MaskLookup + '_ {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        let (name, meta) = self.key();
-        name.hash(state);
-        meta.hash(state);
-    }
-}
+impl_lookup!(MaskKey, name, MaskMeta);
 
 #[derive(Default)]
 struct Cache {
@@ -242,7 +170,7 @@ pub fn metrics(spec: &SymbolSpec) -> Option<SymbolMetrics> {
     let meta = metrics_meta(spec);
     if let Some(m) = with_cache(|c| {
         let lookup: (&str, MetricsMeta) = (spec.name.as_str(), meta);
-        let entry = c.metrics.get_mut(&lookup as &dyn MetricsLookup)?;
+        let entry = c.metrics.get_mut(&lookup as &dyn Lookup<MetricsMeta>)?;
         c.tick += 1;
         entry.0 = c.tick;
         Some(entry.1)
@@ -271,7 +199,7 @@ pub fn mask(spec: &SymbolSpec, w_px: u32, h_px: u32, device_scale: f64, color: [
     };
     if let Some(m) = with_cache(|c| {
         let lookup: (&str, MaskMeta) = (spec.name.as_str(), meta);
-        let entry = c.masks.get_mut(&lookup as &dyn MaskLookup)?;
+        let entry = c.masks.get_mut(&lookup as &dyn Lookup<MaskMeta>)?;
         c.tick += 1;
         entry.0 = c.tick;
         Some(entry.1.clone())

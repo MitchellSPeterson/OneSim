@@ -5,7 +5,7 @@
 import { cpSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { onCleanup, root, run, sleep, startHost, startMetro } from './lib.mjs';
+import { ok, onCleanup, root, run, sleep, startHost, startMetro } from './lib.mjs';
 
 const port = Number(process.argv[2]) || 8210;
 const dir = mkdtempSync(join(tmpdir(), 'onesim-refresh-'));
@@ -14,7 +14,6 @@ for (const f of ['App.js', 'app.json', 'index.js', 'package.json']) cpSync(join(
 symlinkSync(join(root, 'examples/expo-counter/node_modules'), join(dir, 'node_modules'));
 const appFile = join(dir, 'App.js');
 const original = readFileSync(appFile, 'utf8');
-const ok = (m) => console.log('ok:', m);
 
 run(async () => {
   await startMetro(dir, port, { watch: true });

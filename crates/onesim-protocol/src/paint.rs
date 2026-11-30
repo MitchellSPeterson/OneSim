@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::view::one;
 use crate::Color;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -215,6 +216,3 @@ pub enum VisualOp {
     },
 }
 
-fn one() -> f64 {
-    1.0
-}

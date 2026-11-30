@@ -1107,6 +1107,18 @@ mod tests {
     use crate::{build_scene, device, DEFAULT_DEVICE};
     use serde_json::json;
     use std::collections::HashMap;
+    use std::sync::LazyLock;
+
+    /// Default iPhone params for tests; override with `SceneParams { .., ..test_params() }`.
+    pub(super) fn test_params() -> SceneParams<'static> {
+        static SCROLL: LazyLock<HashMap<String, (f64, f64)>> = LazyLock::new(HashMap::new);
+        static SHEETS: LazyLock<HashMap<String, crate::SheetPos>> = LazyLock::new(HashMap::new);
+        SceneParams {
+            viewport: (402.0, 874.0), device: device(DEFAULT_DEVICE).unwrap(), scale: 3.0, appearance: Appearance::Light,
+            dynamic_type: Default::default(), ios: Default::default(), scroll: &SCROLL, focus: None, overscroll: false,
+            status_bar: true, chrome: Default::default(), sheets: &SHEETS,
+        }
+    }
 
     fn raw(id: &str, text: &str) -> Value {
         json!({"kind":"rn","id":id,"component":"RCTRawText","props":{"text":text},"children":[]})
@@ -1125,22 +1137,7 @@ mod tests {
                   "children":[{"kind":"rn","id":"6","component":"RCTText","props":{"color":0xFFFFFFFFu64},"children":[raw("7","Press")]}]}]}]
         }))
         .unwrap();
-        let dev = device(DEFAULT_DEVICE).unwrap();
-        let scroll = HashMap::new();
-        let params = SceneParams {
-            viewport: (402.0, 874.0),
-            device: dev,
-            scale: 3.0,
-            appearance: Appearance::Light,
-            dynamic_type: Default::default(),
-            ios: Default::default(),
-            scroll: &scroll,
-            focus: None,
-            overscroll: false,
-            status_bar: true,
-            chrome: Default::default(),
-            sheets: &HashMap::new(),
-        };
+        let params = test_params();
         let scene = build_scene(&tree, &params, &mut Fonts::new());
         assert!(scene.notes.is_empty(), "{:?}", scene.notes);
         let f = |id: &str| scene.nodes.iter().find(|n| n.id == id).unwrap().bounds;
@@ -1180,13 +1177,7 @@ mod tests {
                 "__simcoreImage":{"path":png.to_str().unwrap(),"width":4,"height":2}}), vec![]),
             v("5", "RCTModalHostView", json!({"visible":true}), vec![v("6", "RCTView", json!({"flex":1,"backgroundColor":0xFF00FF00u64}), vec![])]),
         ])).unwrap();
-        let dev = device(DEFAULT_DEVICE).unwrap();
-        let scroll = HashMap::new();
-        let params = SceneParams {
-            viewport: (402.0, 874.0), device: dev, scale: 3.0, appearance: Appearance::Light, dynamic_type: Default::default(),
-            ios: Default::default(),
-            scroll: &scroll, focus: Some("2"), overscroll: false, status_bar: true, chrome: crate::ChromeParams { keyboard: true, shift: false, ..Default::default() }, sheets: &HashMap::new(),
-        };
+        let params = SceneParams { focus: Some("2"), chrome: crate::ChromeParams { keyboard: true, shift: false, ..Default::default() }, ..test_params() };
         let scene = build_scene(&tree, &params, &mut Fonts::new());
         assert!(scene.notes.is_empty(), "{:?}", scene.notes);
         let n = |id: &str| scene.nodes.iter().position(|n| n.id == id).unwrap();
@@ -1215,12 +1206,7 @@ mod tests {
             json!({"kind":"rn","id":id,"component":component,"props":props,"children":children});
         for platform in [DEFAULT_DEVICE, crate::DEFAULT_ANDROID_DEVICE] {
             let dev = device(platform).unwrap();
-            let params = SceneParams {
-                viewport: (402.0, 874.0), device: dev, scale: dev.scale, appearance: Appearance::Light,
-                dynamic_type: Default::default(), ios: Default::default(), scroll: &HashMap::new(),
-                sheets: &HashMap::new(), focus: None, overscroll: false, status_bar: false,
-                chrome: Default::default(),
-            };
+            let params = SceneParams { device: dev, scale: dev.scale, status_bar: false, ..test_params() };
             for visible in [true, false] {
                 let control = rn("6", "RCTView", json!({
                     "position":"absolute", "left":230, "top":430, "width":65, "height":40,
@@ -1275,13 +1261,7 @@ mod tests {
                 v("7", "RCTScrollView", json!({"flex":1}), vec![
                     v("8", "PullToRefreshView", json!({"refreshing":true}), vec![]),
                     v("9", "RCTScrollContentView", json!({}), vec![v("10", "RCTView", json!({"height":44}), vec![])])])])])).unwrap();
-        let dev = device(DEFAULT_DEVICE).unwrap();
-        let scroll = HashMap::new();
-        let params = SceneParams {
-            viewport: (402.0, 874.0), device: dev, scale: 3.0, appearance: Appearance::Light, dynamic_type: Default::default(),
-            ios: Default::default(),
-            scroll: &scroll, focus: None, overscroll: false, status_bar: true, chrome: crate::ChromeParams { keyboard: false, shift: false, ..Default::default() }, sheets: &HashMap::new(),
-        };
+        let params = test_params();
         let scene = build_scene(&tree, &params, &mut Fonts::new());
         assert!(scene.notes.is_empty(), "{:?}", scene.notes);
         let n = |id: &str| &scene.nodes[scene.nodes.iter().position(|n| n.id == id).unwrap()];
@@ -1315,13 +1295,7 @@ mod tests {
                 tab("30", "a", "Home", v("31", "RCTView", json!({"flex":1}), vec![])),
                 tab("40", "b", "Explore", v("41", "RCTView", json!({"flex":1}), vec![]))]),
         ])).unwrap();
-        let dev = device(DEFAULT_DEVICE).unwrap();
-        let scroll = HashMap::new();
-        let params = SceneParams {
-            viewport: (402.0, 874.0), device: dev, scale: 3.0, appearance: Appearance::Light, dynamic_type: Default::default(),
-            ios: Default::default(),
-            scroll: &scroll, focus: None, overscroll: false, status_bar: true, chrome: Default::default(), sheets: &HashMap::new(),
-        };
+        let params = test_params();
         let scene = build_scene(&tree, &params, &mut Fonts::new());
         assert!(scene.notes.is_empty(), "{:?}", scene.notes);
         let has = |id: &str| scene.nodes.iter().any(|n| n.id == id);
@@ -1339,13 +1313,7 @@ mod tests {
     /// the removed one out (delete); the next, unconfigured commit snaps.
     #[test]
     fn layout_animation_drives_the_animator() {
-        let dev = device(DEFAULT_DEVICE).unwrap();
-        let scroll = HashMap::new();
-        let sheets = HashMap::new();
-        let params = SceneParams {
-            viewport: (402.0, 874.0), device: dev, scale: 3.0, appearance: Appearance::Light, dynamic_type: Default::default(),
-            ios: Default::default(), scroll: &scroll, focus: None, overscroll: false, status_bar: true, chrome: Default::default(), sheets: &sheets,
-        };
+        let params = test_params();
         let tree = |top: f64, extra: Option<&str>, anim: Option<Value>| -> ViewNode {
             let mut kids = vec![json!({"kind":"rn","id":"3","component":"RCTView","props":{"marginTop":top,"width":100,"height":50,"backgroundColor":0xFFFF0000u64},"children":[]})];
             if let Some(id) = extra {
@@ -1393,12 +1361,7 @@ mod tests {
 
     #[test]
     fn layout_animation_without_delete_removes_at_once_and_scales_in() {
-        let dev = device(DEFAULT_DEVICE).unwrap();
-        let (scroll, sheets) = (HashMap::new(), HashMap::new());
-        let params = SceneParams {
-            viewport: (402.0, 874.0), device: dev, scale: 3.0, appearance: Appearance::Light, dynamic_type: Default::default(),
-            ios: Default::default(), scroll: &scroll, focus: None, overscroll: false, status_bar: true, chrome: Default::default(), sheets: &sheets,
-        };
+        let params = test_params();
         let tree = |id: &str, anim: Value| -> ViewNode {
             serde_json::from_value(json!({"kind":"rn","id":"1","component":"RootView","props":{"__simcoreLayoutAnimation": anim},"children":[
                 {"kind":"rn","id":id,"component":"RCTView","props":{"width":100,"height":100,"backgroundColor":0xFF0000FFu64},"children":[]}]})).unwrap()
@@ -1417,16 +1380,9 @@ mod tests {
 
 
     fn presented(layers: Value) -> Scene {
-        let dev = device(DEFAULT_DEVICE).unwrap();
-        let (scroll, sheets) = (HashMap::new(), HashMap::new());
-        let params = SceneParams {
-            viewport: (402.0, 874.0), device: dev, scale: 3.0, appearance: Appearance::Light, dynamic_type: Default::default(),
-            ios: IosVersion::Ios27, scroll: &scroll, focus: None, overscroll: false, status_bar: true, chrome: Default::default(), sheets: &sheets,
-        };
-        let tree: ViewNode = serde_json::from_value(json!({"kind":"presentation","id":"presentation","layers":layers,
+        presented_tree(json!({"kind":"presentation","id":"presentation","layers":layers,
             "content":{"kind":"rn","id":"1","component":"RootView","props":{},"children":[
-                {"kind":"rn","id":"5","component":"RCTView","props":{"position":"absolute","top":700,"left":20,"width":80,"height":40},"children":[]}]}})).unwrap();
-        build_scene(&tree, &params, &mut Fonts::new())
+                {"kind":"rn","id":"5","component":"RCTView","props":{"position":"absolute","top":700,"left":20,"width":80,"height":40},"children":[]}]}}))
     }
 
     fn sheet_layer(extra: Value) -> Value {
@@ -1518,12 +1474,7 @@ mod tests {
     }
 
     fn presented_tree(root: Value) -> Scene {
-        let dev = device(DEFAULT_DEVICE).unwrap();
-        let (scroll, sheets) = (HashMap::new(), HashMap::new());
-        let params = SceneParams {
-            viewport: (402.0, 874.0), device: dev, scale: 3.0, appearance: Appearance::Light, dynamic_type: Default::default(),
-            ios: IosVersion::Ios27, scroll: &scroll, focus: None, overscroll: false, status_bar: true, chrome: Default::default(), sheets: &sheets,
-        };
+        let params = test_params();
         build_scene(&serde_json::from_value(root).unwrap(), &params, &mut Fonts::new())
     }
 

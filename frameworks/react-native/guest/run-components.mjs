@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import zlib from 'node:zlib';
-import { onCleanup, root, run, startHost, startMetro, walk, textOf } from './lib.mjs';
+import { ok, onCleanup, root, run, startHost, startMetro, textOf, walk } from './lib.mjs';
 
 const port = Number(process.argv[2]) || 8214;
 const android = process.env.SIMCORE_PLATFORM === 'android';
@@ -26,7 +26,6 @@ const srv = createServer((req, res) => {
 }).listen(8097, '127.0.0.1');
 onCleanup(() => srv.close());
 
-const ok = (m) => console.log('ok:', m);
 run(async () => {
   await startMetro(join(root, 'examples/expo-components'), port);
   const h = startHost({ SIMCORE_METRO_URL: `http://localhost:${port}`, SIMCORE_VIEWPORT: '393x852', SIMCORE_APPEARANCE: 'light' });

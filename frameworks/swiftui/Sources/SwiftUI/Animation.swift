@@ -612,7 +612,7 @@ struct _AnimationValueView<Content: View, V: Equatable>: View, _Flattenable {
         let nodes = _modTargets(content, path)
         guard changed else { return nodes }
         let mod: Node = animation.map { ["animation": $0._wire(token: rt.nextAnimToken())] } ?? ["animation": NSNull()]
-        return nodes.map { var n = $0; n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [mod]; return n }
+        return nodes.map { var n = $0; n.appendModifier(mod); return n }
     }
 }
 
@@ -622,17 +622,17 @@ struct _AnimationImplicitView<Content: View>: View, _Flattenable {
     let content: Content, animation: Animation?
     func _children(_ path: String) -> [Node] {
         let mod: Node = animation.map { ["animation": $0._wire(token: 0)] } ?? ["animation": NSNull()]
-        return _modTargets(content, path).map { var n = $0; n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [mod]; return n }
+        return _modTargets(content, path).map { var n = $0; n.appendModifier(mod); return n }
     }
 }
 
 private func _applyTransaction(_ tx: Transaction, to nodes: [Node], rt: _Runtime) -> [Node] {
     if tx.disablesAnimations {
-        return nodes.map { var n = $0; n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [["animation": NSNull()]]; return n }
+        return nodes.map { var n = $0; n.appendModifier(["animation": NSNull()]); return n }
     }
     if let anim = tx.animation {
         let mod: Node = ["animation": anim._wire(token: rt.nextAnimToken())]
-        return nodes.map { var n = $0; n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [mod]; return n }
+        return nodes.map { var n = $0; n.appendModifier(mod); return n }
     }
     return nodes
 }
@@ -1179,14 +1179,7 @@ public struct PhaseAnimator<Phase: Equatable, Content: View>: View, _Flattenable
         guard !phases.isEmpty else { return [] }
         let rt = _Runtime.shared
         let key = path + "#phase"
-        rt.touched.insert(key)
-        let st: _PhaseState
-        if let existing = rt.slots[key] as? _PhaseState {
-            st = existing
-        } else {
-            st = _PhaseState()
-            rt.slots[key] = st
-        }
+        let st = _slot(key) { _PhaseState() }
         let continuous = triggerChanged == nil
         if !st.initialized {
             st.initialized = true
@@ -1243,7 +1236,7 @@ public struct PhaseAnimator<Phase: Equatable, Content: View>: View, _Flattenable
         let built = SwiftUI._children(content(phase), path)
         if let animForPass {
             let mod: Node = ["animation": animForPass._wire(token: rt.nextAnimToken())]
-            return built.map { var n = $0; n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [mod]; return n }
+            return built.map { var n = $0; n.appendModifier(mod); return n }
         }
         return built
     }
@@ -1593,14 +1586,7 @@ public struct KeyframeAnimator<Value, KeyframePath: Keyframes, Content: View>: V
     func _children(_ path: String) -> [Node] {
         let rt = _Runtime.shared
         let key = path + "#keyframe"
-        rt.touched.insert(key)
-        let st: _KeyframeState
-        if let existing = rt.slots[key] as? _KeyframeState {
-            st = existing
-        } else {
-            st = _KeyframeState()
-            rt.slots[key] = st
-        }
+        let st = _slot(key) { _KeyframeState() }
         let timeline = KeyframeTimeline(initialValue: initialValue) { keyframes(initialValue) }
 
         if !st.initialized {

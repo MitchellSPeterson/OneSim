@@ -1742,28 +1742,6 @@ mod tests {
         assert_eq!(input.keyboard(&scene, key("enter")), Ok(Effect::TextClick { id: 4, version: 0, offset: 4 }));
     }
 
-    fn scene_of(root: Value) -> Scene {
-        let mut fonts = Fonts::with_fallback(true);
-        let dev = crate::device(crate::DEFAULT_ANDROID_DEVICE).unwrap();
-        let scroll = Default::default();
-        let sheets = Default::default();
-        let params = SceneParams {
-            viewport: (dev.viewport.width, dev.viewport.height),
-            device: dev,
-            scale: dev.scale,
-            appearance: Appearance::Light,
-            dynamic_type: Default::default(),
-            ios: Default::default(),
-            scroll: &scroll,
-            sheets: &sheets,
-            focus: None,
-            overscroll: false,
-            status_bar: true,
-            chrome: Default::default(),
-        };
-        layout(&node(root), &params, &mut fonts)
-    }
-
     #[test]
     fn keyed_clickable_and_pointer_input_are_gesture_targets() {
         let root = json!({"kind":"compose","id":"root","component":"Box","props":{"modifier":[
@@ -1773,7 +1751,7 @@ mod tests {
             {"kind":"compose","id":"off","component":"Box","props":{"modifier":[{"offset":[100,50]},{"width":40},{"height":40},
                 {"clickable":{"action":4,"enabled":false,"key":"off#m3"}}]}}
         ]});
-        let scene = scene_of(root);
+        let scene = android_scene(root);
         // The clickable is the innermost target, its pointer-input parent follows; the control does not block it.
         let keys = |x, y| scene.gesture_targets(x, y).iter().map(|&i| scene.nodes[i].gesture.as_ref().unwrap().key.clone()).collect::<Vec<_>>();
         assert_eq!(keys(10.0, 10.0), ["b#m2", "root#m0"]);
@@ -1787,7 +1765,7 @@ mod tests {
         assert_eq!(keys(110.0, 60.0), ["root#m0"]);
         assert!(scene.gesture_touch_at(110.0, 60.0));
         // A malformed gesture entry (no key) is ignored.
-        let bad = scene_of(json!({"kind":"compose","id":"root","component":"Box","props":{"modifier":[{"gesture":{"pans":true}},{"width":10},{"height":10}]}}));
+        let bad = android_scene(json!({"kind":"compose","id":"root","component":"Box","props":{"modifier":[{"gesture":{"pans":true}},{"width":10},{"height":10}]}}));
         assert!(bad.nodes.iter().all(|n| n.gesture.is_none()));
         assert!(bad.notes.is_empty(), "gesture is a known modifier: {:?}", bad.notes);
     }
@@ -1796,7 +1774,7 @@ mod tests {
     fn ripple_is_painted_over_the_content_and_grows_to_cover_bounded_layers() {
         let ripple = |r: Value| json!({"kind":"compose","id":"root","component":"Box","props":{"modifier":[
             {"width":100},{"height":40},{"ripple":r},{"background":{"color":[0,0,1,1]}}]}});
-        let scene = scene_of(ripple(json!({"color":[1,1,1,1],"bounded":true,"layer":0,
+        let scene = android_scene(ripple(json!({"color":[1,1,1,1],"bounded":true,"layer":0,
             "ripples":[{"origin":[10,10],"radius":0,"center":0,"alpha":0.1},{"origin":[10,10],"radius":1,"center":1,"alpha":0.05}]})));
         let bg = scene.nodes.iter().position(|n| n.kind == "background").unwrap();
         let overlay = scene.nodes.iter().position(|n| n.kind == "ripple").unwrap();
@@ -1815,7 +1793,7 @@ mod tests {
         assert!(near(end.radius, b.w.hypot(b.h) / 2.0 + 10.0));
         assert!(near(end.bounds.x + end.radius, b.w / 2.0) && near(end.bounds.y + end.radius, b.h / 2.0));
         // Unbounded with an explicit radius: centred, not clipped; a state layer is a circle of that radius.
-        let scene = scene_of(ripple(json!({"color":[1,0,0,1],"bounded":false,"radius":20,"layer":0.16,
+        let scene = android_scene(ripple(json!({"color":[1,0,0,1],"bounded":false,"radius":20,"layer":0.16,
             "ripples":[{"origin":null,"radius":1,"center":0,"alpha":0.1}]})));
         let overlay = scene.nodes.iter().find(|n| n.kind == "ripple").unwrap();
         assert_eq!(overlay.clip_radius, None);
@@ -1825,10 +1803,10 @@ mod tests {
         assert!(circles.iter().all(|c| c.radius == 20.0 && (c.bounds.x + 20.0 - b.w / 2.0).abs() < 1e-9 && (c.bounds.y + 20.0 - b.h / 2.0).abs() < 1e-9));
         assert_eq!(circles[0].fill.unwrap().a, 0.16);
         // Nothing to draw: no overlay at all.
-        let scene = scene_of(ripple(json!({"color":[1,1,1,1],"bounded":true,"layer":0,"ripples":[]})));
+        let scene = android_scene(ripple(json!({"color":[1,1,1,1],"bounded":true,"layer":0,"ripples":[]})));
         assert!(scene.nodes.iter().all(|n| n.kind != "ripple"));
         // A bounded state layer fills the layer.
-        let scene = scene_of(ripple(json!({"color":[0,0,0,1],"bounded":true,"layer":0.3})));
+        let scene = android_scene(ripple(json!({"color":[0,0,0,1],"bounded":true,"layer":0.3})));
         let layer = scene.nodes.iter().find(|n| n.kind == "ripple_circle").unwrap();
         let overlay = scene.nodes.iter().find(|n| n.kind == "ripple").unwrap();
         assert_eq!((layer.bounds, layer.radius), (overlay.bounds, 0.0));

@@ -445,8 +445,6 @@ fun ModalWideNavigationRail(
     )
 }
 
-/** AndroidX `PredictiveBack.transform`. */
-private val PredictiveBackEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
 
 /**
  * The modal rail's window back handling (AndroidX `ModalWideNavigationRailDialog`): while the rail is open, system back

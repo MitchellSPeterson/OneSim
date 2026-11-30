@@ -429,9 +429,7 @@ public struct Menu<Label: View, Content: View>: View, _Primitive {
     func _menu(_ path: String) -> Node {
         let rt = _Runtime.shared
         let key = "\(path)#Menu"
-        rt.touched.insert(key)
-        let st = (rt.slots[key] as? _MenuState) ?? _MenuState()
-        rt.slots[key] = st
+        let st = _slot(key) { _MenuState() }
         var items: [Node] = [], divider = false
         let nodes = _without({ $0.button = nil }) { content.map { SwiftUI._children($0, path + "/c") } ?? [] }
         _menuItems(nodes, &items, &divider)

@@ -420,7 +420,7 @@ private func _attachBackground<B: View>(_ node: Node, _ background: B, _ path: S
     if background is EmptyView { return node }
     var n = node
     let bg = _eval(background, path + "/bg")
-    n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [["background": bg]]
+    n.appendModifier(["background": bg])
     return n
 }
 
@@ -490,12 +490,12 @@ public struct StrokeBorderShapeView<Content: InsettableShape, Style: ShapeStyle,
 
     func _emit(_ path: String) -> Node {
         let insetAmount = strokeStyle.lineWidth * 0.5
+        let node: Node
         if (shape as? _DeclarativeShape)?._declarativeFields() != nil {
-            let node = _emitShapeNode(shape, path: path, fill: nil, fillStyle: nil, stroke: (style._json, strokeStyle, isAntialiased, insetAmount))
-            return _attachBackground(node, background, path)
+            node = _emitShapeNode(shape, path: path, fill: nil, fillStyle: nil, stroke: (style._json, strokeStyle, isAntialiased, insetAmount))
+        } else {
+            node = _emitShapeNode(shape.inset(by: insetAmount), path: path, fill: nil, fillStyle: nil, stroke: (style._json, strokeStyle, isAntialiased, 0))
         }
-        let insetShape = shape.inset(by: insetAmount)
-        let node = _emitShapeNode(insetShape, path: path, fill: nil, fillStyle: nil, stroke: (style._json, strokeStyle, isAntialiased, 0))
         return _attachBackground(node, background, path)
     }
 }
@@ -1058,6 +1058,13 @@ extension OffsetShape: InsettableShape where Content: InsettableShape {
     }
 }
 
+/// `t` applied about the `anchor` point of `rect`.
+func _aboutAnchor(_ t: CGAffineTransform, _ anchor: UnitPoint, in rect: CGRect) -> CGAffineTransform {
+    let ax = rect.minX + rect.width * anchor.x
+    let ay = rect.minY + rect.height * anchor.y
+    return CGAffineTransform(translationX: -ax, y: -ay).concatenating(t).concatenating(CGAffineTransform(translationX: ax, y: ay))
+}
+
 public struct RotatedShape<Content: Shape>: Shape {
     public var shape: Content
     public var angle: Angle
@@ -1071,12 +1078,7 @@ public struct RotatedShape<Content: Shape>: Shape {
     public var layoutDirectionBehavior: LayoutDirectionBehavior { shape.layoutDirectionBehavior }
     public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { shape.sizeThatFits(proposal) }
     public func path(in rect: CGRect) -> Path {
-        let ax = rect.minX + rect.width * anchor.x
-        let ay = rect.minY + rect.height * anchor.y
-        let t = CGAffineTransform(translationX: -ax, y: -ay)
-            .concatenating(CGAffineTransform(rotationAngle: CGFloat(angle.radians)))
-            .concatenating(CGAffineTransform(translationX: ax, y: ay))
-        return shape.path(in: rect).applying(t)
+        shape.path(in: rect).applying(_aboutAnchor(CGAffineTransform(rotationAngle: CGFloat(angle.radians)), anchor, in: rect))
     }
 }
 extension RotatedShape: InsettableShape where Content: InsettableShape {
@@ -1098,12 +1100,7 @@ public struct ScaledShape<Content: Shape>: Shape {
     public var layoutDirectionBehavior: LayoutDirectionBehavior { shape.layoutDirectionBehavior }
     public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { shape.sizeThatFits(proposal) }
     public func path(in rect: CGRect) -> Path {
-        let ax = rect.minX + rect.width * anchor.x
-        let ay = rect.minY + rect.height * anchor.y
-        let t = CGAffineTransform(translationX: -ax, y: -ay)
-            .concatenating(CGAffineTransform(scaleX: scale.width, y: scale.height))
-            .concatenating(CGAffineTransform(translationX: ax, y: ay))
-        return shape.path(in: rect).applying(t)
+        shape.path(in: rect).applying(_aboutAnchor(CGAffineTransform(scaleX: scale.width, y: scale.height), anchor, in: rect))
     }
 }
 

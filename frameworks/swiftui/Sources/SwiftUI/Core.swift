@@ -18,6 +18,12 @@ extension Never: View {
 
 typealias Node = [String: Any]
 
+extension Dictionary where Key == String, Value == Any {
+    /// Append wire modifiers to this node's `modifiers` array.
+    mutating func appendModifiers(_ mods: Node...) { self["modifiers"] = ((self["modifiers"] as? [Node]) ?? []) + mods }
+    mutating func appendModifier(_ mod: Node) { appendModifiers(mod) }
+}
+
 /// Leaf views that emit a ViewNode directly instead of evaluating `body`.
 protocol _Primitive { func _emit(_ path: String) -> Node }
 /// Views that expand into several sibling nodes (tuples, optionals, conditionals).
@@ -30,7 +36,7 @@ func _children<V: View>(_ v: V, _ path: String) -> [Node] {
         // Emit the effective value where the view is evaluated. Navigation and presentation
         // can move the resulting node outside the modifier's wire subtree.
         if let transition = _Runtime.shared.envObjects[ObjectIdentifier(_ContentTransitionKey.self)] as? ContentTransition {
-            node["modifiers"] = ((node["modifiers"] as? [Node]) ?? []) + [["contentTransition": transition.wireName]]
+            node.appendModifier(["contentTransition": transition.wireName])
         }
         return [node]
     }

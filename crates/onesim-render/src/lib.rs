@@ -22,6 +22,7 @@ pub mod guest_request;
 pub use live::Live;
 mod interaction;
 mod line_break;
+mod lookup;
 pub mod look;
 mod raster;
 mod paint;

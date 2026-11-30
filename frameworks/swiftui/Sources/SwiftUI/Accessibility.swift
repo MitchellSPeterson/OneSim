@@ -366,7 +366,7 @@ struct _Ax<Content: View>: View, _Flattenable {
         return _modTargets(content, path).map { n in
             guard let made else { return n }
             var n = n
-            n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [["accessibility": made]]
+            n.appendModifier(["accessibility": made])
             return n
         }
     }
@@ -396,36 +396,32 @@ func _nodePlain(_ n: Node) -> String {
     return parts.joined(separator: " ")
 }
 
+/// Pre-order walk over a node and its `label`/`title`/`content`/`child` nodes and `children`.
+private func _axVisit(_ n: Node, _ visit: (Node) -> Void) {
+    visit(n)
+    for key in ["label", "title", "content", "child"] {
+        if let c = n[key] as? Node { _axVisit(c, visit) }
+    }
+    if let kids = n["children"] as? [Node] { for k in kids { _axVisit(k, visit) } }
+}
+
 func _axTexts(_ n: Node) -> [String] {
     var out: [String] = []
-    func walk(_ n: Node) {
-        if let t = n["text"] as? String, !t.isEmpty { out.append(t) }
-        for key in ["label", "title", "content", "child"] {
-            if let c = n[key] as? Node { walk(c) }
-        }
-        if let kids = n["children"] as? [Node] { kids.forEach(walk) }
-    }
-    walk(n)
+    _axVisit(n) { if let t = $0["text"] as? String, !t.isEmpty { out.append(t) } }
     return out
 }
 
 func _axButtons(_ n: Node, _ category: String?) -> [Node] {
     var out: [Node] = []
-    func walk(_ n: Node) {
-        if (n["kind"] as? String) == "button", let id = _actionId(n) {
-            let name = _nodePlain(n)
-            if !name.isEmpty {
-                var a: Node = ["name": name, "action": id]
-                if let category { a["category"] = category }
-                out.append(a)
-            }
+    _axVisit(n) { n in
+        guard (n["kind"] as? String) == "button", let id = _actionId(n) else { return }
+        let name = _nodePlain(n)
+        if !name.isEmpty {
+            var a: Node = ["name": name, "action": id]
+            if let category { a["category"] = category }
+            out.append(a)
         }
-        for key in ["label", "title", "content", "child"] {
-            if let c = n[key] as? Node { walk(c) }
-        }
-        if let kids = n["children"] as? [Node] { kids.forEach(walk) }
     }
-    walk(n)
     return out
 }
 

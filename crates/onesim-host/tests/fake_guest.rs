@@ -19,10 +19,7 @@ fn params(path: &str) -> CreateSessionParams {
 }
 
 fn find<'a>(n: &'a UiNode, pred: &dyn Fn(&UiNode) -> bool) -> Option<&'a UiNode> {
-    if pred(n) {
-        return Some(n);
-    }
-    n.children.iter().find_map(|c| find(c, pred))
+    n.find(pred)
 }
 
 #[test]
@@ -151,14 +148,10 @@ fn nav_guest() -> std::path::PathBuf {
     alias(dir.join("fake-nav-guest"))
 }
 
-fn center(n: &UiNode) -> (f64, f64) {
-    (n.frame.x + n.frame.width / 2.0, n.frame.y + n.frame.height / 2.0)
-}
-
 fn click(host: &mut Host, id: &str, label_pred: &dyn Fn(&UiNode) -> bool) -> (Option<String>, bool) {
     let root = host.inspect(id).unwrap().1;
     let n = find(&root, label_pred).expect("node to click");
-    let (x, y) = center(n);
+    let (x, y) = n.center();
     host.pointer(id, PointerEvent::new(PointerKind::Click, x, y)).unwrap()
 }
 
@@ -190,7 +183,7 @@ fn navigation_list_flow() {
     // back button: 44x44 at (16, 62) in the glass circle
     let back = find(&root, &|n| n.id == "n#back").unwrap();
     assert_eq!((back.frame.x, back.frame.y, back.frame.width, back.frame.height), (16.0, 62.0, 44.0, 44.0));
-    let (x, y) = center(back);
+    let (x, y) = back.center();
     assert!(host.pointer(&id, PointerEvent::new(PointerKind::Click, x, y)).unwrap().1);
     let root = host.inspect(&id).unwrap().1;
     assert!(find(&root, &|n| n.text.as_deref() == Some("Open todos")).is_some());
@@ -321,7 +314,7 @@ fn toggle_and_stepper_by_label() {
     let stepper = find(&host.inspect(&id).unwrap().1, &labelled("stepper", "Volume: 3")).unwrap().clone();
     let inc = find(&stepper, &|n| n.id.ends_with("#increment")).unwrap();
     assert_eq!((inc.frame.width, inc.frame.height), (47.0, 32.0));
-    let (x, y) = center(inc);
+    let (x, y) = inc.center();
     assert!(host.pointer(&id, PointerEvent::new(PointerKind::Click, x, y)).unwrap().1);
     assert!(find(&host.inspect(&id).unwrap().1, &labelled("stepper", "Volume: 4")).is_some());
     host.shutdown();
@@ -386,7 +379,7 @@ fn android_multiline_submit_retains_focus() {
     let id = host.create_session(serde_json::from_value(p).unwrap()).unwrap();
     host.start_session(&id).unwrap();
     let root = host.inspect(&id).unwrap().1;
-    let (x, y) = center(find(&root, &|n| n.id == "8").unwrap());
+    let (x, y) = find(&root, &|n| n.id == "8").unwrap().center();
     host.pointer(&id, PointerEvent::new(PointerKind::Click, x, y)).unwrap();
     host.keyboard(&id, KeyboardEvent::Text { text: "Ann".into() }).unwrap();
     host.keyboard(&id, KeyboardEvent::Key { key: "enter".into() }).unwrap();
@@ -408,7 +401,7 @@ fn rn_text_input_flow(host: &mut Host, id: &str) {
     };
     let root = host.inspect(id).unwrap().1;
     let field = find(&root, &|n| n.role.as_deref() == Some("textfield") && n.label.as_deref() == Some("Name")).unwrap();
-    let (x, y) = center(field);
+    let (x, y) = field.center();
     host.pointer(id, PointerEvent::new(PointerKind::Click, x, y)).unwrap();
     assert_eq!(log(host), "Log: F K328.0");
     let root = host.inspect(id).unwrap().1;

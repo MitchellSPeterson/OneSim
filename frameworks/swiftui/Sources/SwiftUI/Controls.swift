@@ -207,9 +207,7 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
         let rt = _Runtime.shared, sel = selection, disabled = rt.disabled
         var style = rt.pickerStyle
         let key = "\(path)#Picker"
-        rt.touched.insert(key)
-        let st = (rt.slots[key] as? _PickerState) ?? _PickerState()
-        rt.slots[key] = st
+        let st = _slot(key) { _PickerState() }
         let opts: [(String, AnyHashable)] = SwiftUI._children(content, path + "/c").compactMap { n in
             guard let id = n["id"] as? String, let tag = rt.tags[id] else { return nil }
             return (_plainText(n) ?? "", tag)
@@ -585,9 +583,7 @@ func _navigation(_ path: String, columnPath: String? = nil, externalPath: _NavPa
     let rt = _Runtime.shared
     let screenPath = columnPath ?? path
     let key = _NavState.slotKey(screenPath)
-    rt.touched.insert(key)
-    let st = (rt.slots[key] as? _NavState) ?? _NavState()
-    rt.slots[key] = st
+    let st = _slot(key) { _NavState() }
     st.updatePath(externalPath, at: screenPath)
     if st.registrations[st.depth + 1] != nil { st.resetScreenState(from: st.depth + 1, at: screenPath) }
     st.rootBack = rootBack
@@ -871,9 +867,7 @@ public struct TabView<SelectionValue: Hashable, Content: View>: View, _Primitive
     func _emit(_ path: String) -> Node {
         let rt = _Runtime.shared, binding = selection
         let key = "\(path)#TabView"
-        rt.touched.insert(key)
-        let st = (rt.slots[key] as? _TabState) ?? _TabState()
-        rt.slots[key] = st
+        let st = _slot(key) { _TabState() }
         let tabs = _tabEntries(content, path + "/t")
         let selectedTag = binding.map { AnyHashable($0.wrappedValue) }
         let sel = tabs.firstIndex { selectedTag != nil && $0.tag == selectedTag }

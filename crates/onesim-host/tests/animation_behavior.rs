@@ -38,20 +38,13 @@ fn start_motion() -> (Host, String, std::path::PathBuf) {
 }
 
 fn find<'a>(n: &'a UiNode, pred: &dyn Fn(&UiNode) -> bool) -> Option<&'a UiNode> {
-    if pred(n) {
-        return Some(n);
-    }
-    n.children.iter().find_map(|c| find(c, pred))
-}
-
-fn center(n: &UiNode) -> (f64, f64) {
-    (n.frame.x + n.frame.width / 2.0, n.frame.y + n.frame.height / 2.0)
+    n.find(pred)
 }
 
 fn click_id(host: &mut Host, sid: &str, node_id: &str) -> (Option<String>, bool) {
     let root = host.inspect(sid).unwrap().1;
     let n = find(&root, &|n| n.id == node_id).unwrap_or_else(|| panic!("node {node_id:?} not found"));
-    let (x, y) = center(n);
+    let (x, y) = n.center();
     host.pointer(sid, PointerEvent::new(PointerKind::Click, x, y)).unwrap()
 }
 
@@ -296,7 +289,7 @@ fn continuous_drag_tracks_finger_and_commits_on_release() {
 fn sheet_drag_snap_back_dismiss_and_modal_hit_testing() {
     let (mut host, sid, _) = start_motion();
     let under_btn = find(&host.inspect(&sid).unwrap().1, &|n| n.id == "m.b.under").unwrap().clone();
-    let (ux, uy) = center(&under_btn);
+    let (ux, uy) = under_btn.center();
 
     // Open half-sheet.
     assert!(click_id(&mut host, &sid, "m.b.sheet").1);

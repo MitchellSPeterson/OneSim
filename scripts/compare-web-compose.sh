@@ -6,15 +6,21 @@
 # Output: target/compare-web-compose/{native,web}/*.png + sheets.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cargo build -q -p onesim-cli
+. scripts/lib/compare.sh
 out=target/compare-web-compose
-rm -rf "$out"
-mkdir -p "$out/native" "$out/web"
+prepare_compare "$out"
 
 shot() {
   local app=$1 name=$2; shift 2
   ./target/debug/onesim run "examples/$app" "$@" --screenshot "$out/native/$name.png" >/dev/null 2>&1
   node web/test/run.mjs "$@" --screenshot "$out/web/$name.png" 2>/dev/null
+}
+# Same pair for one root view of an app (build-web.sh was already given that view); EXPECT, if not empty, is checked
+# on the web side only.
+shot_view() {
+  local app=$1 view=$2 name=$3 expect=$4; shift 4
+  ./target/debug/onesim run "examples/$app" --root-view "$view" "$@" --screenshot "$out/native/$name.png" >/dev/null 2>&1
+  node web/test/run.mjs "$@" --screenshot "$out/web/$name.png" ${expect:+--expect "$expect"} 2>/dev/null
 }
 
 scripts/build-web.sh examples/compose-counter
@@ -36,28 +42,21 @@ shot compose-text text-toolbar --click 59.43,156.95 --long-press 46.48,227.81
 node web/test/run.mjs --click 59.43,156.95 --expect "Tapped offset: 4"
 
 scripts/build-web.sh examples/compose-text InlineTextDemo
-./target/debug/onesim run examples/compose-text --root-view InlineTextDemo --screenshot "$out/native/text-inline.png" >/dev/null 2>&1
-node web/test/run.mjs --screenshot "$out/web/text-inline.png" --expect "Inline width: 63 px"
+shot_view compose-text InlineTextDemo text-inline "Inline width: 63 px"
 
 scripts/build-web.sh examples/compose-text RichTextDemo
-./target/debug/onesim run examples/compose-text --root-view RichTextDemo --screenshot "$out/native/text-rich.png" >/dev/null 2>&1
-node web/test/run.mjs --screenshot "$out/web/text-rich.png" --expect "Fitted size: 23 sp"
-./target/debug/onesim run examples/compose-text --root-view RichTextDemo --key tab --screenshot "$out/native/text-link-focused.png" >/dev/null 2>&1
-node web/test/run.mjs --key tab --screenshot "$out/web/text-link-focused.png"
-./target/debug/onesim run examples/compose-text --root-view RichTextDemo --key tab --hold 57.14,329.52 --screenshot "$out/native/text-link-pressed.png" >/dev/null 2>&1
-node web/test/run.mjs --key tab --hold 57.14,329.52 --screenshot "$out/web/text-link-pressed.png"
+shot_view compose-text RichTextDemo text-rich "Fitted size: 23 sp"
+shot_view compose-text RichTextDemo text-link-focused "" --key tab
+shot_view compose-text RichTextDemo text-link-pressed "" --key tab --hold 57.14,329.52
 node web/test/run.mjs --key tab --key enter --expect "Activated: 1"
 node web/test/run.mjs --expect "Custom size: 18 sp"
 
 scripts/build-web.sh examples/compose-text TextEffectsDemo
-./target/debug/onesim run examples/compose-text --root-view TextEffectsDemo --screenshot "$out/native/text-effects.png" >/dev/null 2>&1
-node web/test/run.mjs --screenshot "$out/web/text-effects.png" --expect "Measured shader"
+shot_view compose-text TextEffectsDemo text-effects "Measured shader"
 scripts/build-web.sh examples/compose-text TextPaintDemo
-./target/debug/onesim run examples/compose-text --root-view TextPaintDemo --screenshot "$out/native/text-paint.png" >/dev/null 2>&1
-node web/test/run.mjs --screenshot "$out/web/text-paint.png" --expect "Measured 2 lines, 1 placeholder"
+shot_view compose-text TextPaintDemo text-paint "Measured 2 lines, 1 placeholder"
 scripts/build-web.sh examples/compose-text TextDirectionDemo
-./target/debug/onesim run examples/compose-text --root-view TextDirectionDemo --screenshot "$out/native/text-direction.png" >/dev/null 2>&1
-node web/test/run.mjs --screenshot "$out/web/text-direction.png" --expect "ABC (123)"
+shot_view compose-text TextDirectionDemo text-direction "ABC (123)"
 
 scripts/build-web.sh frameworks/compose/tests/TextWireTest.kt TestText
 node web/test/run.mjs --expect "Layout lines: 1"
@@ -74,4 +73,4 @@ shot compose-interaction interaction-changed --click 137.9048,165.7143 --click 1
   --drag 137.9048,566.0952,114.2857,0 --click 139.8095,619.4286 --click 114.2857,664.7619
 shot compose-interaction interaction-pressed --down 137.9048,165.7143 --wait 400
 
-SIMCORE_MAX_DIFF=2.0 python3 scripts/compare_ios.py "$out/native" "$out/web" "$out"
+diff_compare "$out"

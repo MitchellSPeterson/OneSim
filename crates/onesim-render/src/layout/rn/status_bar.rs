@@ -67,7 +67,7 @@ fn dark_background(nodes: &[Node], device: &crate::Device, params: &SceneParams)
 mod tests {
     use super::*;
     use crate::{build_scene, device, Color};
-    use onesim_protocol::{Appearance, ViewNode};
+    use onesim_protocol::ViewNode;
     use serde_json::json;
 
     fn scene(device_name: &str, props: Value, enable: bool) -> crate::Scene {
@@ -77,9 +77,7 @@ mod tests {
         })).unwrap();
         let params = SceneParams {
             viewport: (device.viewport.width, device.viewport.height), device, scale: device.scale,
-            appearance: Appearance::Light, dynamic_type: Default::default(), ios: IosVersion::Ios27,
-            scroll: &Default::default(), focus: None, overscroll: false, status_bar: enable,
-            chrome: Default::default(), sheets: &Default::default(),
+            status_bar: enable, ..crate::layout::rn::tests::test_params()
         };
         build_scene(&tree, &params, &mut Fonts::new())
     }

@@ -1,6 +1,7 @@
 package androidx.compose.material3
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -575,3 +576,19 @@ internal fun AnimatedNavigationItemImpl(
         }
     }
 }
+
+/** `NavigationBar`/`NavigationRail` `VerticalItemTokens.ActiveIndicatorWidth`. */
+internal val IndicatorWidth: Dp = 56.dp
+
+/** How far the icon moves with `alwaysShowLabel = false`: (one 16 dp label line + 8 dp) / 2. */
+internal val LabelIconDistance: Dp = 12.dp
+
+/** AndroidX `PredictiveBack.transform`. */
+internal val PredictiveBackEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
+
+internal fun navItemColor(selected: Boolean, enabled: Boolean, selectedColor: Color, unselectedColor: Color, disabledColor: Color): Color =
+    when {
+        !enabled -> disabledColor
+        selected -> selectedColor
+        else -> unselectedColor
+    }

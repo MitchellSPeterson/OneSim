@@ -289,8 +289,6 @@ enum _DP {
     /// Compact field: a capsule of tertiary fill around the 17 pt value.
     static let pillH = 36.0, pillDateOnlyH = 34.33, pillPadH = 12.0, pillGap = 4.0, pillTracking = -0.2
     static let pillFill = Color(json: ["r": 239.0 / 255, "g": 239.0 / 255, "b": 240.0 / 255, "a": 1.0, "dark": [44.0 / 255, 44.0 / 255, 46.0 / 255]])
-    /// Popover under a compact field: its top sits this far below the field.
-    static let popoverGap = 8.67
     /// Calendar: header row (top inset, height), weekday row height, the day circle never larger than this.
     static let headerTop = 16.0, headerH = 37.67, weekdayH = 32.67, weekdayTop = 15.0, weekdayTextH = 17.67, maxCircle = 44.0
     /// Days outside the bounds (quaternary label).
@@ -502,9 +500,7 @@ func _compact(_ ctx: _DPContext, _ components: DatePickerComponents, _ label: No
 }
 
 func _pad(_ n: Node, h: Double = 0, v: Double = 0, bottom: Double? = nil) -> Node {
-    var n = n
-    n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [["padding": ["leading": h, "trailing": h, "top": v, "bottom": bottom ?? v] as Node]]
-    return n
+    _padEdges(n, leading: h, trailing: h, top: v, bottom: bottom ?? v)
 }
 
 // MARK: Calendar (graphical, the compact popover, MultiDatePicker)
@@ -595,7 +591,7 @@ func _calendar(_ ctx: _DPContext, _ path: String, width: Double, inset: Double, 
 
 func _padEdges(_ n: Node, leading: Double = 0, trailing: Double = 0, top: Double = 0, bottom: Double = 0) -> Node {
     var n = n
-    n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [["padding": ["leading": leading, "trailing": trailing, "top": top, "bottom": bottom] as Node]]
+    n.appendModifier(["padding": ["leading": leading, "trailing": trailing, "top": top, "bottom": bottom] as Node])
     return n
 }
 
@@ -1138,7 +1134,7 @@ func _colorSheet(_ path: String, title: String, color: Color, set setColor: @esc
     // Place everything with offsets in a top-leading zstack the width of the screen.
     let placed: [Node] = kids.map { x, y, n in
         var n = n
-        n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [["offset": ["x": x, "y": y] as Node]]
+        n.appendModifier(["offset": ["x": x, "y": y] as Node])
         return n
     }
     var root: Node = ["kind": "zstack", "id": path, "alignment": "topLeading", "children": placed]

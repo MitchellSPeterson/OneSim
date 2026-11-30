@@ -373,7 +373,7 @@ struct _EnvironmentValueView<Content: View, Value>: View, _Flattenable {
         if key == \EnvironmentValues.imageScale { modifier["imageScale"] = env.imageScale == .small ? "small" : env.imageScale == .large ? "large" : "medium" }
         if key == \EnvironmentValues.backgroundStyle, let style = env.backgroundStyle { modifier["backgroundPaint"] = style._json }
         if modifier.isEmpty { return SwiftUI._children(view, path) }
-        return _modTargets(view, path).map { var n = $0; n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [modifier]; return n }
+        return _modTargets(view, path).map { var n = $0; n.appendModifier(modifier); return n }
     }
 }
 

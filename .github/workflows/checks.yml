@@ -59,12 +59,9 @@ jobs:
       RUST_PACKAGES: ${{ needs.plan.outputs.rust_packages }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-setup
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Rust build, tests, clippy (only the changed crates and their dependents on PR commits)
         run: scripts/ci-local.sh --check rust --level "$LEVEL"
       - uses: actions/upload-artifact@v4
@@ -81,12 +78,8 @@ jobs:
       LEVEL: ${{ needs.plan.outputs.level }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install Pillow for screenshot comparisons
-        run: python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+      - uses: ./.github/actions/rust-setup
+      - uses: ./.github/actions/pillow
       - name: SwiftUI wire test, headless counter, iOS 27.2 pixel diffs (smoke states on PR commits, every state before merge)
         run: scripts/ci-local.sh --check swiftui --level "$LEVEL"
       - name: Upload iOS comparison sheets
@@ -105,10 +98,7 @@ jobs:
       LEVEL: ${{ needs.plan.outputs.level }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/rust-setup
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -118,8 +108,7 @@ jobs:
         with:
           path: ~/.cache/simcore/compose
           key: compose-toolchain-${{ runner.os }}-${{ hashFiles('frameworks/compose/scripts/toolchain.sh') }}
-      - name: Install Pillow for screenshot comparisons
-        run: python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+      - uses: ./.github/actions/pillow
       - name: Compose counter end to end; Android 17 pixel diffs before merge
         run: scripts/ci-local.sh --check compose --level "$LEVEL"
       - name: Upload Android comparison sheets
@@ -138,10 +127,7 @@ jobs:
       LEVEL: ${{ needs.plan.outputs.level }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/rust-setup
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22'
@@ -152,8 +138,7 @@ jobs:
           apps="expo-showcase"
           [ "$LEVEL" = fast ] || apps="expo-showcase expo-router-stack expo-default expo-ui expo-apis expo-prism expo-modules"
           for a in $apps; do npm ci --prefix "examples/$a"; done
-      - name: Install Pillow for screenshot comparisons
-        run: python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+      - uses: ./.github/actions/pillow
       - name: iOS 27.2 pixel diffs (smoke states on PR commits; every state, fallback fonts and Android before merge)
         run: scripts/ci-local.sh --check expo --level "$LEVEL"
       - name: Upload iOS and Android comparison sheets
@@ -177,17 +162,11 @@ jobs:
       CHROME: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-setup
         with:
           components: clippy
           targets: wasm32-wasip1,wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - uses: ./.github/actions/wasm-setup
       - name: Cache Swift toolchain and Wasm SDK downloads
         uses: actions/cache@v4
         with:
@@ -206,14 +185,13 @@ jobs:
           swift --version
           swift sdk install "$PWD/$sdk" --checksum "$SWIFT_WASM_SHA256"
           swift sdk list
-      - name: Optional wasm-opt (binaryen); the build skips optimisation if absent
-        run: brew install binaryen || echo "::warning::binaryen unavailable; app.wasm will not be optimised"
-      - name: Chrome and Pillow (before merge)
+      - name: Chrome (before merge)
         if: env.LEVEL != 'fast'
         run: |
           [ -x "$CHROME" ] || brew install --cask google-chrome
           test -x "$CHROME"
-          python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+      - uses: ./.github/actions/pillow
+        if: env.LEVEL != 'fast'
       - name: Wasm clippy, counter build + Node harness; showcase, presenter and native parity before merge
         run: scripts/ci-local.sh --check web-swiftui --level "$LEVEL"
       - name: Upload web comparison sheets
@@ -234,15 +212,10 @@ jobs:
       CHROME: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-setup
         with:
           targets: wasm32-wasip1,wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
+      - uses: ./.github/actions/wasm-setup
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -252,15 +225,13 @@ jobs:
         with:
           path: ~/.cache/simcore/compose
           key: compose-toolchain-${{ runner.os }}-${{ hashFiles('frameworks/compose/scripts/toolchain.sh') }}
-      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
-      - name: Optional wasm-opt (binaryen); the build skips optimisation if absent
-        run: brew install binaryen || echo "::warning::binaryen unavailable; app.wasm will not be optimised"
-      - name: Chrome and Pillow (before merge)
+      - name: Chrome (before merge)
         if: env.LEVEL != 'fast'
         run: |
           [ -x "$CHROME" ] || brew install --cask google-chrome
           test -x "$CHROME"
-          python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+      - uses: ./.github/actions/pillow
+        if: env.LEVEL != 'fast'
       - name: Counter build + Node harness; showcase, input, presenter and native parity before merge
         run: scripts/ci-local.sh --check web-compose --level "$LEVEL"
       - name: Upload web comparison sheets
@@ -282,28 +253,22 @@ jobs:
       EXPO_WEB_GPU: '0' # the runner may lack a WebGPU adapter; web/test/presenter.mjs covers the GPU executor
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-setup
         with:
           components: clippy
           targets: wasm32-wasip1,wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/wasm-setup
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
           cache: npm
           cache-dependency-path: examples/expo-showcase/package-lock.json
-      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
-      - name: Optional wasm-opt (binaryen); the build skips optimisation if absent
-        run: brew install binaryen || echo "::warning::binaryen unavailable; app.wasm will not be optimised"
-      - name: Expo dependencies, Chrome and Pillow (before merge)
+      - name: Expo dependencies and Chrome (before merge)
         if: env.LEVEL != 'fast'
         run: |
           npm ci --prefix examples/expo-showcase
           [ -x "$CHROME" ] || brew install --cask google-chrome
           test -x "$CHROME"
-          python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+      - uses: ./.github/actions/pillow
+        if: env.LEVEL != 'fast'
       - name: Wasm clippy and build; browser vs native parity before merge
         run: scripts/ci-local.sh --check web-expo --level "$LEVEL"
       - name: Upload web comparison sheets
@@ -330,12 +295,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-setup
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build --workspace
       - run: cargo test --workspace
         env:

@@ -54,9 +54,7 @@ where Data.Element: Transferable {
     func _children(_ path: String) -> [Node] {
         let rt = _Runtime.shared
         let key = "\(path)#ShareLink"
-        rt.touched.insert(key)
-        let st = (rt.slots[key] as? _ShareState) ?? _ShareState()
-        rt.slots[key] = st
+        let st = _slot(key) { _ShareState() }
         // The tap converts the items (async representations finish on the guest thread), then opens the sheet.
         let items = Array(self.items)
         let share = {

@@ -6,11 +6,9 @@
 // A Metro already listening on the port is reused (and left running).
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { root, run, startHost, startMetro, walk } from './lib.mjs';
+import { expect, ok, root, run, startHost, startMetro, walk } from './lib.mjs';
 
 const port = Number(process.argv[2]) || 8232;
-const ok = (m) => console.log('ok:', m);
-const expect = (c, m) => { if (!c) throw new Error(m); };
 
 run(async () => {
   await startMetro(join(root, 'examples/expo-apis'), port);

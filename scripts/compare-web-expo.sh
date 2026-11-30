@@ -6,20 +6,17 @@
 # EXPO_SHOWCASE_METRO_URL reuses a running Metro. Output: target/compare-web-expo/{native,web}/*.png + sheets.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/lib/metro.sh
+. scripts/lib/compare.sh
 [ -f target/web-expo/app.wasm ] || { echo "error: target/web-expo/app.wasm missing; run scripts/build-web.sh --expo" >&2; exit 2; }
 app=examples/expo-showcase
-out=target/compare-web-expo; rm -rf "$out"; mkdir -p "$out/native" "$out/web"
-cargo build -q -p onesim-cli
+out=target/compare-web-expo
+prepare_compare "$out"
 url=${EXPO_SHOWCASE_METRO_URL:-}
 if [ -z "$url" ]; then
   test -d "$app/node_modules" || { echo "error: run npm ci --prefix $app first" >&2; exit 1; }
-  port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
-  url=http://localhost:$port
-  (cd "$app" && CI=1 EXPO_OFFLINE=1 EXPO_NO_TELEMETRY=1 exec node node_modules/expo/bin/cli start --port "$port") >"$out/metro.log" 2>&1 &
-  metro=$!
-  trap 'kill "$metro" 2>/dev/null || true' EXIT
-  for _ in $(seq 60); do curl -fsS "$url/status" >/dev/null 2>&1 && break; sleep 1; done
-  curl -fsS "$url/status" >/dev/null
+  start_metro "$app" "$out"
+  url=$METRO_URL
 fi
 # Same device, release and scale on both sides (native defaults: iPhone 18 Pro, iOS 27.2, 3x).
 device=(--device iphone-18-pro --ios 27.2)
@@ -42,4 +39,4 @@ shot home-dark      --dark
 # The WebGPU presenter must match too (headless Chrome has an adapter on macOS; EXPO_WEB_GPU=0 skips it elsewhere).
 [ "${EXPO_WEB_GPU:-1}" = 0 ] || renderer=gpu shot image-gpu --click Image
 # native is the reference; both sides use the fallback fonts, so the 2% rule applies (never loosen it)
-SIMCORE_MAX_DIFF=2.0 python3 scripts/compare_ios.py "$out/native" "$out/web" "$out"
+diff_compare "$out"

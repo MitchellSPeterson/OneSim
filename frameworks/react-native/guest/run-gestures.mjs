@@ -3,11 +3,10 @@
 // click / drag) and the driver asserts Gesture.Tap/Pan/LongPress (JS + Reanimated worklet callbacks), the legacy
 // TapGestureHandler/PanGestureHandler, RectButton, RNGH Pressable and ReanimatedSwipeable.
 import { join } from 'node:path';
-import { root, run, sleep, startHost, startMetro, walk } from './lib.mjs';
+import { ok, root, run, sleep, startHost, startMetro, walk } from './lib.mjs';
 
 const port = Number(process.argv[2]) || 8230;
 const W = 393, H = 852;
-const ok = (m) => console.log('ok:', m);
 
 run(async () => {
   await startMetro(join(root, 'examples/expo-gestures'), port);

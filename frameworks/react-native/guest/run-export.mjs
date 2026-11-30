@@ -8,10 +8,9 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { onCleanup, root, run, startHost } from './lib.mjs';
+import { expect, onCleanup, root, run, startHost } from './lib.mjs';
 
 const app = process.argv[2] || 'expo-prism';
-const expect = (c, m) => { if (!c) throw new Error(m); };
 
 run(async () => {
   const out = mkdtempSync(join(tmpdir(), 'onesim-export-'));

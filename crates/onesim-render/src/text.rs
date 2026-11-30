@@ -365,8 +365,8 @@ pub fn fonts_capability() -> &'static str {
     }
 }
 
-use std::borrow::Borrow;
-use std::hash::{Hash, Hasher};
+use crate::lookup::{impl_lookup, Lookup};
+use std::hash::Hash;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct MeasureMeta {
@@ -395,43 +395,7 @@ struct MeasureKey {
     meta: MeasureMeta,
 }
 
-trait MeasureLookup {
-    fn key(&self) -> (&str, MeasureMeta);
-}
-
-impl MeasureLookup for MeasureKey {
-    fn key(&self) -> (&str, MeasureMeta) {
-        (&self.text, self.meta)
-    }
-}
-
-impl MeasureLookup for (&str, MeasureMeta) {
-    fn key(&self) -> (&str, MeasureMeta) {
-        *self
-    }
-}
-
-impl<'a> Borrow<dyn MeasureLookup + 'a> for MeasureKey {
-    fn borrow(&self) -> &(dyn MeasureLookup + 'a) {
-        self
-    }
-}
-
-impl PartialEq for dyn MeasureLookup + '_ {
-    fn eq(&self, other: &Self) -> bool {
-        self.key() == other.key()
-    }
-}
-
-impl Eq for dyn MeasureLookup + '_ {}
-
-impl Hash for dyn MeasureLookup + '_ {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        let (text, meta) = self.key();
-        text.hash(state);
-        meta.hash(state);
-    }
-}
+impl_lookup!(MeasureKey, text, MeasureMeta);
 
 const MEASURE_MAX_ENTRIES: usize = 4096;
 const MEASURE_MAX_TEXT_BYTES: usize = 1024 * 1024;
@@ -1223,7 +1187,7 @@ impl Fonts {
         });
         if let Some(meta) = meta {
             let lookup: (&str, MeasureMeta) = (text, meta);
-            if let Some(entry) = self.measured.get_mut(&lookup as &dyn MeasureLookup) {
+            if let Some(entry) = self.measured.get_mut(&lookup as &dyn Lookup<MeasureMeta>) {
                 self.measured_tick += 1;
                 entry.0 = self.measured_tick;
                 return entry.1;

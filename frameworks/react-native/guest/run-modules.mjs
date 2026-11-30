@@ -3,10 +3,9 @@
 // haptics / location / permissions, host `simulate`, state surviving a reload, and the unsupported-module diagnostic.
 // A Metro already listening on the port is reused (and left running).
 import { join } from 'node:path';
-import { root, run, startHost, startMetro } from './lib.mjs';
+import { ok, root, run, startHost, startMetro } from './lib.mjs';
 
 const port = Number(process.argv[2]) || 8220;
-const ok = (m) => console.log('ok:', m);
 run(async () => {
   await startMetro(join(root, 'examples/expo-modules'), port);
   const h = startHost({ SIMCORE_METRO_URL: `http://localhost:${port}`, SIMCORE_VIEWPORT: '402x874', SIMCORE_HMR: '0' });

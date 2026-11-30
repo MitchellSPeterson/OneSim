@@ -151,7 +151,7 @@ struct _BehaviorMod<Content: View>: View, _Flattenable {
     func _children(_ path: String) -> [Node] {
         let nodes = _modTargets(content, path)
         guard let name else { return nodes }
-        return nodes.map { var n = $0; n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [["scrollTargetBehavior": name]]; return n }
+        return nodes.map { var n = $0; n.appendModifier(["scrollTargetBehavior": name]); return n }
     }
 }
 

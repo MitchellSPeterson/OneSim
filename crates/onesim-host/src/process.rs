@@ -1,5 +1,6 @@
 //! Guest process spawning, signaling, and build-script invocation.
 
+use crate::err;
 use onesim_protocol::{ApiError, CreateSessionParams, ErrorCode};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -74,10 +75,6 @@ pub(crate) fn bash() -> Command {
 /// Path argument for a bash script: forward slashes, which Git Bash accepts and backslash-escaping cannot break.
 pub(crate) fn sh_path(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
-}
-
-fn err(code: ErrorCode, msg: impl Into<String>) -> ApiError {
-    ApiError::new(code, msg)
 }
 
 /// Invoke the SwiftUI or Compose build script and wait up to `timeout` for the output binary.

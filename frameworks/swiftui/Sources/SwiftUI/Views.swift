@@ -308,7 +308,7 @@ struct _ModifiedView<Content: View>: View, _Flattenable {
     let content: Content
     let modifier: (String) -> Node   // lazy: `background`/`overlay` evaluate their view at emit time
     func _children(_ path: String) -> [Node] {
-        _modTargets(content, path).map { var n = $0; n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [modifier(path)]; return n }
+        _modTargets(content, path).map { var n = $0; n.appendModifier(modifier(path)); return n }
     }
 }
 
@@ -370,7 +370,7 @@ struct _BackgroundView<Content: View, B: View>: View, _Flattenable {
             let modifier: Node = alignment.name == Alignment.center.name
                 ? ["background": bg]
                 : ["alignedBackground": ["view": bg, "alignment": alignment.name]]
-            n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [modifier]
+            n.appendModifier(modifier)
             return n
         }
     }

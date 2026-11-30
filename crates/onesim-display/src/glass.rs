@@ -189,7 +189,7 @@ pub fn box_radii(sigma: f32) -> [usize; 3] {
     std::array::from_fn(|i| if i < m { wl / 2 } else { wl / 2 + 1 })
 }
 
-fn mix(a: f32, b: f32, t: f32) -> f32 {
+pub fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 

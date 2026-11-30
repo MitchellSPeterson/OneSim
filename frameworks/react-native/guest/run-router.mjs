@@ -3,7 +3,7 @@
 // at 402x874 and asserts: no unexpected `error`, the splash overlay animates away, select_tab / push / pop / native_back work.
 // Metro already listening on a port is reused (and left running).
 import { join } from 'node:path';
-import { root, run, sleep, startHost, startMetro, walk } from './lib.mjs';
+import { ok, root, run, sleep, startHost, startMetro, walk } from './lib.mjs';
 
 const ports = { tabs: Number(process.argv[2]) || 8211, stack: Number(process.argv[3]) || 8212 };
 const W = 402, H = 874;
@@ -24,7 +24,6 @@ function session(port) {
     if (Object.keys(frames).length) s.send({ type: 'layout', frames });
   });
 }
-const ok = (m) => console.log('ok:', m);
 const noErrors = (s, app) => {
   const bad = s.errors.filter((e) => !ALLOWED_ERRORS.some((re) => re.test(e)));
   if (bad.length) throw new Error(`${app}: unexpected errors:\n${bad.map((e) => e.slice(0, 600)).join('\n---\n')}`);

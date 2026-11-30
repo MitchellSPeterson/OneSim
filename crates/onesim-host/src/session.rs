@@ -1,5 +1,6 @@
 //! One guest OS process and everything we know about it.
 
+use crate::err;
 use crate::events::EventLog;
 use crate::process::{build_app, is_prebuilt, onesim_home, signal, SIGCONT, SIGSTOP};
 use onesim_protocol::{
@@ -236,10 +237,6 @@ fn write_line(stdin: &Mutex<Option<ChildStdin>>, line: &str) -> Result<(), ApiEr
     let mut g = stdin.lock().unwrap_or_else(|e| e.into_inner());
     let w = g.as_mut().ok_or_else(|| err(ErrorCode::InvalidState, "guest not running"))?;
     w.write_all(line.as_bytes()).and_then(|_| w.flush()).map_err(|e| err(ErrorCode::RuntimeError, format!("guest pipe closed: {e}")))
-}
-
-fn err(code: ErrorCode, msg: impl Into<String>) -> ApiError {
-    ApiError::new(code, msg)
 }
 
 impl Session {

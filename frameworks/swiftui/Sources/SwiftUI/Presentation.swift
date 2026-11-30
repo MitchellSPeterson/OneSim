@@ -360,9 +360,7 @@ struct _ContextMenuView<Content: View, P: View>: View, _Flattenable {
     func _children(_ path: String) -> [Node] {
         let rt = _Runtime.shared
         let key = "\(path)#ContextMenu"
-        rt.touched.insert(key)
-        let st = (rt.slots[key] as? _ContextMenuState) ?? _ContextMenuState()
-        rt.slots[key] = st
+        let st = _slot(key) { _ContextMenuState() }
         let press = LongPressGesture(minimumDuration: 0.5).onEnded { _ in st.open = true; rt.dirty = true }
         var out = SwiftUI._children(content.simultaneousGesture(press), path)
         guard st.open, rt.pageIsActive, !rt.disabled else { st.open = false; return out }

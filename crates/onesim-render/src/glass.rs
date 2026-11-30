@@ -98,10 +98,6 @@ fn bilinear(pl: &[f32], w: usize, h: usize, x: f32, y: f32) -> f32 {
     top * (1.0 - fy) + bot * fy
 }
 
-fn mix(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
 /// Paint the glass for `spec` over `shape`. `snap` must come from [`snapshot`] with the same `shape`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(pm: &mut Pixmap, snap: Snapshot, shape: Shape, spec: &GlassSpec, scale: f32, dark: bool, ios: IosVersion, opacity: f32, mask: Option<&Mask>) {

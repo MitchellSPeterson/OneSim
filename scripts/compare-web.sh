@@ -6,10 +6,11 @@
 # Requires Python 3 with Pillow (dev-only). Output: target/compare-web/{native,web}/*.png + sheets.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/lib/compare.sh
 wasm="${SIMCORE_WEB_OUT:-target/web}/app.wasm"
 [ -f "$wasm" ] || { echo "error: $wasm missing; run scripts/build-web.sh examples/swiftui-showcase" >&2; exit 2; }
-cargo build -q -p onesim-cli
-out=target/compare-web; rm -rf "$out"; mkdir -p "$out/native" "$out/web"
+out=target/compare-web
+prepare_compare "$out"
 guests=$(mktemp -d)
 trap 'rm -rf "$guests"' EXIT
 app="$guests/showcase"
@@ -60,4 +61,4 @@ shot effects
 shot effects-dark --dark
 
 # native is the reference; both sides are fallback fonts, so the 2% rule applies (never loosen it)
-SIMCORE_MAX_DIFF=2.0 python3 scripts/compare_ios.py "$out/native" "$out/web" "$out"
+diff_compare "$out"

@@ -985,7 +985,6 @@ private val PredictiveBackDrawerMaxScaleXDistanceGrow = 12.dp
 private val PredictiveBackDrawerMaxScaleXDistanceShrink = 24.dp
 private val PredictiveBackDrawerMaxScaleYDistance = 48.dp
 
-private val PredictiveBackEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
 
 // As upstream (AndroidX TODO b/177571613): settling uses a tween, not a decay.
 private val AnchoredDraggableDefaultAnimationSpec = TweenSpec<Float>(durationMillis = 256)
