@@ -92,7 +92,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.preferredPencilSqueezeAction` | 17.5 | ⬜ |  |  |
 | `\.presentationMode` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Deprecated |
 | `\.redactionReasons` | 14 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) |  |
-| `\.refresh` | 15 | ⬜ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) |  |
+| `\.refresh` | 15 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Optional async `RefreshAction` scoped to the subtree of `.refreshable` in the native guest. |
 | `\.rename` | 16 | ⬜ |  |  |
 | `\.scenePhase` | 14 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | Follows the host scene phase (`app.setScenePhase`, `open_url`, a hidden web page) |
 | `\.scrollDismissesKeyboardMode` | 16 | ⬜ |  |  |

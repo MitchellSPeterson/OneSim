@@ -466,6 +466,7 @@ pub struct Node {
     /// Caret x offset inside bounds (focused text field).
     pub caret: Option<f64>,
     pub scroll: Option<ScrollInfo>,
+    pub(crate) scroll_refresh: Option<onesim_protocol::ScrollRefresh>,
     pub(crate) pager: Option<Box<Pager>>,
     pub sheet: Option<SheetInfo>,
     /// SwiftUI gestures on this view (protocol section L). Boxed: nodes live on the stack in deep layout recursion.
@@ -540,6 +541,7 @@ impl Node {
             disabled: false,
             caret: None,
             scroll: None,
+            scroll_refresh: None,
             pager: None,
             sheet: None,
             gesture: None,

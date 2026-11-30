@@ -188,7 +188,7 @@ pub struct Session {
     pub guest_due_ms: Option<f64>,
     /// Tree generation last ingested by `anim.update`.
     pub last_anim_gen: u64,
-    /// React Native: spinners and animated images that run on the session clock.
+    /// Spinners and animated images that run on the session clock.
     pub live: Live,
     /// Whether the last live pass left something moving (the session needs ticks).
     pub live_moving: bool,
@@ -294,10 +294,14 @@ impl Session {
     }
 
     pub fn cache_scene(&mut self, generation: u64, version: u64, scene: Arc<Scene>) {
+        if self.live_moving {
+            self.live = Live::new();
+            self.live_moving = false;
+        }
         self.cached_scene = Some(CachedScene { generation, epoch: self.layout_epoch, version, scene, base: None });
     }
 
-    /// React Native: cache `base` (the laid-out scene) and what the live pass makes of it at the session clock.
+    /// Cache `base` (the laid-out scene) and what the live pass makes of it at the session clock.
     pub fn cache_live_scene(&mut self, generation: u64, version: u64, base: Scene) -> Arc<Scene> {
         let mut scene = base.clone();
         self.live_moving = self.live.apply(&mut scene, self.clock_ms);
@@ -549,7 +553,7 @@ impl Session {
                     }
                     Ok(GuestMessage::Pasteboard { items }) => sh.log.emit("pasteboard.changed", json!({"items": items})),
                     Ok(GuestMessage::Event { name, detail }) => match name.as_str() {
-                        "bundle.loaded" | "bundle.reloaded" | "bundle.error" | "refresh.applied" | "navigation.changed"
+                        "bundle.loaded" | "bundle.reloaded" | "bundle.error" | "refresh.applied" | "navigation.changed" | "user_activity.changed"
                         | "module.unsupported" | "module.called" => sh.log.emit(&name, detail),
                         _ => log::debug!("guest event {name}: {detail}"),
                     },

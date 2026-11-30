@@ -253,8 +253,8 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.navigationViewStyle` | 13 | 🟠 | [#43](https://github.com/MitchellSPeterson/OneSim/issues/43) | Deprecated. Compact stack style only. Column and custom styles are pending. |
 | `.offset` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
 | `.onAppear` | 13 | ✅ |  |  |
-| `.onChange` | 13 | 🟠 | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | `Equatable` values; value forgotten when the view leaves the tree |
-| `.onContinueUserActivity` | 14 | ⬜ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) |  |
+| `.onChange` | 13 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | All three overloads. Each modifier forgets its last value when the view leaves the tree. |
+| `.onContinueUserActivity` | 14 | 🟠 | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Darwin guest receives matching activities through `app.continueUserActivity` with JSON user info. OS Handoff, startup restoration and continuation streams need an OS activity provider. |
 | `.onContinuousHover` | 16 | ⬜ |  |  |
 | `.onDisappear` | 13 | ✅ |  |  |
 | `.onDrag` | 13.4 | ⬜ | [#152](https://github.com/MitchellSPeterson/OneSim/issues/152) |  |
@@ -271,7 +271,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.onPencilDoubleTap` | 17.5 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
 | `.onPencilSqueeze` | 17.5 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
 | `.onPreferenceChange` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
-| `.onReceive` | 13 | ⬜ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) |  |
+| `.onReceive` | 13 | 🟠 | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Uses Apple Combine and delivers on the guest's main thread. Equatable and reference publishers keep their subscription when unchanged. Other value publishers resubscribe on reevaluation. |
 | `.onScrollGeometryChange` | 18 | ⬜ | [#144](https://github.com/MitchellSPeterson/OneSim/issues/144) |  |
 | `.onScrollPhaseChange` | 18 | ⬜ | [#144](https://github.com/MitchellSPeterson/OneSim/issues/144) |  |
 | `.onScrollTargetVisibilityChange` | 18 | ⬜ |  |  |
@@ -310,7 +310,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.progressViewStyle` | 14 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
 | `.projectionEffect` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Projects the layer with a 3 × 3 matrix. Sampling is nearest neighbor and hit testing uses layout coordinates. |
 | `.redacted` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
-| `.refreshable` | 15 | ⬜ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) |  |
+| `.refreshable` | 15 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Native guest. Vertical scrolling containers pull to refresh. Custom views can call `\.refresh`. |
 | `.renameAction` | 16 | ⬜ |  |  |
 | `.reorderContainer` | 27 | ⬜ |  |  |
 | `.replaceDisabled` | 16 | ⬜ |  |  |
@@ -389,7 +389,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.tabViewSidebarHeader` | 18 | ⬜ |  |  |
 | `.tabViewStyle` | 14 | 🟠 | [#44](https://github.com/MitchellSPeterson/OneSim/issues/44) | Automatic, tab-bar-only, sidebar-adaptable (compact iPhone) and page styles. |
 | `.tag` | 13 | ✅ |  |  |
-| `.task` | 15 | ⬜ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) |  |
+| `.task` | 15 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Native Swift tasks with optional ID, name, priority, source location and executor preference. Cancels on ID change or view removal. |
 | `.textCase` | 14 | ✅ | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Uppercase and lowercase. The stored label is folded |
 | `.textContentType` | 13 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Carries the content type through the view tree. Autofill is a gap. |
 | `.textEditorStyle` | 17 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Built-in and custom styles. The plain style shares the automatic appearance. |
@@ -430,7 +430,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.typesettingLanguage` | 17 | ⬜ | [#147](https://github.com/MitchellSPeterson/OneSim/issues/147) |  |
 | `.underline` | 16 | ✅ | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Pattern and color |
 | `.unredacted` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
-| `.userActivity` | 14 | ⬜ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) |  |
+| `.userActivity` | 14 | 🟠 | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Both activation overloads report session-local activity changes on Darwin. JSON-compatible user info is forwarded. OS Handoff and indexing need an OS activity provider. |
 | `.visualEffect` | 17 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Geometry-dependent affine and color effects. Scroll coordinate spaces, safe-area accuracy and additional native effects are gaps. |
 | `.windowToolbarFullScreenVisibility` | 18 | ⬜ |  |  |
 | `.writingDirection` | 26 | ⬜ |  |  |

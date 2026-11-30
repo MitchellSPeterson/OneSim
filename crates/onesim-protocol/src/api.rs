@@ -154,6 +154,15 @@ pub struct OpenUrlParams {
     pub url: String,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct ContinueUserActivityParams {
+    pub session_id: String,
+    #[serde(rename = "activityType")]
+    pub activity_type: String,
+    #[serde(default)]
+    pub attributes: serde_json::Map<String, serde_json::Value>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PointerKind {
