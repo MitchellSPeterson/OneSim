@@ -388,12 +388,16 @@ pub(crate) fn push_environment() -> i32 {
     }
     #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
     {
-        let (ctx, cb, dark, vp) = with(|s| (s.ctx, s.on_env, s.dark, s.viewport));
+        let (ctx, cb, layout, dark, vp, dt) = with(|s| (s.ctx, s.on_env, s.on_layout, s.dark, s.viewport, s.dynamic_type));
         let Some(cb) = cb else {
             set_err("app did not register callbacks");
             return 1;
         };
         let a = CString::new(if dark { "dark" } else { "light" }).unwrap_or_default();
+        if let Some(layout) = layout {
+            let line = CString::new(serde_json::json!({"type": "environment", "dynamicTypeSize": dt.name()}).to_string()).unwrap_or_default();
+            unsafe { layout(ctx as *mut c_void, line.as_ptr()) };
+        }
         unsafe { cb(ctx as *mut c_void, a.as_ptr(), vp.0, vp.1) };
         0
     }

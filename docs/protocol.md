@@ -83,7 +83,7 @@ Guest → host:
 Host → guest (guest stdin):
 - `{"type":"action","id":<u64>,"version":<u64>}` — `version` = tree version the
   action id came from. Guest ignores actions whose version is not current.
-- `{"type":"environment","appearance":"light"|"dark","viewport":{"width","height"},"dynamicTypeSize"?:"large"}` — guest re-evaluates and sends a new tree. `dynamicTypeSize` is omitted at the default (`large`); the guest also gets `SIMCORE_DYNAMIC_TYPE` at launch. The host does the text sizing (below); the guest may later expose it as `@Environment(\.dynamicTypeSize)`.
+- `{"type":"environment","appearance":"light"|"dark","viewport":{"width","height"},"dynamicTypeSize"?:"large"}` — guest re-evaluates and sends a new tree. An omitted `dynamicTypeSize` means `large`, including on updates. The guest also gets `SIMCORE_DYNAMIC_TYPE` at launch. The host does the text sizing (below), and the guest exposes the current size through `@Environment(\.dynamicTypeSize)`.
 - `{"type":"scene_phase","phase":"active"|"inactive"|"background"}` and `{"type":"open_url","url"}` — app lifecycle
   (SwiftUI: section V; React Native: AppState and Linking, section H); the guest answers each with a tree.
 - `{"type":"continue_user_activity","activityType","attributes"?:{...}}` sends a simulated activity to SwiftUI (section Y). The guest answers with a tree.
@@ -1016,6 +1016,7 @@ A run may also carry `kerning`, `tracking`, `baselineOffset` (points), `fontDesi
 | `{"textCase": "uppercase"\|"lowercase" or null}` | `.textCase(_:)`. The stored label is the folded string. `null` restores the original case. |
 | `{"allowsTightening": bool}` | `.allowsTightening(_:)`. Pulls tracking by up to 5% of the point size when a line overflows, then scales. |
 | `{"minimumScaleFactor": factor}` | `.minimumScaleFactor(_:)`. Scales the type down to `factor` before truncation. |
+| `{"lineSpacing": points}` | `.lineSpacing(_:)`. Adds points between text lines. |
 | `{"symbolRenderingMode": SymbolMode or null}` | `.symbolRenderingMode(_:)`. `monochrome`, `hierarchical`, `palette`, `multicolor`. `null` is monochrome. |
 | `{"symbolVariableValueMode": "color"\|"draw" or null}` | `.symbolVariableValueMode(_:)`. There is no variable value on the wire, so the mode selects the AppKit configuration only. |
 | `{"symbolColorRenderingMode": "flat"\|"gradient" or null}` | `.symbolColorRenderingMode(_:)`. |

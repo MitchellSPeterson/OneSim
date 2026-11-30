@@ -323,6 +323,14 @@ struct _LifecycleView<Content: View>: View, _Flattenable {
 }
 
 extension View {
+    func _settingEnvironment<V>(_ keyPath: WritableKeyPath<EnvironmentValues, V>, _ value: V) -> some View {
+        _CtxView(content: self) { rt in
+            var env = EnvironmentValues()
+            env[keyPath: keyPath] = value
+            rt.envObjects = env.values
+            rt.envLocal.formUnion(env.setKeys)
+        }
+    }
     public func environmentObject<O: ObservableObject>(_ object: O) -> some View {
         _CtxView(content: self) { $0.envObjects[ObjectIdentifier(O.self)] = object; $0.envLocal.insert(ObjectIdentifier(O.self)) }
     }
@@ -330,16 +338,44 @@ extension View {
         _CtxView(content: self) { $0.envObjects[ObjectIdentifier(T.self)] = object; $0.envLocal.insert(ObjectIdentifier(T.self)) }
     }
     public func environment<V>(_ keyPath: WritableKeyPath<EnvironmentValues, V>, _ value: V) -> some View {
-        _CtxView(content: self) { rt in
+        _EnvironmentValueView(content: self, keyPath: keyPath, value: value)
+    }
+    public func onAppear(perform action: (() -> Void)? = nil) -> some View { _LifecycleView(content: self, onAppear: action, onDisappear: nil) }
+    public func onDisappear(perform action: (() -> Void)? = nil) -> some View { _LifecycleView(content: self, onAppear: nil, onDisappear: action) }
+}
+
+struct _EnvironmentValueView<Content: View, Value>: View, _Flattenable {
+    typealias Body = Never
+    var body: Never { fatalError() }
+    let content: Content
+    let keyPath: WritableKeyPath<EnvironmentValues, Value>
+    let value: Value
+    func _children(_ path: String) -> [Node] {
+        let view = _CtxView(content: content) { rt in
             var env = EnvironmentValues()
             env[keyPath: keyPath] = value
             rt.envObjects = env.values
             rt.envLocal.formUnion(env.setKeys)
             rt.disabled = rt.disabled || !env.isEnabled   // a disabled ancestor wins, as with `.disabled`
+            rt.layoutDirection = env.layoutDirection
         }
+        let savedDirection = _Runtime.shared.layoutDirection
+        defer { _Runtime.shared.layoutDirection = savedDirection }
+        let env = { () -> EnvironmentValues in var e = EnvironmentValues(); e[keyPath: keyPath] = value; return e }()
+        let key = keyPath as AnyKeyPath
+        var modifier: Node = [:]
+        if key == \EnvironmentValues.font { modifier["font"] = env.font?.json ?? ["style": "body"] as Node }
+        if key == \EnvironmentValues.lineLimit { modifier["lineLimit"] = env.lineLimit.map { ["max": $0] as Node } ?? NSNull() }
+        if key == \EnvironmentValues.multilineTextAlignment { modifier["multilineTextAlignment"] = env.multilineTextAlignment == .leading ? "leading" : env.multilineTextAlignment == .center ? "center" : "trailing" }
+        if key == \EnvironmentValues.truncationMode { modifier["truncationMode"] = env.truncationMode._wire }
+        if key == \EnvironmentValues.textCase { modifier["textCase"] = _orNull(env.textCase?._wire) }
+        if key == \EnvironmentValues.minimumScaleFactor { modifier["minimumScaleFactor"] = Double(env.minimumScaleFactor) }
+        if key == \EnvironmentValues.lineSpacing { modifier["lineSpacing"] = Double(env.lineSpacing) }
+        if key == \EnvironmentValues.imageScale { modifier["imageScale"] = env.imageScale == .small ? "small" : env.imageScale == .large ? "large" : "medium" }
+        if key == \EnvironmentValues.backgroundStyle, let style = env.backgroundStyle { modifier["backgroundPaint"] = style._json }
+        if modifier.isEmpty { return SwiftUI._children(view, path) }
+        return _modTargets(view, path).map { var n = $0; n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [modifier]; return n }
     }
-    public func onAppear(perform action: (() -> Void)? = nil) -> some View { _LifecycleView(content: self, onAppear: action, onDisappear: nil) }
-    public func onDisappear(perform action: (() -> Void)? = nil) -> some View { _LifecycleView(content: self, onAppear: nil, onDisappear: action) }
 }
 
 struct _ChangeView<Content: View, V: Equatable>: View, _Flattenable {

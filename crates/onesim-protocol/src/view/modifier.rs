@@ -326,6 +326,8 @@ pub enum Modifier {
     AllowsTightening(bool),
     /// `.minimumScaleFactor(_:)`.
     MinimumScaleFactor(f64),
+    /// Additional spacing between text lines, in points.
+    LineSpacing(f64),
     /// `.symbolRenderingMode(_:)`.
     SymbolRenderingMode(Option<SymbolMode>),
     /// `.symbolVariableValueMode(_:)`.
