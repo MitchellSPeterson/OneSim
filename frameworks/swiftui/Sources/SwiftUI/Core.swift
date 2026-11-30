@@ -474,6 +474,9 @@ final class _Runtime {
         animSeen = animNow
         anchorScroll = anchorScrollNow   // a later button action (stack empty) can still scrollTo
         dirty = false
+        #if canImport(Combine) && !os(WASI)
+        asyncLifecycle.receivers.commit()
+        #endif
         for target in previousFocus.values.joined() where target.isFocused() {
             if !textFocus.values.joined().contains(where: { $0.matches(target) }) { target.blur() }
         }
