@@ -64,7 +64,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `ColorMatrix` | 15 | ⬜ | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) |  |
 | `ColorRenderingMode` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Cases are available. Canvas and drawingGroup use an 8-bit device-color backing. |
 | `ColorScheme` | 13 | ✅ |  |  |
-| `ColorSchemeContrast` | 13 | ⬜ |  |  |
+| `ColorSchemeContrast` | 13 | 🟠 |  | Host contrast is not supplied. |
 | `CommandGroup` | 14 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | Builds; iPhones show no menus |
 | `CommandGroupPlacement` | 14 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | Builds; iPhones show no menus |
 | `CommandMenu` | 14 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | Builds; iPhones show no menus |
@@ -75,7 +75,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `ContentMarginPlacement` | 17 | 🟠 | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) | Accepted. Does not change the insets |
 | `ContentMode` | 13 | ✅ |  |  |
 | `ContentShapeKinds` | 15 | ⬜ |  |  |
-| `ContentSizeCategory` | 13 | ⬜ |  | Deprecated |
+| `ContentSizeCategory` | 13 | 🟠 |  | Deprecated; maps to DynamicTypeSize. |
 | `ContentToolbarPlacement` | 18.4 | ⬜ |  |  |
 | `ContentTransition` | 16 | 🟠 | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) | `identity`, `interpolate`, `opacity`, `numericText`, `symbolEffect`; no per-glyph morphing |
 | `ContextMenu` | 13 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) | Deprecated. `contextMenu(_:)` |
@@ -130,7 +130,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `EmptyWidgetConfiguration` | 14 | ⬜ |  |  |
 | `EnabledTextSelectability` | 15 | ⬜ |  |  |
 | `EnvironmentValues` | 13 | 🟠 | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) | `colorScheme`, `dismiss`, `dynamicTypeSize`, size classes, `isEnabled`, `openURL`, `scenePhase`, `EnvironmentKey` subscripts, `contentTransition`, `contentTransitionAddsDrawingGroup` |
-| `EventModifiers` | 13 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `EventModifiers` | 13 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Spatial events currently report no modifiers |
 | `EveryMinuteTimelineSchedule` | 15 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `ExplicitTimelineSchedule` | 15 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `ExternalNonInteractiveAccessory` | 27 | ⬜ |  |  |
@@ -195,7 +195,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `LayoutSubview` | 16 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
 | `LayoutSubviews` | 16 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
 | `LazyState` | 17 | ⬜ |  |  |
-| `LegibilityWeight` | 13 | ⬜ |  |  |
+| `LegibilityWeight` | 13 | 🟠 |  | Host setting is not supplied. |
 | `LiftHoverEffect` | 18 | ⬜ |  |  |
 | `LimitedAvailabilityConfiguration` | 16.1 | ⬜ |  |  |
 | `LinearKeyframe` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
@@ -238,7 +238,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `PresentationBackgroundInteraction` | 16.4 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) |  |
 | `PresentationContentInteraction` | 16.4 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) |  |
 | `PresentationDetent` | 16 | ✅ |  |  |
-| `PresentationMode` | 13 | ⬜ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Deprecated |
+| `PresentationMode` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Deprecated; dismisses sheets and navigation presentations. |
 | `PresentationPlacement` | 13 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) | No effect in compact width |
 | `PresentationSizingContext` | 18 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) | Never consulted in compact width, as on iPhone |
 | `PresentationSizingRoot` | 18 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) | Never consulted in compact width, as on iPhone |
@@ -252,7 +252,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `PushTransition` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `RectangleCornerInsets` | 26 | ⬜ |  |  |
 | `RectangleCornerRadii` | 16 | ✅ | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) |  |
-| `RedactionReasons` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `RedactionReasons` | 14 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Readable and writable; redaction does not affect rendering. |
 | `ReferenceFileDocumentConfiguration` | 14 | ⬜ |  | Deprecated |
 | `RefreshAction` | 15 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Await `callAsFunction()` to run the scoped refresh handler in the native guest. |
 | `RenameAction` | 16 | ⬜ |  |  |
@@ -307,7 +307,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `SliderTickContentForEach` | 26 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) | Iterates random-access data or an integer range. |
 | `SlideTransition` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `SpacerSizing` | 26 | ⬜ |  |  |
-| `SpatialEventCollection` | 13 | ⬜ |  |  |
+| `SpatialEventCollection` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Touch locations and phases only; pointer identity follows point order |
 | `Spring` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `SpringKeyframe` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `SpringLoadingBehavior` | 17 | ⬜ |  |  |
@@ -319,7 +319,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `SymbolEffectTransition` | 17 | ⬜ |  |  |
 | `SymbolRenderingMode` | 15 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Palette is one foreground at full, 0.6, and 0.3 alpha. The fallback stays a mask |
 | `SymbolVariableValueMode` | 26 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | No variable value is sent |
-| `SymbolVariants` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `SymbolVariants` | 15 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Readable and writable; symbol variants do not affect rendering. |
 | `Tab` | 18 | 🟠 | [#44](https://github.com/MitchellSPeterson/OneSim/issues/44) | Title, symbol, value and badge. Search role and custom `TabContent` builders are unsupported. |
 | `TabBarMinimizeBehavior` | 26 | ⬜ |  |  |
 | `TabBarPlacement` | 18 | ⬜ |  |  |

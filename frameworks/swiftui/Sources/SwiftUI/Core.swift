@@ -265,7 +265,8 @@ final class _Runtime {
     var layers: [Node] = []          // alerts, dialogs, sheets, covers, bottom to top (a sheet reserves its slot before its content)
     var autoDismiss: (() -> Void)?   // runs after any Button in an alert's actions
     var dismissHook: (() -> Void)?   // `@Environment(\.dismiss)` inside a sheet
-    var dynamicType = DynamicTypeSize.large   // from SIMCORE_DYNAMIC_TYPE at launch; the env callback carries no live updates
+    var dynamicType = DynamicTypeSize.large
+    var displayScale: CGFloat = 1
     // onAppear/onDisappear: keys seen in this evaluation vs. the previous one (value = that key's onDisappear).
     var lifecycleNow: [String: (appear: () -> Void, disappear: () -> Void)] = [:]
     var lifecycleOrder: [String] = []
@@ -283,6 +284,7 @@ final class _Runtime {
     // Gestures (section L): registered by this evaluation by key; `gesturesOff` while a `GestureMask` excludes subviews.
     var gestures: [String: _GestureEntry] = [:]
     var gesturesOff = false
+    var enclosingGesture = false
     var touch: _TouchSession?   // the touch sequence in progress (spans evaluations)
     // Custom shapes (section N): laid-out sizes sent by the host via `layout` messages, keyed by node id.
     var visualEffectFrames: [String: CGRect] = [:]
@@ -610,6 +612,7 @@ func _onesimStart(_ render: @escaping () -> Node) -> Never {
         rt.safeTop = ins[0]; rt.safeBottom = ins[1]
     }
     if let d = env["SIMCORE_DYNAMIC_TYPE"], let s = DynamicTypeSize.allCases.first(where: { "\($0)" == d }) { rt.dynamicType = s }
+    if let scale = env["SIMCORE_SCALE"].flatMap(Double.init), scale.isFinite, scale > 0 { rt.displayScale = CGFloat(scale) }
     if let pb = env["SIMCORE_PASTEBOARD"] { rt.pasteboard = [pb] }
     if let t = env["SIMCORE_TIME"].flatMap(Double.init) { rt.baseEpoch = t } else { rt.baseEpoch = Date().timeIntervalSince1970 }
     rt.render = render
@@ -716,7 +719,12 @@ func _f64(_ v: Any?) -> Double {
 func _applyLayout(_ line: String) {
     guard let obj = _jsonObject(line), let type = obj["type"] as? String else { return }
     let rt = _Runtime.shared
-    if type == "layout" {
+    if type == "environment" {
+        let name = obj["dynamicTypeSize"] as? String ?? "large"
+        if let size = DynamicTypeSize.allCases.first(where: { "\($0)" == name }) { rt.dynamicType = size }
+        let scale = _f64(obj["displayScale"])
+        if scale.isFinite, scale > 0 { rt.displayScale = CGFloat(scale) }
+    } else if type == "layout" {
         guard let frames = obj["frames"] as? [String: Any] else { return }
         for (id, raw) in frames {
             guard let box = raw as? [Any], box.count == 4 else { continue }

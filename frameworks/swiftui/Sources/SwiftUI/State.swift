@@ -323,6 +323,14 @@ struct _LifecycleView<Content: View>: View, _Flattenable {
 }
 
 extension View {
+    func _settingEnvironment<V>(_ keyPath: WritableKeyPath<EnvironmentValues, V>, _ value: V) -> some View {
+        _CtxView(content: self) { rt in
+            var env = EnvironmentValues()
+            env[keyPath: keyPath] = value
+            rt.envObjects = env.values
+            rt.envLocal.formUnion(env.setKeys)
+        }
+    }
     public func environmentObject<O: ObservableObject>(_ object: O) -> some View {
         _CtxView(content: self) { $0.envObjects[ObjectIdentifier(O.self)] = object; $0.envLocal.insert(ObjectIdentifier(O.self)) }
     }
@@ -330,16 +338,43 @@ extension View {
         _CtxView(content: self) { $0.envObjects[ObjectIdentifier(T.self)] = object; $0.envLocal.insert(ObjectIdentifier(T.self)) }
     }
     public func environment<V>(_ keyPath: WritableKeyPath<EnvironmentValues, V>, _ value: V) -> some View {
-        _CtxView(content: self) { rt in
-            var env = EnvironmentValues()
-            env[keyPath: keyPath] = value
-            rt.envObjects = env.values
-            rt.envLocal.formUnion(env.setKeys)
-            rt.disabled = rt.disabled || !env.isEnabled   // a disabled ancestor wins, as with `.disabled`
-        }
+        _EnvironmentValueView(content: self, keyPath: keyPath, value: value)
     }
     public func onAppear(perform action: (() -> Void)? = nil) -> some View { _LifecycleView(content: self, onAppear: action, onDisappear: nil) }
     public func onDisappear(perform action: (() -> Void)? = nil) -> some View { _LifecycleView(content: self, onAppear: nil, onDisappear: action) }
+}
+
+struct _EnvironmentValueView<Content: View, Value>: View, _Flattenable {
+    typealias Body = Never
+    var body: Never { fatalError() }
+    let content: Content
+    let keyPath: WritableKeyPath<EnvironmentValues, Value>
+    let value: Value
+    func _children(_ path: String) -> [Node] {
+        var env = EnvironmentValues()
+        env[keyPath: keyPath] = value
+        let view = _CtxView(content: content) { rt in
+            rt.envObjects = env.values
+            rt.envLocal.formUnion(env.setKeys)
+            rt.disabled = rt.disabled || !env.isEnabled   // a disabled ancestor wins, as with `.disabled`
+            rt.layoutDirection = env.layoutDirection
+        }
+        let savedDirection = _Runtime.shared.layoutDirection
+        defer { _Runtime.shared.layoutDirection = savedDirection }
+        let key = keyPath as AnyKeyPath
+        var modifier: Node = [:]
+        if key == \EnvironmentValues.font { modifier["font"] = env.font?.json ?? ["style": "body"] as Node }
+        if key == \EnvironmentValues.lineLimit { modifier["lineLimit"] = env.lineLimit.map { ["max": $0] as Node } ?? NSNull() }
+        if key == \EnvironmentValues.multilineTextAlignment { modifier["multilineTextAlignment"] = env.multilineTextAlignment == .leading ? "leading" : env.multilineTextAlignment == .center ? "center" : "trailing" }
+        if key == \EnvironmentValues.truncationMode { modifier["truncationMode"] = env.truncationMode._wire }
+        if key == \EnvironmentValues.textCase { modifier["textCase"] = _orNull(env.textCase?._wire) }
+        if key == \EnvironmentValues.minimumScaleFactor { modifier["minimumScaleFactor"] = Double(env.minimumScaleFactor) }
+        if key == \EnvironmentValues.lineSpacing, env.lineSpacing.isFinite { modifier["lineSpacing"] = Double(env.lineSpacing) }
+        if key == \EnvironmentValues.imageScale { modifier["imageScale"] = env.imageScale == .small ? "small" : env.imageScale == .large ? "large" : "medium" }
+        if key == \EnvironmentValues.backgroundStyle, let style = env.backgroundStyle { modifier["backgroundPaint"] = style._json }
+        if modifier.isEmpty { return SwiftUI._children(view, path) }
+        return _modTargets(view, path).map { var n = $0; n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [modifier]; return n }
+    }
 }
 
 struct _ChangeView<Content: View, V: Equatable>: View, _Flattenable {
@@ -379,13 +414,16 @@ struct _TapView<Content: View>: View, _Primitive {
         // A `GestureMask` without `.subviews` turns this off like any other gesture.
         if rt.gesturesOff { return _eval(content, path) }
         if count > 1 {
+            let enclosing = rt.enclosingGesture
+            rt.enclosingGesture = true
             let node = _eval(content, path)
+            rt.enclosingGesture = enclosing
             guard !rt.disabled else { return node }
             let g = TapGesture(count: count).onEnded(action)
             return _attachGesture([node], path, .normal) { g._recognizer($0) }[0]
         }
         let inner = _eval(content, path + "/0")
-        if let mods = inner["modifiers"] as? [Node], mods.contains(where: { $0["gesture"] != nil }) {
+        if rt.enclosingGesture || ((inner["modifiers"] as? [Node])?.contains(where: { $0["gesture"] != nil }) ?? false) {
             guard !rt.disabled else { return inner }
             let g = TapGesture(count: 1).onEnded(action)
             return _attachGesture([inner], path, .normal) { g._recognizer($0) }[0]

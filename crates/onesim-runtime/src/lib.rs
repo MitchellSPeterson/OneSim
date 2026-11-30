@@ -131,6 +131,10 @@ fn handle_line(line: &str) -> bool {
             }
         }
         Some("environment") => {
+            if let Some(cb) = STATE.with(|s| s.borrow().on_layout) {
+                let owned = CString::new(line).unwrap_or_default();
+                unsafe { cb(ctx as *mut c_void, owned.as_ptr()) };
+            }
             let appearance = CString::new(v["appearance"].as_str().unwrap_or("light")).unwrap_or_default();
             let (w, h) = (v["viewport"]["width"].as_f64().unwrap_or(0.0), v["viewport"]["height"].as_f64().unwrap_or(0.0));
             if let Some(cb) = on_env {
@@ -443,6 +447,18 @@ mod tests {
 
     unsafe extern "C" fn on_layout(_: *mut c_void, line: *const c_char) {
         SEEN.with(|s| s.borrow_mut().push(format!("l{}", CStr::from_ptr(line).to_str().unwrap())))
+    }
+
+    #[test]
+    fn environment_reaches_layout_before_environment_callback() {
+        setup();
+        simcore_runtime_set_layout_callback(Some(on_layout));
+        assert!(handle_line(r#"{"type":"environment","appearance":"dark","viewport":{"width":1,"height":2},"dynamicTypeSize":"accessibility5"}"#));
+        SEEN.with(|s| {
+            let seen = s.borrow();
+            assert!(seen[0].contains("accessibility5"));
+            assert_eq!(seen[1], "edark1x2");
+        });
     }
 
     #[test]

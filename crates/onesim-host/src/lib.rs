@@ -310,6 +310,7 @@ impl Host {
             let m = HostMessage::Environment {
                 appearance: s.appearance,
                 viewport: s.viewport,
+                display_scale: s.is_swiftui().then_some(s.scale),
                 dynamic_type_size: (s.dynamic_type != DynamicTypeSize::Large).then_some(s.dynamic_type),
             };
             s.send_and_wait_tree(&m)?;

@@ -94,7 +94,7 @@ pub struct Offset {
 
 /// `.gesture` / `.simultaneousGesture` / `.highPriorityGesture` (section L). `key` names the view's gestures in
 /// touch messages; `pans` is true when any of them follows a moving finger (drag, magnify, rotate), so a
-/// scroller under it does not take the touch.
+/// scroller under it does not take the touch. Gesture recognition and priority arbitration remain in the guest.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GestureMod {
     pub key: String,
@@ -326,6 +326,8 @@ pub enum Modifier {
     AllowsTightening(bool),
     /// `.minimumScaleFactor(_:)`.
     MinimumScaleFactor(f64),
+    /// Additional spacing between text lines, in points.
+    LineSpacing(f64),
     /// `.symbolRenderingMode(_:)`.
     SymbolRenderingMode(Option<SymbolMode>),
     /// `.symbolVariableValueMode(_:)`.

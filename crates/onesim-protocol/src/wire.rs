@@ -455,6 +455,8 @@ pub enum HostMessage {
     Environment {
         appearance: Appearance,
         viewport: Viewport,
+        #[serde(default, rename = "displayScale", skip_serializing_if = "Option::is_none")]
+        display_scale: Option<f64>,
         /// Omitted at the default size (`large`).
         #[serde(default, rename = "dynamicTypeSize", skip_serializing_if = "Option::is_none")]
         dynamic_type_size: Option<DynamicTypeSize>,
@@ -611,6 +613,7 @@ mod tests {
         let h = HostMessage::Environment {
             appearance: Appearance::Dark,
             viewport: Viewport { width: 393.0, height: 852.0 },
+            display_scale: None,
             dynamic_type_size: None,
         };
         assert_eq!(

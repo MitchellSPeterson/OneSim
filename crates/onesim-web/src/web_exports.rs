@@ -174,13 +174,18 @@ pub extern "C" fn simcore_web_set_viewport(width: f64, height: f64) -> i32 {
     push_environment()
 }
 
-/// Re-render at another device pixel scale (e.g. the window resized); no guest call.
+/// Re-render at another device pixel scale and update SwiftUI's display scale environment.
 #[no_mangle]
 pub extern "C" fn simcore_web_set_scale(scale: f64) {
     with(|s| {
         s.scale = scale.clamp(1.0, 4.0);
         update_scene(s);
     });
+    #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
+    if with(|s| s.on_env.is_some()) {
+        push_environment();
+        return;
+    }
     send_layout();
 }
 

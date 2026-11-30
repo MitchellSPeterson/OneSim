@@ -35,6 +35,30 @@ mod tests {
         HITS.with(|h| h.borrow_mut().push(id));
     }
 
+    thread_local!(static ENV_LINES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) });
+    unsafe extern "C" fn on_env(_: *mut c_void, _: *const c_char, _: f64, _: f64) {}
+    unsafe extern "C" fn on_layout(_: *mut c_void, line: *const c_char) {
+        ENV_LINES.with(|lines| lines.borrow_mut().push(std::ffi::CStr::from_ptr(line).to_string_lossy().into_owned()));
+    }
+
+    #[test]
+    fn display_scale_and_dynamic_type_updates_reach_guest() {
+        ENV_LINES.with(|lines| lines.borrow_mut().clear());
+        simcore_runtime_set_callbacks(std::ptr::null_mut(), None, Some(on_env));
+        simcore_runtime_set_layout_callback(Some(on_layout));
+        assert_eq!(simcore_web_set_dynamic_type(11), 0);
+        assert_eq!(simcore_web_set_dark(1), 0);
+        assert_eq!(simcore_web_set_dynamic_type(3), 0);
+        simcore_web_set_scale(2.0);
+        ENV_LINES.with(|lines| {
+            let updates: Vec<_> = lines.borrow().iter().map(|line| {
+                let value: serde_json::Value = serde_json::from_str(line).unwrap();
+                (value["dynamicTypeSize"].as_str().unwrap().to_owned(), value["displayScale"].as_f64().unwrap())
+            }).collect();
+            assert_eq!(updates, [("accessibility5".into(), 3.0), ("accessibility5".into(), 3.0), ("large".into(), 3.0), ("large".into(), 2.0)]);
+        });
+    }
+
     #[test]
     fn submit_renders_and_click_dispatches() {
         simcore_runtime_set_callbacks(std::ptr::null_mut(), Some(on_action), None);

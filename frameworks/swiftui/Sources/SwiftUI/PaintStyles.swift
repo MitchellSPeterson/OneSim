@@ -141,7 +141,7 @@ extension View {
         _modified {
             let paint: Node = style._json.isEmpty ? ["style": "foreground"] : style._json
             return ["backgroundPaint": paint]
-        }
+        }._settingEnvironment(\.backgroundStyle, AnyShapeStyle(style))
     }
 
     public func tint(_ tint: Color?) -> some View {

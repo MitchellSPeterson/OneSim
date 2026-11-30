@@ -381,6 +381,7 @@ impl Ctx<'_> {
             Modifier::TextCase(c) => self.mods(v, rest, p, Env { case_fold: c.map(case_code).unwrap_or(0), ..env }),
             Modifier::AllowsTightening(on) => self.mods(v, rest, p, Env { tighten: *on, ..env }),
             Modifier::MinimumScaleFactor(k) => self.mods(v, rest, p, Env { min_scale: (*k as f32).clamp(0.01, 1.0), ..env }),
+            Modifier::LineSpacing(spacing) => self.mods(v, rest, p, Env { line_spacing: *spacing as f32, ..env }),
             Modifier::SymbolRenderingMode(m) => self.mods(v, rest, p, Env { sym_mode: m.map(symbol_mode_code).unwrap_or(0), ..env }),
             Modifier::SymbolVariableValueMode(m) => self.mods(v, rest, p, Env { sym_var: m.map(|v| if v == onesim_protocol::SymbolVariable::Draw { 2 } else { 1 }).unwrap_or(0), ..env }),
             Modifier::SymbolColorRenderingMode(m) => self.mods(v, rest, p, Env { sym_grad: m == &Some(onesim_protocol::SymbolColorMode::Gradient), ..env }),
@@ -438,6 +439,11 @@ impl Ctx<'_> {
                     spec.digits = big.digits;
                     spec.design = big.design;
                     spec.width = big.width;
+                }
+                let pitch = spec.pitch + env.line_spacing;
+                if pitch.is_finite() {
+                    // cosmic-text requires a positive line height, even when adjacent lines overlap.
+                    spec.pitch = pitch.max(f32::EPSILON);
                 }
                 let mut l = self.text_lay_runs(&v.id, text, spec, fg, wrap, spans);
                 if let Some(n) = l.node.as_mut() {

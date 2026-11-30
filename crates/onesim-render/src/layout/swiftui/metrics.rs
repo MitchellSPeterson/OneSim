@@ -392,6 +392,7 @@ pub(super) struct Env {
     pub(super) case_fold: u8,
     pub(super) tighten: bool,
     pub(super) min_scale: f32,
+    pub(super) line_spacing: f32,
     pub(super) max_lines: Option<usize>,
     pub(super) reserve_lines: Option<usize>,
     /// 0 monochrome, 1 hierarchical, 2 palette, 3 multicolor.
@@ -801,6 +802,7 @@ impl Env {
             case_fold: 0,
             tighten: false,
             min_scale: 1.0,
+            line_spacing: 0.0,
             max_lines: None,
             reserve_lines: None,
             sym_mode: 0,
