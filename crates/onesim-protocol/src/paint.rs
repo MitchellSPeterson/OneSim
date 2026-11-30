@@ -215,4 +215,3 @@ pub enum VisualOp {
         opaque: bool,
     },
 }
-

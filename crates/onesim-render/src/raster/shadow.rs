@@ -1,6 +1,6 @@
 use super::vector::rrect;
-use crate::scene::Shadow;
 use crate::lookup::{impl_lookup, Lookup};
+use crate::scene::Shadow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::Hash;
