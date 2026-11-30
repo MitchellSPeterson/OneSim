@@ -69,6 +69,46 @@ public struct GestureMask: OptionSet {
     public static let all = GestureMask(rawValue: 3)
 }
 
+public struct EventModifiers: OptionSet, Hashable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+    public static let capsLock = EventModifiers(rawValue: 1 << 0)
+    public static let shift = EventModifiers(rawValue: 1 << 1)
+    public static let control = EventModifiers(rawValue: 1 << 2)
+    public static let option = EventModifiers(rawValue: 1 << 3)
+    public static let command = EventModifiers(rawValue: 1 << 4)
+    public static let numericPad = EventModifiers(rawValue: 1 << 5)
+    public static let function = EventModifiers(rawValue: 1 << 6)
+    public static let all: EventModifiers = [.capsLock, .shift, .control, .option, .command, .numericPad]
+}
+
+public struct SpatialEventCollection: Collection, Equatable {
+    public struct Event: Identifiable, Hashable {
+        public struct ID: Hashable { fileprivate let sequence: UInt64; fileprivate let index: Int }
+        public enum Kind: Hashable { case touch, pencil, pointer }
+        public enum Phase: Hashable { case active, ended, cancelled }
+        public struct InputDevicePose: Hashable { public var altitude: Angle; public var azimuth: Angle }
+        public var id: ID
+        public var timestamp: TimeInterval
+        public var kind: Kind
+        public var location: CGPoint
+        public var phase: Phase
+        public var modifierKeys: EventModifiers
+        public var inputDevicePose: InputDevicePose?
+        public func hash(into hasher: inout Hasher) {
+            hasher.combine(id); hasher.combine(timestamp); hasher.combine(kind)
+            hasher.combine(location.x); hasher.combine(location.y); hasher.combine(phase)
+            hasher.combine(modifierKeys); hasher.combine(inputDevicePose)
+        }
+    }
+    fileprivate var events: [Event]
+    public var startIndex: Int { events.startIndex }
+    public var endIndex: Int { events.endIndex }
+    public subscript(position: Int) -> Event { events[position] }
+    public subscript(index: Event.ID) -> Event? { events.first { $0.id == index } }
+    public func index(after i: Int) -> Int { events.index(after: i) }
+}
+
 // `Transaction` is defined in Animation.swift.
 
 // MARK: - Gesture
@@ -123,6 +163,8 @@ enum _Status { case possible, tentative, active, ended, failed }
 protocol _Recognizing: AnyObject {
     var status: _Status { get }
     var pans: Bool { get }
+    var waitingForTap: Bool { get }
+    var tapCount: Int? { get }
     func feed(_ t: _Touch, _ q: _Queue)
     func cancel(_ q: _Queue)
 }
@@ -138,6 +180,8 @@ public class _GestureRecognizer<Value>: _Recognizing {
     var endedNow = false, failedNow = false
     /// Follows a moving finger (a scroller under it must not take the touch).
     var pans: Bool { false }
+    var waitingForTap: Bool { false }
+    var tapCount: Int? { nil }
 
     init() {}
 
@@ -179,19 +223,25 @@ var _tapMemory: [String: (count: Int, time: Double, at: CGPoint)] = [:]
 final class _TapR<V>: _GestureRecognizer<V> {
     let id: String, count: Int, space: CoordinateSpace, make: (CGPoint) -> V
     var start = CGPoint()
+    var waiting = false
+    override var waitingForTap: Bool { waiting }
+    override var tapCount: Int? { count }
     init(_ id: String, count: Int, space: CoordinateSpace, make: @escaping (CGPoint) -> V) {
         self.id = id; self.count = max(1, count); self.space = space; self.make = make
     }
+    private func failTap() { _tapMemory[id] = nil; waiting = false; fail() }
+    override func _cancel(_ q: _Queue) { _tapMemory[id] = nil; waiting = false }
     override func _feed(_ t: _Touch, _ q: _Queue) {
-        guard let p = t.points.first else { return fail() }
+        guard let p = t.points.first else { return failTap() }
         switch t.phase {
         case .start:
+            waiting = false
             start = p
-            if t.points.count > 1 { fail() }
+            if t.points.count > 1 { failTap() }
         case .move:
-            if t.points.count > 1 || _distance(p, start) >= _tapSlop { fail() }
+            if t.points.count > 1 || _distance(p, start) >= _tapSlop { failTap() }
         case .end:
-            if _distance(p, start) >= _tapSlop { return fail() }
+            if t.points.count > 1 || _distance(p, start) >= _tapSlop { return failTap() }
             let prev = _tapMemory[id]
             let n = prev.map { t.time - $0.time <= _multiTapInterval && _distance($0.at, p) < 45 ? $0.count + 1 : 1 } ?? 1
             if n >= count {
@@ -200,9 +250,9 @@ final class _TapR<V>: _GestureRecognizer<V> {
                 status = .ended
             } else {
                 _tapMemory[id] = (n, t.time, p)
-                fail()
+                waiting = true
             }
-        case .cancel: fail()
+        case .cancel: failTap()
         }
     }
 }
@@ -264,10 +314,34 @@ final class _DragR: _GestureRecognizer<DragGesture.Value> {
             let dt = CGFloat((time - a.0) / 1000)
             v = CGSize(width: (p.x - a.1.x) / dt, height: (p.y - a.1.y) / dt)
         }
-        // ponytail: where a flick would carry on to, as 0.25 s of the release velocity (not UIKit's deceleration curve).
-        let pe = CGPoint(x: p.x + v.width / 4, y: p.y + v.height / 4)
+        // UIKit's normal deceleration rate is 0.998 per millisecond.
+        let projection: CGFloat = 0.998 / (1 - 0.998) / 1000
+        let pe = CGPoint(x: p.x + v.width * projection, y: p.y + v.height * projection)
         value = DragGesture.Value(time: _date(time), location: p, startLocation: start, velocity: v, predictedEndLocation: pe)
         changed = true
+    }
+}
+
+var _spatialSequence: UInt64 = 0
+final class _SpatialEventR: _GestureRecognizer<SpatialEventCollection> {
+    let space: CoordinateSpace
+    let sequence: UInt64
+    override var pans: Bool { true }
+    init(_ space: CoordinateSpace) {
+        self.space = space
+        _spatialSequence &+= 1
+        sequence = _spatialSequence
+    }
+    override func _feed(_ t: _Touch, _ q: _Queue) {
+        guard !t.points.isEmpty else { return fail() }
+        let phase: SpatialEventCollection.Event.Phase = t.phase == .end ? .ended : .active
+        if t.phase == .cancel { return fail() }
+        value = SpatialEventCollection(events: t.points.enumerated().map { i, p in
+            .init(id: .init(sequence: sequence, index: i), timestamp: t.time / 1000, kind: .touch,
+                  location: t.local(p, space), phase: phase, modifierKeys: [], inputDevicePose: nil)
+        })
+        status = t.phase == .end ? .ended : .active
+        changed = t.phase != .end
     }
 }
 
@@ -335,6 +409,8 @@ class _WrapR<V, W>: _GestureRecognizer<W> {
     let inner: _GestureRecognizer<V>
     let f: (V) -> W
     override var pans: Bool { inner.pans }
+    override var waitingForTap: Bool { inner.waitingForTap }
+    override var tapCount: Int? { inner.tapCount }
     init(_ inner: _GestureRecognizer<V>, _ f: @escaping (V) -> W) { self.inner = inner; self.f = f }
     override func _feed(_ t: _Touch, _ q: _Queue) {
         inner.feed(t, q)
@@ -463,7 +539,10 @@ final class _SequenceR<A: Gesture, B: Gesture>: _GestureRecognizer<SequenceGestu
 final class _ExclusiveR<A: Gesture, B: Gesture>: _GestureRecognizer<ExclusiveGesture<A, B>.Value> {
     let a: _GestureRecognizer<A.Value>, b: _GestureRecognizer<B.Value>
     var chosen: Int?
+    var pendingSecond: [() -> Void] = []
+    var pendingSecondResets: [() -> Void] = []
     override var pans: Bool { a.pans || b.pans }
+    override var waitingForTap: Bool { chosen == nil && a.waitingForTap }
     init(_ a: _GestureRecognizer<A.Value>, _ b: _GestureRecognizer<B.Value>) { self.a = a; self.b = b }
     override func _feed(_ t: _Touch, _ q: _Queue) {
         // Each branch queues apart, so a branch that loses on this very event drops its callbacks (resets still run).
@@ -471,13 +550,25 @@ final class _ExclusiveR<A: Gesture, B: Gesture>: _GestureRecognizer<ExclusiveGes
         if chosen != 0 { b.feed(t, qb) }
         if chosen != 1 { a.feed(t, qa) }
         if chosen == nil {
-            // The first has priority: it wins once it commits; the second wins when it commits first, or the first fails.
+            // The second may act only after the first has failed.
             if a.status == .active || a.status == .ended { chosen = 0; b.cancel(qb) }
-            else if b.status == .active || b.status == .ended || a.status == .failed { chosen = 1; a.cancel(qa) }
+            else if a.status == .failed { chosen = 1 }
         }
         if chosen != 1 { q.actions += qa.actions }
-        if chosen != 0 { q.actions += qb.actions }
-        q.resets += qa.resets + qb.resets
+        if chosen == 1 {
+            q.actions += pendingSecond + qb.actions
+            q.resets += pendingSecondResets + qb.resets
+            pendingSecond.removeAll()
+            pendingSecondResets.removeAll()
+        } else if chosen == nil {
+            pendingSecond += qb.actions
+            pendingSecondResets += qb.resets
+        } else {
+            pendingSecond.removeAll()
+            pendingSecondResets.removeAll()
+            q.resets += qb.resets
+        }
+        q.resets += qa.resets
         switch chosen {
         case 0: status = a.status; if let v = a.value { value = .first(v) }; changed = a.changed
         case 1: status = b.status; if let v = b.value { value = .second(v) }; changed = b.changed
@@ -488,6 +579,14 @@ final class _ExclusiveR<A: Gesture, B: Gesture>: _GestureRecognizer<ExclusiveGes
 }
 
 // MARK: - Primitive gestures
+
+public struct SpatialEventGesture: Gesture {
+    public typealias Value = SpatialEventCollection
+    public typealias Body = Never
+    public let coordinateSpace: CoordinateSpace
+    public init(coordinateSpace: CoordinateSpace = .local) { self.coordinateSpace = coordinateSpace }
+    public func _recognizer(_ id: String) -> _GestureRecognizer<Value> { _SpatialEventR(coordinateSpace) }
+}
 
 public struct TapGesture: Gesture {
     public typealias Value = Void
@@ -777,9 +876,12 @@ struct _GestureView<Content: View, G: Gesture>: View, _Flattenable {
     func _children(_ path: String) -> [Node] {
         let rt = _Runtime.shared
         let off = rt.gesturesOff
+        let enclosing = rt.enclosingGesture
+        if mask.contains(.gesture) { rt.enclosingGesture = true }
         if !mask.contains(.subviews) { rt.gesturesOff = true }
         let nodes = _modTargets(content, path)
         rt.gesturesOff = off
+        rt.enclosingGesture = enclosing
         guard !off && !rt.disabled && mask.contains(.gesture) else { return nodes }
         let g = gesture
         return _attachGesture(nodes, path, kind) { g._recognizer($0) }
@@ -826,28 +928,58 @@ final class _TouchSession {
     var candidates: [Candidate] = []
     /// Index into `candidates` of the exclusive gesture that won.
     var winner: Int?
+    var pending: [Int: [() -> Void]] = [:]
+    var pendingResets: [Int: [() -> Void]] = [:]
+    var deadline: Double?
+    var lastPoints: [CGPoint] = []
+    var lastTargets: [(String, CGPoint, CGSize)] = []
+    var generation = 0
 
     /// Exclusive candidates in priority order: high-priority gestures outermost first, then the rest innermost first.
     var exclusive: [Int] {
         let i = candidates.indices
-        return i.filter { candidates[$0].kind == .high }.reversed() + i.filter { candidates[$0].kind == .normal }
+        let high = Array(i.filter { candidates[$0].kind == .high }.reversed())
+        var normal = i.filter { candidates[$0].kind == .normal }
+        let taps = normal.filter { candidates[$0].r.tapCount != nil }.sorted { candidates[$0].r.tapCount! > candidates[$1].r.tapCount! }
+        var tapIndex = 0
+        for index in normal.indices where candidates[normal[index]].r.tapCount != nil {
+            normal[index] = taps[tapIndex]; tapIndex += 1
+        }
+        return high + normal
     }
 }
 
 func _decided(_ s: _Status) -> Bool { s == .active || s == .ended }
 
 /// One host touch event (section L): `targets` are (key, frame) innermost first.
-func _handleTouch(_ phase: _Touch.Phase, _ time: Double, _ points: [CGPoint], _ targets: [(String, CGPoint, CGSize)]) {
+func _handleTouch(_ phase: _Touch.Phase, _ time: Double, _ points: [CGPoint], _ targets: [(String, CGPoint, CGSize)], timeout: Bool = false, submit: Bool = true) {
     let rt = _Runtime.shared
     if phase == .start {
-        let s = _TouchSession()
-        for (key, _, _) in targets {
-            if let e = rt.gestures[key] { s.candidates.append(.init(kind: e.kind, key: key, r: e.make(key))) }
+        if let old = rt.touch, let deadline = old.deadline {
+            let same = targets.map { $0.0 } == old.lastTargets.map { $0.0 }
+                && time <= deadline && points.first != nil && old.lastPoints.first != nil
+                && _distance(points[0], old.lastPoints[0]) < 45
+            if !same { _handleTouch(.cancel, time, old.lastPoints, old.lastTargets, timeout: true, submit: false) }
+            else { old.deadline = nil; old.generation += 1 }
         }
-        rt.touch = s
+        if rt.touch == nil {
+            let s = _TouchSession()
+            for (key, _, _) in targets {
+                if let e = rt.gestures[key] { s.candidates.append(.init(kind: e.kind, key: key, r: e.make(key))) }
+            }
+            rt.touch = s
+        }
     }
     // Every touch event answers with a tree, so the host (and tests) can wait for exactly one.
     guard let s = rt.touch else { return rt.submitTree() }
+    if phase == .cancel && !timeout {
+        let q = _Queue()
+        for c in s.candidates { c.r.cancel(q) }
+        _pool { q.resets.forEach { $0() } }
+        rt.touch = nil
+        if submit { rt.submitTree() }
+        return
+    }
     let frames = Dictionary(targets.map { ($0.0, ($0.1, $0.2)) }, uniquingKeysWith: { a, _ in a })
     let queues = s.candidates.map { c -> _Queue in
         let q = _Queue()
@@ -860,24 +992,50 @@ func _handleTouch(_ phase: _Touch.Phase, _ time: Double, _ points: [CGPoint], _ 
     if s.winner == nil {
         // The first exclusive gesture to commit wins (higher priority first when several commit on one event); the
         // others are cancelled. Until then, undecided gestures show their progress (a long press's pressing state).
-        s.winner = order.first { _decided(s.candidates[$0].r.status) }
+        if let first = order.first(where: { _decided(s.candidates[$0].r.status) }),
+           let position = order.firstIndex(of: first),
+           !order[..<position].contains(where: { (s.candidates[$0].kind == .high || (s.candidates[$0].r.tapCount ?? 0) > 1) && s.candidates[$0].r.status != .failed }) {
+            s.winner = first
+        }
         if let w = s.winner {
             for i in order where i != w { s.candidates[i].r.cancel(queues[i]) }
         } else {
-            run.formUnion(order.filter { s.candidates[$0].r.status != .failed })
+            for (position, i) in order.enumerated() where s.candidates[i].r.status != .failed {
+                if order[..<position].contains(where: { (s.candidates[$0].kind == .high || (s.candidates[$0].r.tapCount ?? 0) > 1) && s.candidates[$0].r.status != .failed }) {
+                    s.pending[i, default: []] += queues[i].actions
+                    s.pendingResets[i, default: []] += queues[i].resets
+                    queues[i].resets.removeAll()
+                } else {
+                    run.insert(i)
+                }
+            }
         }
     }
-    if let w = s.winner { run.insert(w) }
+    if let w = s.winner {
+        queues[w].actions.insert(contentsOf: s.pending[w] ?? [], at: 0)
+        queues[w].resets.insert(contentsOf: s.pendingResets[w] ?? [], at: 0)
+        s.pending.removeAll()
+        s.pendingResets.removeAll()
+        run.insert(w)
+    }
     _pool {
         for i in s.candidates.indices where run.contains(i) { queues[i].actions.forEach { $0() } }
         for q in queues { q.resets.forEach { $0() } }
     }
-    if phase == .end || phase == .cancel {
+    if phase == .end && s.winner == nil && s.candidates.contains(where: { $0.r.waitingForTap }) {
+        s.deadline = time + _multiTapInterval
+        s.lastPoints = points; s.lastTargets = targets; s.generation += 1
+        let generation = s.generation
+        rt.completions.append((dueMs: rt.clockMs + _multiTapInterval, fn: { [weak s] in
+            guard let s = s, rt.touch === s, s.generation == generation else { return }
+            _handleTouch(.cancel, time + _multiTapInterval, s.lastPoints, s.lastTargets, timeout: true, submit: false)
+        }))
+    } else if phase == .end || phase == .cancel {
         // Anything still undecided lost with the touch.
         let tail = _Queue()
         for c in s.candidates { c.r.cancel(tail) }
         _pool { tail.resets.forEach { $0() } }
         rt.touch = nil
     }
-    rt.submitTree()
+    if submit { rt.submitTree() }
 }

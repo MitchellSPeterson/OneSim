@@ -283,6 +283,7 @@ final class _Runtime {
     // Gestures (section L): registered by this evaluation by key; `gesturesOff` while a `GestureMask` excludes subviews.
     var gestures: [String: _GestureEntry] = [:]
     var gesturesOff = false
+    var enclosingGesture = false
     var touch: _TouchSession?   // the touch sequence in progress (spans evaluations)
     // Custom shapes (section N): laid-out sizes sent by the host via `layout` messages, keyed by node id.
     var visualEffectFrames: [String: CGRect] = [:]

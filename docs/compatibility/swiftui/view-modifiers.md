@@ -162,7 +162,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.fullScreenCover` | 14 | ✅ |  | Settled states only (no animation) |
 | `.gaugeStyle` | 16 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
 | `.geometryGroup` | 17 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
-| `.gesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | A gesture never waits for a higher-priority one to fail (a double tap also fires a single tap on the same view) |
+| `.gesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Competing multi-taps use a fixed 350 ms interval |
 | `.glassEffect` | 26 | 🟠 | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) | `interactive` has no visual effect |
 | `.glassEffectID` | 26 | ⬜ | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) |  |
 | `.glassEffectTransition` | 26 | ⬜ |  |  |
@@ -178,7 +178,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.headerProminence` | 15 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
 | `.help` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
 | `.hidden` | 13 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
-| `.highPriorityGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Wins only once it commits; it never holds back a gesture that commits first |
+| `.highPriorityGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Competing multi-taps use a fixed 350 ms interval |
 | `.hoverEffect` | 13.4 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
 | `.hoverEffectDisabled` | 17 | ⬜ |  |  |
 | `.hueRotation` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Uses a device-space color matrix. |
@@ -277,7 +277,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.onScrollTargetVisibilityChange` | 18 | ⬜ |  |  |
 | `.onScrollVisibilityChange` | 18 | ⬜ |  |  |
 | `.onSubmit` | 15 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Return-key actions for text controls and text search. |
-| `.onTapGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | `count: 1` is a plain button node (button accessibility); a double tap does not hold back a single tap on the same view |
+| `.onTapGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Standalone `count: 1` is a plain button node (button accessibility); competing multi-taps use a fixed 350 ms interval |
 | `.opacity` | 13 | ✅ |  |  |
 | `.overlay` | 13 | ✅ |  |  |
 | `.overlayArrangementEdge` | 13 | ⬜ |  |  |
