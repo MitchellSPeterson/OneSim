@@ -223,6 +223,31 @@ impl Host {
         Ok(())
     }
 
+    /// Continue a simulated `NSUserActivity` in a SwiftUI session.
+    pub fn continue_user_activity(
+        &mut self, id: &str, activity_type: String, attributes: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(), ApiError> {
+        if activity_type.is_empty() {
+            return Err(err(ErrorCode::BadRequest, "activityType must not be empty"));
+        }
+        let s = self.get(id)?;
+        if !s.is_swiftui() {
+            return Err(err(ErrorCode::Unsupported, "activities require a SwiftUI session"));
+        }
+        s.require_running()?;
+        let foreground = s.scene_phase != ScenePhase::Active;
+        if s.scene_phase == ScenePhase::Background {
+            self.set_scene_phase(id, ScenePhase::Inactive)?;
+        }
+        let s = self.get(id)?;
+        s.send_and_wait_tree(&HostMessage::ContinueUserActivity { activity_type, attributes })?;
+        s.invalidate_scene();
+        if foreground {
+            self.set_scene_phase(id, ScenePhase::Active)?;
+        }
+        Ok(())
+    }
+
     /// The session's event log (v2 API).
     pub fn events(&mut self, id: &str) -> Result<Arc<EventLog>, ApiError> {
         Ok(self.get(id)?.log())
@@ -362,7 +387,9 @@ impl Host {
         for note in &scene.notes {
             s.report_once("host", note.clone());
         }
-        let scene = if s.is_rn() {
+        let scene = if s.is_rn() || scene.nodes.iter().any(|n| {
+            n.kind == "refresh" && matches!(n.glyph, Some((onesim_render::Glyph::SpinnerLarge { spins: true, .. }, _)))
+        }) {
             s.cache_live_scene(gen, version, scene)
         } else {
             let scene = Arc::new(scene);

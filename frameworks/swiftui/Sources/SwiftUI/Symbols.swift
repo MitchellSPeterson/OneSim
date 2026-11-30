@@ -1,7 +1,6 @@
 #if !os(WASI)
 import Foundation
 import Darwin
-internal import OneSimBridge
 #endif
 
 // SF Symbols: the guest only names the symbol; the host rasterizes it (docs/protocol.md section E).
@@ -182,63 +181,20 @@ enum _ImgState { case loading, failed, ready(String, Int, Int) }
 
 enum _ImgCache { static var items: [String: _ImgState] = [:] }
 
-/// HTTP completions arrive on a URLSession queue. The guest runtime blocks in `poll` and never
-/// drains Dispatch, so a finished load writes one byte and the runtime invokes `_drainImageWake` on its thread.
-private final class _ImgBox {
-    let lock = NSLock()
-    var pending: [(String, _ImgState)] = []
-    /// Completions of other async work (transfer conversions) to run on the guest thread.
-    var work: [() -> Void] = []
-}
-private let _imgBox = _ImgBox()
-private var _imgWrite: Int32 = -1
-
-func _installImageWake() {
-    var fds = [Int32](repeating: 0, count: 2)
-    guard pipe(&fds) == 0 else { return }
-    let flags = fcntl(fds[1], F_GETFL)
-    if flags >= 0 { _ = fcntl(fds[1], F_SETFL, flags | O_NONBLOCK) }
-    _imgWrite = fds[1]
-    simcore_runtime_set_wake(fds[0]) { _ in _drainImageWake() }
-}
-
 func _enqueueImage(_ key: String, _ state: _ImgState) {
-    _imgBox.lock.lock()
-    _imgBox.pending.append((key, state))
-    _imgBox.lock.unlock()
-    guard _imgWrite >= 0 else { return }
-    var byte: UInt8 = 1
-    _ = write(_imgWrite, &byte, 1)
+    _onGuestThread {
+        _ImgCache.items[key] = state
+        _Runtime.shared.markDirty()
+    }
 }
 
-/// Runs `f` on the guest thread at its next wake, then sends a tree if it changed anything.
+/// Runs an async completion on the guest thread and submits any resulting state changes.
 func _onGuestThread(_ f: @escaping () -> Void) {
-    _imgBox.lock.lock()
-    _imgBox.work.append(f)
-    _imgBox.lock.unlock()
-    _wakeGuest()
-}
-
-/// Wakes the guest thread (it then drains its main run loop and pending work).
-func _wakeGuest() {
-    guard _imgWrite >= 0 else { return }
-    var byte: UInt8 = 1
-    _ = write(_imgWrite, &byte, 1)
-}
-
-func _drainImageWake() {
-    _imgBox.lock.lock()
-    let items = _imgBox.pending, work = _imgBox.work
-    _imgBox.pending.removeAll(keepingCapacity: true)
-    _imgBox.work.removeAll()
-    _imgBox.lock.unlock()
-    for (key, state) in items { _ImgCache.items[key] = state }
-    let rt = _Runtime.shared
-    // Main-actor jobs (an async transfer closure hopping to the main actor) wait on the main queue, which the
-    // runtime's poll loop never drains on its own: run it once per wake.
-    _ = RunLoop.main.run(mode: .default, before: .distantPast)
-    if !work.isEmpty { _pool { for f in work { f() } } }
-    if !items.isEmpty || rt.dirty { rt.submitTree() }
+    DispatchQueue.main.async {
+        _pool(f)
+        let rt = _Runtime.shared
+        if rt.dirty { rt.submitTree() }
+    }
 }
 
 /// PNG or JPEG pixel size. Nil if the bytes are neither.

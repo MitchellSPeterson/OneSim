@@ -1,5 +1,15 @@
 use super::*;
 
+const REFRESH_HEIGHT: f64 = 181.0 / 3.0;
+const REFRESH_SPINNER: f64 = 28.0;
+
+fn scroll_refresh(v: &ViewNode) -> Option<onesim_protocol::ScrollRefresh> {
+    v.modifiers.iter().rev().find_map(|m| match m {
+        Modifier::ScrollRefresh(refresh) => Some(*refresh),
+        _ => None,
+    })
+}
+
 struct PinHit {
     path: Vec<usize>,
     natural: f64,
@@ -337,6 +347,8 @@ impl Ctx<'_> {
 
     pub(super) fn scroll(&mut self, v: &ViewNode, vertical: bool, child: &ViewNode, p: Prop, env: Env) -> Lay {
         let (top, bottom) = (env.safe_top, env.bottom_inset);
+        let refresh = vertical.then(|| scroll_refresh(v)).flatten();
+        let band = if refresh.is_some_and(|r| r.refreshing) { REFRESH_HEIGHT } else { 0.0 };
         let margins = content_margins(&v.modifiers);
         let child_env = Env { axis: None, safe_top: 0.0, bottom_inset: 0.0, ..env };
         let cp = if vertical {
@@ -349,7 +361,7 @@ impl Ctx<'_> {
         self.list_cache = cache;
         let fin = |x: Option<f64>| x.filter(|x| x.is_finite());
         let (cw, ch) = if vertical {
-            (c.size.w, c.size.h + margins.top + margins.bottom + top + bottom)
+            (c.size.w, c.size.h + margins.top + margins.bottom + top + bottom + band)
         } else {
             (c.size.w + margins.leading + margins.trailing, c.size.h)
         };
@@ -378,6 +390,7 @@ impl Ctx<'_> {
         let mut n = Node::new(&v.id, "scroll");
         n.clip_radius = Some(0.0);
         n.scroll = Some(ScrollInfo { vertical, offset: off, max, snap: None, content: None, page, aligned });
+        n.scroll_refresh = refresh;
         if v.modifiers.iter().any(|m| matches!(m, Modifier::ScrollPosition)) {
             n.value = Some("position".to_string());
         }
@@ -390,7 +403,9 @@ impl Ctx<'_> {
             let cy = if margins.top == 0.0 && margins.bottom == 0.0 { top } else { top + margins.top };
             (margins.leading, cy)
         };
-        Lay::new(Size { w, h }, Some(n), vec![(x0 - off.0, y0 - off.1, c)])
+        let mut lay = Lay::new(Size { w, h }, Some(n), vec![(x0 - off.0, y0 + band - off.1, c)]);
+        self.refresh_spinner(&mut lay, v, refresh, top, band, off.1);
+        lay
     }
 
     pub(super) fn list(&mut self, v: &ViewNode, style: ListStyle, sections: &[Section], p: Prop, env: Env) -> Lay {
@@ -423,7 +438,9 @@ impl Ctx<'_> {
             }
             content
         };
-        let ch = content.bottom + env.bottom_inset;
+        let refresh = scroll_refresh(v);
+        let band = if refresh.is_some_and(|r| r.refreshing) { REFRESH_HEIGHT } else { 0.0 };
+        let ch = content.bottom + env.bottom_inset + band;
         let h = fin_h.unwrap_or(ch);
         let max = (0.0, (ch - h).max(0.0));
         let off = self.clamp_offset(self.scroll.get(&v.id).map_or(0.0, |o| o.1), max.1, h);
@@ -431,9 +448,27 @@ impl Ctx<'_> {
         n.fill = (!self.floating).then(|| self.semantic(if on_grouped_background(style) { Semantic::GroupedBackground } else { Semantic::Background }));
         n.clip_radius = Some(0.0);
         n.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, off), max, snap: None, content: None, page: None, aligned: false });
+        n.scroll_refresh = refresh;
         let mut lay = Lay::new(Size { w, h }, Some(n), vec![]);
-        lay.shared_kids = Some((-off, content));
+        lay.shared_kids = Some((band - off, content));
+        self.refresh_spinner(&mut lay, v, refresh, env.safe_top, band, off);
         lay
+    }
+
+    fn refresh_spinner(&self, lay: &mut Lay, v: &ViewNode, refresh: Option<onesim_protocol::ScrollRefresh>,
+                       top: f64, band: f64, offset: f64) {
+        let Some(refresh) = refresh else { return };
+        let reveal = if refresh.refreshing { band } else if refresh.action.is_some() { -offset } else { 0.0 };
+        if reveal <= 0.0 { return; }
+        let mut spinner = Node::new(format!("{}#refresh", v.id), "refresh");
+        let tint = if self.dark { Color::rgba(0.29, 0.29, 0.31, 1.0) } else { Color::rgba(0.68, 0.68, 0.69, 1.0) };
+        let progress = (reveal / REFRESH_HEIGHT).clamp(0.0, 1.0);
+        spinner.opacity = progress as f32;
+        spinner.glyph = Some((Glyph::SpinnerLarge { step: (progress * 11.0) as u8, spins: refresh.refreshing }, tint));
+        let size = Size { w: REFRESH_SPINNER, h: REFRESH_SPINNER };
+        let x = (lay.size.w - size.w) / 2.0;
+        let y = top + (reveal - size.h) / 2.0 - if refresh.refreshing { offset } else { 0.0 };
+        lay.kids.push((x, y, Lay::new(size, Some(spinner), vec![])));
     }
 
     pub(super) fn list_content(&mut self, v: &ViewNode, style: ListStyle, sections: &[Section], w: f64, env: Env) -> ListContent {
@@ -468,10 +503,10 @@ impl Ctx<'_> {
         };
         for (si, sec) in sections.iter().enumerate() {
             let sid = format!("{}#s{si}", v.id);
-            if plain_like {
+            let has_header = sec.header.is_some() || sec.header_view.is_some();
+            if plain_like && (style == ListStyle::Inset || si > 0 || under_bar || has_header) {
                 y += PLAIN_SECTION_GAP;
             }
-            let has_header = sec.header.is_some() || sec.header_view.is_some();
             if has_header {
                 let hs = onesim_protocol::TextStyle::Headline.size_at(self.dts) as f32;
                 let mut t = if let Some(h) = &sec.header {

@@ -338,7 +338,7 @@ struct _ChangeView<Content: View, V: Equatable>: View, _Flattenable {
     var body: Never { fatalError() }
     let content: Content, value: V, initial: Bool, action: (V, V) -> Void
     func _children(_ path: String) -> [Node] {
-        _Runtime.shared.noteChange(path, value, initial: initial, action)
+        _Runtime.shared.noteChange("\(path)#\(Self.self)", value, initial: initial, action)
         return SwiftUI._children(content, path)
     }
 }
