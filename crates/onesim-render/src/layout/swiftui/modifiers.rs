@@ -331,6 +331,7 @@ impl Ctx<'_> {
             Modifier::GridCellColumns(_)
             | Modifier::RowMinHeight(_)
             | Modifier::ListRow(_)
+            | Modifier::ListLayout(_)
             | Modifier::ContentMargins(_)
             | Modifier::ScrollIndicators(_)
             | Modifier::ScrollRefresh(_)

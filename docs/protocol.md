@@ -1191,6 +1191,24 @@ disclosure state. This section extends `list`, its sections and rows.
   - `gesture`: a gesture (section L) on the whole row, the swipe pan.
   - `reorder`: a gesture on a strip at the row's trailing edge, as tall as the row (edit mode's reorder handle).
   - `lift`: points a row being reordered is drawn below its place, above the other rows.
+  - `background`: a `ViewNode` drawn across the whole row in place of the cell's fill (`.listRowBackground`); the
+    list background shows around a smaller view, and a card clips it to its corners.
+  - `insets`: `{top?, leading?, bottom?, trailing?}` content insets in points (`.listRowInsets`); a missing edge keeps
+    the style's. The row is at least the minimum row height and at least its content plus the top and bottom insets;
+    content inset by hand fills that height (a `Color`).
+  - `separator`: `{top?, bottom?}`, each `"visible"` or `"hidden"` (missing: automatic). The line between two rows
+    takes the upper row's `bottom`, else the lower row's `top`.
+  - `separatorTint`: `{top?, bottom?}` colors, resolved the same way. A section's edge lines keep the default color.
+- A section may carry `separator` (`{top?, bottom?}`, as above: the line above its first row and below its last; the
+  first row's `top` and the last row's `bottom` take precedence), `spacing` (`"default"`, `"compact"` or points: the
+  gap to a neighbouring section is the larger of the two, compact 6, default 17.7) and `prominence` (`"increased"`:
+  the header in bold primary title text).
+- A `listLayout` modifier on the `list` holds `rowSpacing` (points between rows; grouped styles then draw each row
+  as its own card, without separators) and `minRowHeight` (`\.defaultMinListRowHeight` when it is not the default:
+  the least row height; below the default, rows show their natural 15 pt vertical padding).
+- The guest resolves the rest: row traits apply to every row a `ForEach`, `Group` or `Section` flattens to and the
+  innermost modifier wins; `.deleteDisabled` and `.moveDisabled` drop the row's delete control, swipe-to-delete and
+  reorder handle; `.sectionActions` content is sent as more rows at the end of the section.
 - A gesture's optional `axis` (`"horizontal"` / `"vertical"`) locks its pan to that axis: a finger that first leaves
   the touch slop mostly along the other axis is handed to the scroller under it (the gesture sees `cancel`).
 

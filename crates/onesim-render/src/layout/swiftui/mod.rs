@@ -33,6 +33,8 @@ mod presentation;
 mod share;
 use presentation::{lifted_copy, SheetStyle};
 mod shapes;
+#[cfg(test)]
+mod list_rows_tests;
 
 pub use crate::layout::common::SceneParams;
 use crate::layout::common::{

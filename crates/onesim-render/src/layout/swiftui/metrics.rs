@@ -243,6 +243,14 @@ pub(super) const HEADER_PAD: f64 = 20.0;
 /// Footer text this far under its section, and the footer cell this far under the text (29.67pt for one line).
 pub(super) const FOOTER_TOP: f64 = 8.0;
 pub(super) const FOOTER_BOTTOM: f64 = 6.0;
+/// `.listSectionSpacing(.compact)` between grouped sections (iOS 27.2, list-rows spacing).
+pub(super) const COMPACT_SECTION_GAP: f64 = 6.0;
+/// `.headerProminence(.increased)` header weight (title 3 size, primary color; iOS 27.2, list-rows rows).
+pub(super) const PROMINENT_HEADER_WEIGHT: u16 = 700;
+/// Separator over a row's own `.listRowBackground` (light, dark): translucent, so the background shows through
+/// (iOS 27.2, list-rows rows: 232 on white, (232, 187, 8) on yellow).
+pub(super) type Rgba = (u8, u8, u8, f32);
+pub(super) const SEPARATOR_OVER: (Rgba, Rgba) = ((60, 60, 67, 0.118), (84, 84, 88, 0.5));
 /// Plain and inset lists: gap above each section (and below the last) (iOS 27.2, swiftui-forms plain / inset).
 pub(super) const PLAIN_SECTION_GAP: f64 = 22.0;
 /// Collapsible (sidebar) section header chevron: point size and weight (iOS 27.2, swiftui-forms sidebar).
@@ -693,9 +701,26 @@ pub(super) fn content_margins(mods: &[Modifier]) -> Edges {
     e
 }
 
-/// A row's own minimum height (`rowMinHeight`), else the list default.
-pub(super) fn row_min_height(row: &ViewNode) -> f64 {
-    row.modifiers.iter().rev().find_map(|m| if let Modifier::RowMinHeight(h) = m { Some(*h) } else { None }).unwrap_or(ROW_MIN_H)
+/// A row's own minimum height (`rowMinHeight`), else the list's (`list_default`).
+pub(super) fn row_min_height(row: &ViewNode, list_default: f64) -> f64 {
+    row.modifiers.iter().rev().find_map(|m| if let Modifier::RowMinHeight(h) = m { Some(*h) } else { None }).unwrap_or(list_default)
+}
+
+/// A list's `listLayout` modifier (row spacing, minimum row height).
+pub(super) fn list_layout(v: &ViewNode) -> Option<onesim_protocol::ListLayoutMod> {
+    v.modifiers.iter().rev().find_map(|m| if let Modifier::ListLayout(l) = m { Some(**l) } else { None })
+}
+
+/// Space between two adjacent grouped sections: the larger of their `.listSectionSpacing` values (iOS 27.2,
+/// list-rows spacing: compact 6, custom as given, default 17.7).
+pub(super) fn section_gap(upper: Option<onesim_protocol::SectionSpacing>, lower: Option<onesim_protocol::SectionSpacing>) -> f64 {
+    use onesim_protocol::SectionSpacing;
+    let value = |s: Option<SectionSpacing>| match s {
+        Some(SectionSpacing::Compact) => COMPACT_SECTION_GAP,
+        Some(SectionSpacing::Points(p)) => p,
+        Some(SectionSpacing::Default) | None => SECTION_GAP,
+    };
+    value(upper).max(value(lower))
 }
 
 pub(super) fn cell_columns(cell: &ViewNode) -> usize {

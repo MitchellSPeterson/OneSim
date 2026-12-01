@@ -37,7 +37,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.contentTransitionAddsDrawingGroup` | 16 | ✅ | [#105](https://github.com/MitchellSPeterson/OneSim/issues/105) | Readable and writable per subtree. The host uses the same compositing path for both values. |
 | `\.controlSize` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
 | `\.defaultMinListHeaderHeight` | 13 | ⬜ |  |  |
-| `\.defaultMinListRowHeight` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
+| `\.defaultMinListRowHeight` | 13 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Default 52. Lower values let rows shrink to their content and natural padding |
 | `\.description` | 13 | ⬜ |  |  |
 | `\.disableAutocorrection` | 13 | ✅ | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Deprecated |
 | `\.dismiss` | 15 | ✅ |  |  |
@@ -50,7 +50,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.findContext` | 26 | ⬜ |  |  |
 | `\.font` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides use the existing font renderer. |
 | `\.fontResolutionContext` | 15 | ⬜ |  |  |
-| `\.headerProminence` | 15 | ⬜ |  |  |
+| `\.headerProminence` | 15 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Set by `.headerProminence`; read by section headers |
 | `\.horizontalScrollBounceBehavior` | 16.4 | ⬜ |  |  |
 | `\.horizontalScrollIndicatorVisibility` | 16 | ⬜ | [#144](https://github.com/MitchellSPeterson/OneSim/issues/144) |  |
 | `\.horizontalSizeClass` | 13 | ✅ | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) | From the viewport: regular on iPad and landscape Plus/Max widths |

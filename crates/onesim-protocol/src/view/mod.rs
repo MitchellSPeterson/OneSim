@@ -3,6 +3,7 @@
 pub mod accessibility;
 pub mod animation;
 pub mod color;
+pub mod list;
 pub mod modifier;
 pub mod node;
 pub mod shape;
@@ -11,6 +12,7 @@ pub mod text;
 pub use accessibility::*;
 pub use animation::*;
 pub use color::*;
+pub use list::*;
 pub use modifier::*;
 pub use node::*;
 pub use shape::*;
