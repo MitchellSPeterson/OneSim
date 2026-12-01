@@ -76,6 +76,10 @@ run(async () => {
       { encoding: 'utf8', timeout: 45000 },
     );
   assert.match(inspect('--long-press', '35,90', '--click', 'Read now'), /Opened · Evening edition/);
+  assert.match(
+    inspect('--long-press', '35,90', '--click', 'Your reply', '--type', 'مرحبا 🌿', '--click', 'Send'),
+    /Reply · مرحبا 🌿/,
+  );
   assert.match(inspect('--drag', '35,90,0,-45', '--click', 'Delivered'), /In notification center · 1/);
   console.log('ok: notifications, permission, task callback, banner, response and reload through Expo');
 }, 120000);

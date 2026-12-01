@@ -58,7 +58,7 @@ export default function App() {
       console.log('Dispatch received', n.request.identifier),
     );
     const response = N.addNotificationResponseReceivedListener((r) =>
-      show('Opened · ' + r.notification.request.content.title),
+      show(r.userText ? 'Reply · ' + r.userText : 'Opened · ' + r.notification.request.content.title),
     );
     return () => {
       received.remove();
@@ -72,7 +72,14 @@ export default function App() {
       return 'Scheduled · ' + pending.find((n) => n.identifier === 'dispatch-edition').content.title;
     },
     Category: async () => {
-      const c = await N.setNotificationCategoryAsync('edition', [{ identifier: 'read', buttonTitle: 'Read now' }]);
+      const c = await N.setNotificationCategoryAsync('edition', [
+        { identifier: 'read', buttonTitle: 'Read now' },
+        {
+          identifier: 'reply',
+          buttonTitle: 'Reply',
+          textInput: { placeholder: 'Your reply', submitButtonTitle: 'Send' },
+        },
+      ]);
       return 'Edition action · ' + c.actions[0].buttonTitle;
     },
     Permissions: async () => 'Access · ' + (await N.getPermissionsAsync()).status,
