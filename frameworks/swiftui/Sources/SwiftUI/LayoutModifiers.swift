@@ -235,7 +235,7 @@ extension View {
     }
 
     public func aspectRatio(_ aspectRatio: CGFloat? = nil, contentMode: ContentMode) -> some View {
-        _AspectView(content: self, ratio: aspectRatio.map(Double.init), mode: contentMode == .fit ? "fit" : "fill")
+        _AspectView(content: self, ratio: aspectRatio.map { Double($0) }, mode: contentMode == .fit ? "fit" : "fill")
     }
     public func aspectRatio(_ aspectRatio: CGSize, contentMode: ContentMode) -> some View {
         self.aspectRatio(aspectRatio.height == 0 ? nil : aspectRatio.width / aspectRatio.height, contentMode: contentMode)
