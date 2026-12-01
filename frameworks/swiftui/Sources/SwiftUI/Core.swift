@@ -469,6 +469,7 @@ final class _Runtime {
         visualEffectIDs.removeAll(keepingCapacity: true)
         gestures = [:]; gesturesOff = false
         scrollStack.removeAll(keepingCapacity: true)
+        _Spaces.shared.reset()
         anchorScrollNow.removeAll(keepingCapacity: true)
         scrollPos.removeAll(keepingCapacity: true)
         touched.removeAll(keepingCapacity: true)

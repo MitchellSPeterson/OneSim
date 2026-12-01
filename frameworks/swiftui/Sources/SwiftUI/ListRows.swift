@@ -11,18 +11,7 @@ import Foundation
 
 // MARK: - Supporting types
 
-/// A top or bottom edge (`listRowSeparator(_:edges:)`).
-public enum VerticalEdge: Int8, CaseIterable, Hashable, Sendable {
-    case top, bottom
-    public struct Set: OptionSet, Hashable, Sendable {
-        public let rawValue: Int8
-        public init(rawValue: Int8) { self.rawValue = rawValue }
-        public init(_ edge: VerticalEdge) { self.init(rawValue: edge == .top ? 1 : 2) }
-        public static let top = Set(rawValue: 1)
-        public static let bottom = Set(rawValue: 2)
-        public static let all: Set = [.top, .bottom]
-    }
-}
+// `VerticalEdge` (used by `listRowSeparator(_:edges:)`) lives in LayoutModifiers.swift.
 
 /// How prominent a section header is (`.headerProminence`): `.increased` draws it in bold primary title text.
 public enum Prominence: Hashable, Sendable {

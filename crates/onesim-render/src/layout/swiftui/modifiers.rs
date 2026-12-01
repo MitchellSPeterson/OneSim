@@ -72,7 +72,10 @@ impl Ctx<'_> {
         if let Some(l) = self.memo.get(&key) {
             return (**l).clone();
         }
-        let l = self.mods(v, &v.modifiers, p, env);
+        let mut l = self.mods(v, &v.modifiers, p, env);
+        if let Some(z) = v.modifiers.iter().rev().find_map(|m| if let Modifier::ZIndex(z) = m { Some(*z) } else { None }) {
+            l.z = z;
+        }
         self.memo.insert(key, Arc::new(l.clone()));
         l
     }
@@ -103,6 +106,12 @@ impl Ctx<'_> {
             let mut out = self.base(v, p, env);
             if let Some(n) = out.node.as_deref_mut() {
                 self.stamp_node(n, env);
+                // Visible content takes touches for its interactive ancestors and hides what lies under it (section Z).
+                n.hit_block = match v.kind {
+                    ViewKind::Color { .. } => n.fill.is_some_and(|c| c.a > 0.0),
+                    ViewKind::Text { .. } | ViewKind::Rectangle | ViewKind::Shape { .. } | ViewKind::Image { .. } | ViewKind::Canvas { .. } => true,
+                    _ => false,
+                };
             }
             return out;
         };
@@ -428,6 +437,18 @@ impl Ctx<'_> {
                 super::accessibility::stamp_on(&mut inner, ax);
                 inner
             }
+            Modifier::FixedSize(f) => self.fixed_size(v, rest, *f, p, env),
+            Modifier::Hidden => self.hidden(v, rest, p, env),
+            // Read by `view` (the outermost one wins).
+            Modifier::ZIndex(_) => self.mods(v, rest, p, env),
+            Modifier::Position(o) => self.position(v, rest, o.x, o.y, p, env),
+            Modifier::IgnoresSafeArea(ig) => self.ignores_safe_area(v, rest, *ig, p, env),
+            Modifier::SafeAreaInset(s) => self.safe_area_inset(v, rest, s, p, env),
+            Modifier::SafeAreaPadding(e) => self.safe_area_padding(v, rest, *e, p, env),
+            Modifier::ContentShape(cs) => self.content_shape(v, rest, cs, p, env),
+            Modifier::AllowsHitTesting(on) => self.allows_hit_testing(v, rest, *on, p, env),
+            Modifier::AspectRatio(a) => self.aspect_ratio(v, rest, *a, p, env),
+            Modifier::CoordinateSpace(name) => self.coordinate_space(v, rest, name, p, env),
         }
     }
 

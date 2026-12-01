@@ -3,6 +3,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
+"$ROOT/scripts/build-swift-app.sh" "$(dirname "$0")/LayoutModifierLab.swift" "$OUT/layoutmodifierlab" LayoutModifierLab
+/usr/bin/python3 -I "$(dirname "$0")/layout_modifier_test.py" "$OUT/layoutmodifierlab"
 "$ROOT/scripts/build-swift-app.sh" "$(dirname "$0")/EnvironmentLab.swift" "$OUT/environmentlab" EnvironmentLab
 /usr/bin/python3 -I "$(dirname "$0")/environment_test.py" "$OUT/environmentlab"
 "$ROOT/scripts/build-swift-app.sh" "$(dirname "$0")/EnvironmentPresentationLab.swift" "$OUT/environmentpresentationlab" EnvironmentPresentationLab

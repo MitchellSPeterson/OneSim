@@ -350,8 +350,11 @@ impl Ctx<'_> {
         let (top, bottom) = (env.safe_top, env.bottom_inset);
         let refresh = vertical.then(|| scroll_refresh(v)).flatten();
         let band = if refresh.is_some_and(|r| r.refreshing) { REFRESH_HEIGHT } else { 0.0 };
-        let margins = content_margins(&v.modifiers);
-        let child_env = Env { axis: None, safe_top: 0.0, bottom_inset: 0.0, ..env };
+        let mut margins = content_margins(&v.modifiers);
+        // Horizontal safe-area insets (`.safeAreaPadding`, `.safeAreaInset`) inset the content like margins.
+        margins.leading += env.safe_leading;
+        margins.trailing += env.safe_trailing;
+        let child_env = Env { axis: None, safe_top: 0.0, bottom_inset: 0.0, safe_leading: 0.0, safe_trailing: 0.0, ..env };
         let cp = if vertical {
             Prop { w: p.w.map(|w| (w - margins.leading - margins.trailing).max(0.0)), h: None }
         } else {
@@ -367,7 +370,8 @@ impl Ctx<'_> {
             (c.size.w + margins.leading + margins.trailing, c.size.h)
         };
         let w = fin(p.w).unwrap_or(cw);
-        let h = fin(p.h).unwrap_or(ch);
+        // A horizontal scroller is as tall as its content (measured on iOS 26.5 and 27.2: a `VStack` gives it no more).
+        let h = if vertical { fin(p.h).unwrap_or(ch) } else { ch };
         let max = ((cw - w).max(0.0), (ch - h).max(0.0));
         let off = self.scroll.get(&v.id).copied().unwrap_or((0.0, 0.0));
         let off = if vertical { (0.0, self.clamp_offset(off.1, max.1, h)) } else { (self.clamp_offset(off.0, max.0, w), 0.0) };

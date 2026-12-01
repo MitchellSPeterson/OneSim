@@ -490,6 +490,17 @@ pub struct Node {
     pub inspect: bool,
     /// Vertical scale of `text` about the bounds' centre (rows of a date picker's wheel, section S); 1 = none.
     pub text_squash: f32,
+    /// `.allowsHitTesting(false)` (or `.hidden()`) on this node or an ancestor: touches pass through (section Z).
+    pub hit_off: bool,
+    /// Visible SwiftUI content (color, shape, text, image) or a content shape: it takes a touch inside its bounds
+    /// for its nearest interactive ancestor, and hides whatever lies under it (section Z).
+    pub hit_block: bool,
+    /// A gesture or plain-button node hit only through its content (no own-bounds hit), as SwiftUI does (section Z).
+    pub hit_content: bool,
+    /// `.contentShape`: `Some(eo_fill)` when this node's geometry is the hit region of its subtree (section Z).
+    pub hit_shape: Option<bool>,
+    /// `.coordinateSpace`: the key the host reports this node's frame under in `geometry` (section Z).
+    pub space: Option<String>,
 }
 
 impl Node {
@@ -554,6 +565,11 @@ impl Node {
             a11y: None,
             inspect: true,
             text_squash: 1.0,
+            hit_off: false,
+            hit_block: false,
+            hit_content: false,
+            hit_shape: None,
+            space: None,
         }
     }
 
@@ -568,7 +584,133 @@ impl Node {
         self.sheet = None;
         self.role = Role::None;
         self.a11y = None;
+        self.hit_block = false;
+        self.hit_shape = None;
     }
+
+    /// Whether (x, y) lies inside this node's drawn geometry: its rounded rect, ellipse or path (section Z).
+    pub fn shape_contains(&self, x: f64, y: f64) -> bool {
+        let b = self.bounds;
+        if !b.contains(x, y) {
+            return false;
+        }
+        let (lx, ly) = (x - b.x, y - b.y);
+        match self.vector.as_deref().map(|v| &v.geom) {
+            Some(VectorGeom::Ellipse) => ellipse_contains(lx, ly, b.w, b.h),
+            Some(VectorGeom::RoundedRect { radii, .. }) => rounded_contains(lx, ly, b.w, b.h, *radii),
+            Some(VectorGeom::Path { ops, mirror_x }) => {
+                let lx = if *mirror_x { b.w - lx } else { lx };
+                path_contains(ops, lx, ly, self.hit_shape.unwrap_or(false))
+            }
+            Some(VectorGeom::ContainerRelative | VectorGeom::Concentric(_)) => true,
+            None => {
+                let r = self.radius.max(0.0);
+                rounded_contains(lx, ly, b.w, b.h, [(r, r); 4])
+            }
+        }
+    }
+}
+
+fn ellipse_contains(x: f64, y: f64, w: f64, h: f64) -> bool {
+    if w <= 0.0 || h <= 0.0 {
+        return false;
+    }
+    let (dx, dy) = ((x - w / 2.0) / (w / 2.0), (y - h / 2.0) / (h / 2.0));
+    dx * dx + dy * dy <= 1.0
+}
+
+/// Corners `[top_left, top_right, bottom_right, bottom_left]` as `(rx, ry)`, clamped like the renderer.
+fn rounded_contains(x: f64, y: f64, w: f64, h: f64, radii: [(f64, f64); 4]) -> bool {
+    if x < 0.0 || y < 0.0 || x > w || y > h {
+        return false;
+    }
+    let corners = [(0.0, 0.0, 1.0, 1.0), (w, 0.0, -1.0, 1.0), (w, h, -1.0, -1.0), (0.0, h, 1.0, -1.0)];
+    for ((cx, cy, sx, sy), (rx, ry)) in corners.into_iter().zip(radii) {
+        let (rx, ry) = (rx.min(w / 2.0), ry.min(h / 2.0));
+        if rx <= 0.0 || ry <= 0.0 {
+            continue;
+        }
+        let (ox, oy) = (cx + sx * rx, cy + sy * ry);
+        let inside_corner_box = (x - ox) * sx < 0.0 && (y - oy) * sy < 0.0;
+        if inside_corner_box {
+            let (dx, dy) = ((x - ox) / rx, (y - oy) / ry);
+            if dx * dx + dy * dy > 1.0 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Point-in-path for a `.contentShape` path: curves are flattened, then nonzero or even-odd winding.
+fn path_contains(ops: &[onesim_protocol::PathOp], x: f64, y: f64, eo_fill: bool) -> bool {
+    use onesim_protocol::PathOp;
+    let mut poly: Vec<Vec<(f64, f64)>> = vec![];
+    let mut cur = (0.0, 0.0);
+    let mut start = (0.0, 0.0);
+    for op in ops {
+        match *op {
+            PathOp::M([px, py]) => {
+                poly.push(vec![(px, py)]);
+                cur = (px, py);
+                start = cur;
+            }
+            PathOp::L([px, py]) => {
+                if poly.is_empty() {
+                    poly.push(vec![cur]);
+                }
+                poly.last_mut().unwrap().push((px, py));
+                cur = (px, py);
+            }
+            PathOp::Q([cx, cy, px, py]) => {
+                if poly.is_empty() {
+                    poly.push(vec![cur]);
+                }
+                let p0 = cur;
+                for i in 1..=12 {
+                    let t = i as f64 / 12.0;
+                    let u = 1.0 - t;
+                    poly.last_mut().unwrap().push((u * u * p0.0 + 2.0 * u * t * cx + t * t * px, u * u * p0.1 + 2.0 * u * t * cy + t * t * py));
+                }
+                cur = (px, py);
+            }
+            PathOp::C([c1x, c1y, c2x, c2y, px, py]) => {
+                if poly.is_empty() {
+                    poly.push(vec![cur]);
+                }
+                let p0 = cur;
+                for i in 1..=16 {
+                    let t = i as f64 / 16.0;
+                    let u = 1.0 - t;
+                    let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+                    poly.last_mut().unwrap().push((a * p0.0 + b * c1x + c * c2x + d * px, a * p0.1 + b * c1y + c * c2y + d * py));
+                }
+                cur = (px, py);
+            }
+            PathOp::Z => {
+                cur = start;
+            }
+        }
+    }
+    let mut winding = 0i32;
+    let mut crossings = 0u32;
+    for ring in &poly {
+        let n = ring.len();
+        if n < 2 {
+            continue;
+        }
+        for i in 0..n {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            if (a.1 <= y) != (b.1 <= y) {
+                let t = (y - a.1) / (b.1 - a.1);
+                if x < a.0 + t * (b.0 - a.0) {
+                    crossings += 1;
+                    winding += if b.1 > a.1 { 1 } else { -1 };
+                }
+            }
+        }
+    }
+    if eo_fill { crossings % 2 == 1 } else { winding != 0 }
 }
 
 /// Nodes are in paint order (parents before children, backgrounds before content).
@@ -654,7 +796,9 @@ impl Scene {
             }
             true
         };
-        (0..self.nodes.len()).rev().find(|&i| {
+        // The topmost node that takes the touch: one hit by its own bounds, or visible SwiftUI content, which hands
+        // the touch to its nearest accepting ancestor and hides whatever lies under it (section Z).
+        let leaf = (0..self.nodes.len()).rev().find(|&i| {
             let n = &self.nodes[i];
             // The scrim catches taps outside the card. Empty or disabled content inside is inert.
             if modal.is_some_and(|m| i < m || (i == m && inside_popover)) {
@@ -663,13 +807,32 @@ impl Scene {
             if y < bar_bottom && modal.is_none() && under_bar(i) && n.kind != "keyboard" && n.role != Role::Key {
                 return false;
             }
-            n.bounds.contains(x, y) && accepts(n) && self.clipped_in(i, x, y)
-        })
+            let own = accepts(n) && !n.hit_content;
+            let block = self.blocks(n);
+            (own || block) && !n.hit_off && n.bounds.contains(x, y) && (!block || own || n.shape_contains(x, y)) && self.clipped_in(i, x, y)
+        })?;
+        let mut at = Some(leaf);
+        while let Some(i) = at {
+            if accepts(&self.nodes[i]) && !self.nodes[i].hit_off {
+                return Some(i);
+            }
+            at = self.nodes[i].parent;
+        }
+        None
+    }
+
+    /// Visible SwiftUI content (or a content shape) that takes touches inside its geometry (section Z).
+    fn blocks(&self, n: &Node) -> bool {
+        (n.hit_block && n.opacity > 0.0) || n.hit_shape.is_some()
     }
 
     fn clipped_in(&self, mut i: usize, x: f64, y: f64) -> bool {
         while let Some(p) = self.nodes[i].parent {
             let n = &self.nodes[p];
+            // A `.contentShape` limits its whole subtree to the shape (section Z).
+            if n.hit_shape.is_some() && !n.shape_contains(x, y) {
+                return false;
+            }
             if let Some(r) = n.clip_radius {
                 let b = n.bounds;
                 if !b.contains(x, y) {
@@ -700,7 +863,7 @@ impl Scene {
         let modal = self.nodes.iter().rposition(|n| n.kind == "scrim");
         (0..self.nodes.len()).rev().find(|&i| {
             let n = &self.nodes[i];
-            modal.is_none_or(|m| i > m) && n.scroll.is_some() && !n.scroll_disabled && n.bounds.contains(x, y) && self.clipped_in(i, x, y) && matches(n)
+            modal.is_none_or(|m| i > m) && n.scroll.is_some() && !n.scroll_disabled && !n.hit_off && n.bounds.contains(x, y) && self.clipped_in(i, x, y) && matches(n)
         })
     }
 
@@ -709,16 +872,21 @@ impl Scene {
     /// Under an alert or sheet only the presentation layer is reachable.
     pub fn gesture_targets(&self, x: f64, y: f64) -> Vec<usize> {
         let modal = self.nodes.iter().rposition(|n| n.kind == "scrim");
+        // The topmost view under the finger: a gesture view hit by its own bounds, or visible content (a gesture
+        // view without its own bounds is reached only through its content, as in SwiftUI; section Z).
         let Some(top) = (0..self.nodes.len()).rev().find(|&i| {
             let n = &self.nodes[i];
-            modal.is_none_or(|m| i > m) && n.gesture.is_some() && n.bounds.contains(x, y) && self.clipped_in(i, x, y)
+            let own = n.gesture.is_some() && !n.hit_content;
+            let block = self.blocks(n) || n.action.is_some() || n.field.is_some();
+            modal.is_none_or(|m| i > m) && (own || block) && !n.hit_off && n.bounds.contains(x, y)
+                && (!self.blocks(n) || own || n.shape_contains(x, y)) && self.clipped_in(i, x, y)
         }) else {
             return vec![];
         };
-        let mut out = vec![top];
-        let mut p = self.nodes[top].parent;
+        let mut out = vec![];
+        let mut p = Some(top);
         while let Some(i) = p {
-            if self.nodes[i].gesture.is_some() {
+            if self.nodes[i].gesture.is_some() && !self.nodes[i].hit_off {
                 out.push(i);
             }
             p = self.nodes[i].parent;

@@ -1378,3 +1378,39 @@ the rest close up. A tap outside and a swipe down run `dismiss`. `subject` and `
 - `continue_user_activity` (v2 `app.continueUserActivity` with `sessionId`) brings a SwiftUI session forward the same way as `open_url`. The host sends it to the guest between `inactive` and `active` when foregrounding. The activity type must be a nonempty string. The guest passes the message through its layout callback to every currently visible matching handler in view order.
 - The native Darwin guest constructs a Foundation `NSUserActivity` from `attributes`. Recognized fields are `title`, `userInfo` (JSON object), `webpageURL`, `referrerURL`, `targetContentIdentifier`, `persistentIdentifier`, `requiredUserInfoKeys` (array of strings), `eligibleForHandoff`, `eligibleForSearch`, `eligibleForPublicIndexing`, and `needsSave` (Booleans).
 - The guest reports changes to advertised activities as `{"type":"event","name":"user_activity.changed","detail":{"id","activityType","active","attributes"?}}`. The host forwards them on the v2 event stream. `id` identifies the visible modifier within the session. `attributes` is present when active. Handoff, Spotlight indexing, and continuation streams need an OS activity provider.
+
+## Z. v1 additions: SwiftUI layout, safe-area and hit-testing modifiers (additive, protocol version stays 1)
+
+### Modifiers
+
+| JSON | SwiftUI |
+|---|---|
+| `{"fixedSize": {"horizontal": bool, "vertical": bool}}` | `.fixedSize()`, `.fixedSize(horizontal:vertical:)`. A fixed axis is proposed nothing, so the view takes its ideal size there (a greedy view 10 pt). Both default to `true`. |
+| `{"hidden": null}` | `.hidden()`. Laid out as usual; not drawn, hit-tested or inspected. |
+| `{"zIndex": f64}` | `.zIndex(_:)`. Siblings paint and hit-test in ascending order, equal values in declaration order. The outermost `zIndex` of a view wins. |
+| `{"position": {"x", "y"}}` | `.position(_:)`, `.position(x:y:)`. The view's frame fills the proposal (10 pt on an unspecified axis); the content is centered at (x, y) in it. |
+| `{"aspectRatio": {"ratio"?: f64, "contentMode": "fit"\|"fill"}}` | `.aspectRatio(_:contentMode:)` (both overloads), `.scaledToFit()`, `.scaledToFill()` on any view. Proposes the largest (`fit`) or smallest (`fill`) size of that ratio for the proposal; an unspecified axis follows the other one. A missing or non-positive ratio uses the view's ideal size. A resizable `image` without a ratio keeps the image node's `contentMode` instead. |
+| `{"ignoresSafeArea": {"regions": u8, "edges": u8}}` | `.ignoresSafeArea(_:edges:)`, `.edgesIgnoringSafeArea(_:)`. `regions` are `SafeAreaRegions` bits (container 1, keyboard 2), `edges` are `Edge.Set` bits (top 1, leading 2, bottom 4, trailing 8). Both default to all. |
+| `{"safeAreaInset": {"edge": "top"\|"bottom"\|"leading"\|"trailing", "alignment", "spacing"?: f64, "view": ViewNode}}` | `.safeAreaInset(edge:alignment:spacing:content:)` for `VerticalEdge` and `HorizontalEdge`. `alignment` is the cross-axis alignment; a missing `spacing` is 8 (measured on iOS 26.5 and 27.2). |
+| `{"safeAreaPadding": Edges}` | `.safeAreaPadding(_:)` (all overloads); lengths resolved onto each edge (the default length is 16). |
+| `{"contentShape": {"view": ViewNode, "eoFill"?: bool, "interaction"?: bool}}` | `.contentShape(_:eoFill:)`, `.contentShape(_:_:eoFill:)`. `view` is the shape, laid out in the view's frame. `interaction` is false when the `ContentShapeKinds` leave out `.interaction`; such a shape changes nothing. |
+| `{"allowsHitTesting": bool}` | `.allowsHitTesting(_:)`. With `false` the view and its subtree take no touches, scrolls or gestures; touches reach what lies under it. |
+| `{"coordinateSpace": String}` | `.coordinateSpace(_:)`, `.coordinateSpace(name:)`. The host reports the view's frame in `geometry` under `"<view id>#space:<name>"`, once and whenever it changes. A `scroll` carries `{"coordinateSpace": "#scroll:vertical"\|"#scroll:horizontal"}` after something reads `CoordinateSpace.scrollView`. |
+
+`.border(_:width:)` is an `overlay` of a rectangle stroked inside its bounds (`strokeBorder`); it adds no modifier.
+
+### Safe area
+
+The safe area is a set of nested regions, each a frame with insets: the screen (the status bar and home indicator; while the keyboard is up, its height replaces the bottom inset), navigation content (the bars), a `.safeAreaInset` view (the inset view plus spacing) and a `.safeAreaPadding` view. A view that ignores the safe area is laid out as usual. After placement, on each ignored edge whose frame lies on a region's safe boundary, it grows to that region's edge, then on through each enclosing region whose boundary it now touches, and is laid out again at the grown size, centered. The container region covers every inset except the keyboard's. The keyboard region covers the keyboard's inset only, so a view that ignores just the keyboard reaches the home-indicator inset and stops. Scrolled content has no safe area of its own. A scroller that ignores a container edge gets no content inset there.
+
+`.safeAreaInset` and `.safeAreaPadding` on a `scroll` or `list` (with no layout modifier in between) keep its frame and add to its content insets (`scroll` also on the leading and trailing edges). The inset view sits on the scroller's safe edge, drawn above the content. On any other view, `.safeAreaPadding` pads it, and `.safeAreaInset` lays the view out in what remains and puts the inset view on that edge of the whole frame.
+
+### Hit testing
+
+- A touch goes to the topmost node under it that takes touches by its own bounds (a control) or is visible SwiftUI content (`color` with alpha above 0, `rectangle`, `shape`, `text`, `image`, `canvas`) or a content shape. Content hands the touch to its nearest ancestor that takes it (a `button` around a label) and hides whatever lies under it, so an opaque overlay blocks a button underneath.
+- A gesture view (section L) is hit only through its content or a content shape, never by its own frame: a gap between a stack's children does not start its gesture. Built-in guest controls that attach gestures add a rectangular content shape.
+- A content shape is the hit region of its subtree: nothing in it is hit outside the shape. Rounded rectangles, circles, capsules and ellipses are exact; paths are flattened and tested with nonzero or even-odd winding.
+
+### Guest coordinate spaces
+
+`GeometryProxy.frame(in:)` and gesture locations in `.named(name)` are relative to the nearest enclosing view (or the view itself) that declares `name`, else to the screen. `bounds(of:)` returns that view's frame in local coordinates, or `nil`. `CoordinateSpace.scrollView` and `NamedCoordinateSpace.scrollView(axis:)` are the nearest enclosing `ScrollView` (of that axis). Names are compared as strings (`String(describing:)` for non-strings). The web build does not send geometry, so named spaces there are the screen.
