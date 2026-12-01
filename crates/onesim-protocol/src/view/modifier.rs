@@ -367,6 +367,8 @@ pub enum Modifier {
     RowMinHeight(f64),
     /// List row state (section T): swipe actions. Read by `list`.
     ListRow(Box<ListRowMod>),
+    /// List-wide row spacing and minimum row height (section T). Read by `list`.
+    ListLayout(Box<super::ListLayoutMod>),
     /// `.contentMargins`: the inset already resolved onto each edge.
     ContentMargins(Edges),
     /// `.scrollIndicators(_:axes:)`.

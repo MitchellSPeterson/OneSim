@@ -26,18 +26,18 @@ are the ones that matter most.
 | Area | iOS |
 |---|---|
 | [Views](views.md) | 56% (53/95) |
-| [View modifiers](view-modifiers.md) | 37% (159/433) |
+| [View modifiers](view-modifiers.md) | 39% (169/433) |
 | [Text and Image methods](text-and-image.md) | 56% (19/34) |
 | [Shapes](shapes.md) | 90% (30.5/34) |
 | [Styles](styles.md) | 74% (88.5/120) |
 | [Gestures](gestures.md) | 82% (11.5/14) |
 | [Scenes](scenes.md) | 67% (15.5/23) |
 | [Property wrappers](property-wrappers.md) | 60% (12/20) |
-| [Environment values](environment-values.md) | 29% (34.5/118) |
+| [Environment values](environment-values.md) | 31% (36.5/118) |
 | [Protocols](protocols.md) | 32% (25/78) |
-| [Other types](other-types.md) | 40% (164/410) |
+| [Other types](other-types.md) | 40% (166/410) |
 | [Outside SwiftUI](outside-swiftui.md) | 64% (9/14) |
-| **Total** | **45% (621.5/1393)** |
+| **Total** | **46% (635.5/1393)** |
 <!-- coverage:end -->
 
 Refresh with `node scripts/api-coverage.mjs`; CI runs it with `--check`.

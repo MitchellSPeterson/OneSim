@@ -132,7 +132,15 @@ Lists and forms (protocol section T):
 - `Table` shows its first column as a plain list, as on every iPhone (compact width). Column headers, sorting,
   selection, `TableRow` / row builders and multi-column layouts (regular width) are not implemented.
 
-Limits: list selection (`List(selection:)`), `.listRow*` / `.listSection*` modifiers, `onInsert`, swipe-action icons
+- Row and section traits (`.listRowBackground`, `.listRowInsets`, `.listRowSeparator`, `.listRowSeparatorTint`,
+  `.listSectionSeparator`, `.deleteDisabled`, `.moveDisabled`) apply to every row a `ForEach`, `Group` or `Section`
+  flattens to; the innermost modifier wins, as on iOS. A trait inside a row's content is not the row's (unless that
+  content is the row's only child of the same kind, which shares its id). `.listRowSpacing`, `.listSectionSpacing`,
+  `.headerProminence` and `\.defaultMinListRowHeight` are environment values read by the list and its sections.
+  `.sectionActions` adds its content as rows at the end of the section. `.sectionActions` on `TabContent` is not
+  implemented.
+
+Limits: list selection (`List(selection:)`), `.listSectionSeparatorTint`, `.listSectionMargins`, `onInsert`, swipe-action icons
 other than a `Label`'s symbol beside its title, and the reorder drag's live shuffling of the other rows are gaps.
 The drag lands on whole rows of the dragged row's height.
 

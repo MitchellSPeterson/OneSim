@@ -106,7 +106,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.defaultScrollAnchor` | 17 | ⬜ | [#144](https://github.com/MitchellSPeterson/OneSim/issues/144) |  |
 | `.defaultTabBarPlacement` | 13 | ⬜ |  |  |
 | `.defersSystemGestures` | 16 | ⬜ |  |  |
-| `.deleteDisabled` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
+| `.deleteDisabled` | 13 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Removes the row's swipe-to-delete and edit-mode delete control; the innermost modifier wins |
 | `.dialogIcon` | 17 | ⬜ | [#154](https://github.com/MitchellSPeterson/OneSim/issues/154) |  |
 | `.dialogSuppressionToggle` | 17 | ⬜ | [#154](https://github.com/MitchellSPeterson/OneSim/issues/154) |  |
 | `.disableAutocorrection` | 13 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Deprecated. Same behavior as `.autocorrectionDisabled`. |
@@ -175,7 +175,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.groupBoxStyle` | 14 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
 | `.handGestureShortcut` | 18 | ⬜ |  |  |
 | `.handlesExternalEvents` | 14 | ⬜ |  |  |
-| `.headerProminence` | 15 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
+| `.headerProminence` | 15 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | `.increased` draws section headers in bold primary title 3 text |
 | `.help` | 14 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | The text becomes the accessibility hint; iPhone shows no tooltip |
 | `.hidden` | 13 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
 | `.highPriorityGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Competing multi-taps use a fixed 350 ms interval |
@@ -211,16 +211,16 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.lineLimit` | 13 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | `max` truncates. `min` reserves line height. `nil` clears the limit |
 | `.lineSpacing` | 13 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Adds spacing between text lines. Negative spacing removes only the leading, as on device |
 | `.listItemTint` | 14 | ⬜ |  |  |
-| `.listRowBackground` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
-| `.listRowInsets` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
-| `.listRowSeparator` | 15 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
-| `.listRowSeparatorTint` | 15 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
-| `.listRowSpacing` | 15 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
+| `.listRowBackground` | 13 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Replaces the cell fill across the whole row; clipped by the card's corners |
+| `.listRowInsets` | 13 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | `EdgeInsets?` and the iOS 26 `(_ edges:, _ length:)` overload; `nil` restores the style's insets |
+| `.listRowSeparator` | 15 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Per edge; the line between two rows takes the upper row's bottom, else the lower row's top |
+| `.listRowSeparatorTint` | 15 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Per edge, resolved like `.listRowSeparator`; section edge lines keep the default color, as on iOS |
+| `.listRowSpacing` | 15 | 🟠 | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Measured in inset-grouped lists (each row its own card). Plain, inset and grouped styles only add the gap |
 | `.listSectionIndexVisibility` | 26 | ⬜ |  |  |
 | `.listSectionMargins` | 26 | ⬜ |  |  |
-| `.listSectionSeparator` | 15 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
+| `.listSectionSeparator` | 15 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Top and bottom of the section; a first row's top or last row's bottom `.listRowSeparator` wins |
 | `.listSectionSeparatorTint` | 15 | ⬜ |  |  |
-| `.listSectionSpacing` | 17 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
+| `.listSectionSpacing` | 17 | 🟠 | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | `.compact`, custom and the list default: the larger neighbour wins. An explicit `.default` beside a custom or compact section is approximated (iOS gives in-between gaps) |
 | `.listStyle` | 13 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
 | `.luminanceToAlpha` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Converts device-space luminance to alpha. |
 | `.mask` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Both view and builder overloads, alignment and nested alpha masks. Hit testing uses the original layout. |
@@ -235,7 +235,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.modifier` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `.monospaced` | 16 | ✅ | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) |  |
 | `.monospacedDigit` | 15 | ✅ | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | OpenType `tnum` |
-| `.moveDisabled` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
+| `.moveDisabled` | 13 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Removes the row's reorder handle in edit mode; other rows still move past it |
 | `.multilineTextAlignment` | 13 | ✅ |  |  |
 | `.navigationBarBackButtonHidden` | 13 | ⬜ | [#151](https://github.com/MitchellSPeterson/OneSim/issues/151) |  |
 | `.navigationBarHidden` | 13 | ⬜ | [#151](https://github.com/MitchellSPeterson/OneSim/issues/151) | Deprecated |
@@ -348,7 +348,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.searchSelection` | 26 | ⬜ |  |  |
 | `.searchSuggestions` | 16 | ⬜ | [#151](https://github.com/MitchellSPeterson/OneSim/issues/151) |  |
 | `.searchToolbarBehavior` | 26 | ⬜ |  |  |
-| `.sectionActions` | 18 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
+| `.sectionActions` | 18 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | The content is drawn as more rows at the end of the section, as on iPhone; nothing while a section is collapsed |
 | `.sectionIndexLabel` | 26 | ⬜ |  |  |
 | `.selectionDisabled` | 17 | ⬜ |  |  |
 | `.sensoryFeedback` | 17 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | All four overloads. iPhone plays haptics; OneSim reports each one as a `module.called` event (`SensoryFeedback.perform`) |

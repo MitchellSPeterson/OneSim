@@ -35,6 +35,7 @@ use presentation::{lifted_copy, SheetStyle};
 mod shapes;
 #[cfg(test)]
 mod styling_tests;
+mod list_rows_tests;
 
 pub use crate::layout::common::SceneParams;
 use crate::layout::common::{

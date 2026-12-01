@@ -200,7 +200,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `LimitedAvailabilityConfiguration` | 16.1 | ⬜ |  |  |
 | `LinearKeyframe` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `ListItemTint` | 14 | ⬜ |  |  |
-| `ListSectionSpacing` | 17 | ⬜ |  |  |
+| `ListSectionSpacing` | 17 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | `.default`, `.compact`, `.custom(_:)` |
 | `LocalCoordinateSpace` | 17 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
 | `LocalizedStringKey` | 13 | 🟠 | [#147](https://github.com/MitchellSPeterson/OneSim/issues/147) | The key, including interpolations, is the value. No bundle lookup |
 | `MatchedGeometryProperties` | 14 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
@@ -247,7 +247,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `PrimitiveButtonStyleConfiguration` | 13 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
 | `ProgressViewStyleConfiguration` | 14 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
 | `ProjectionTransform` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | 2D matrix, concatenation and inversion. CATransform3D initializer and platform perspective filtering are gaps. |
-| `Prominence` | 15 | ⬜ |  |  |
+| `Prominence` | 15 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
 | `ProposedViewSize` | 16 | ✅ | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) |  |
 | `PushTransition` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `RectangleCornerInsets` | 26 | ⬜ |  |  |

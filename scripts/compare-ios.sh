@@ -39,6 +39,7 @@ layout="$guests/layout"
 typeapp="$guests/type"
 linespacing="$guests/line-spacing"
 controlstyling="$guests/control-styling"
+listrows="$guests/list-rows"
 anim="$guests/animation"
 blurreplace="$guests/blur-replace"
 controls="$guests/controls"
@@ -63,6 +64,7 @@ if want swiftui && [ -z "$smoke" ]; then
   scripts/build-swift-app.sh examples/swiftui-type "$typeapp"
   scripts/build-swift-app.sh examples/swiftui-line-spacing "$linespacing"
   scripts/build-swift-app.sh examples/swiftui-control-styling "$controlstyling"
+  scripts/build-swift-app.sh examples/swiftui-list-rows "$listrows"
   scripts/build-swift-app.sh examples/swiftui-animation "$anim"
   scripts/build-swift-app.sh examples/swiftui-blur-replace "$blurreplace"
   scripts/build-swift-app.sh examples/swiftui-controls "$controls"
@@ -205,6 +207,23 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     csshot dark   --click Dark
     echo "== SwiftUI control styling (iOS $ios)"
     python3 scripts/compare_ios.py "$fx/swiftui-control-styling-ios" "$csout/onesim" "$csout" || rc=1
+    # SwiftUI list row and section modifiers (tests/fixtures/ios27/swiftui-list-rows-ios/README.md).
+    lrout=$out/swiftui-list-rows; mkdir -p "$lrout/onesim"
+    lrshot() { local name=$1; shift; ./target/debug/onesim run "$listrows" "${base[@]}" "$@" --screenshot "$lrout/onesim/$name.png" >/dev/null; }
+    if [ ! -d "$fx/swiftui-list-rows-ios" ]; then
+      echo "Missing iOS $ios list-rows references: $fx/swiftui-list-rows-ios" >&2
+      rc=1
+    else
+      lrshot rows        --click Rows
+      lrshot separators  --click Separators
+      lrshot plain       --click Plain
+      lrshot spacing     --click Spacing
+      lrshot tall        --click Tall
+      lrshot short       --click Short
+      lrshot edit-active --click Edit --click Edit --wait 1000
+      echo "== SwiftUI list rows (iOS $ios)"
+      python3 scripts/compare_ios.py "$fx/swiftui-list-rows-ios" "$lrout/onesim" "$lrout" || rc=1
+    fi
     # SwiftUI animation: tests/fixtures/swiftui-animation-ios (see its README). --wait 600 settles all spring/ease animations.
     aout=$out/swiftui-animation; mkdir -p "$aout/onesim"
     ashot() { local name=$1; shift; ./target/debug/onesim run "$anim" "${base[@]}" "$@" --screenshot "$aout/onesim/$name.png" >/dev/null; }

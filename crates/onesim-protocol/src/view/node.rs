@@ -429,6 +429,16 @@ pub struct Section {
     pub toggle: Option<u64>,
     #[serde(default)]
     pub rows: Vec<ViewNode>,
+    /// `.listSectionSeparator`: the separator at the section's top and bottom (and a first row's top / last row's
+    /// bottom `.listRowSeparator`, which take precedence).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separator: Option<super::EdgeVisibility>,
+    /// `.listSectionSpacing` at the section (its own or the list's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<super::SectionSpacing>,
+    /// `.headerProminence`: `increased` draws the header in bold primary title text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prominence: Option<super::Prominence>,
 }
 
 /// `listRow` modifier on a list row (section T).
@@ -446,6 +456,18 @@ pub struct ListRowMod {
     /// A row being reordered is drawn this far (pt) below its place, above the other rows.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub lift: f64,
+    /// `.listRowBackground`: drawn across the whole row in place of the cell's own background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<Box<ViewNode>>,
+    /// `.listRowInsets`: content insets (missing edges keep the style's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insets: Option<super::RowInsets>,
+    /// `.listRowSeparator`: separator above / below the row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separator: Option<super::EdgeVisibility>,
+    /// `.listRowSeparatorTint`: separator colors above / below the row.
+    #[serde(default, rename = "separatorTint", skip_serializing_if = "Option::is_none")]
+    pub separator_tint: Option<super::EdgeTint>,
 }
 
 /// `.swipeActions` (and swipe-to-delete) state of a row. `open` is the edge whose actions show at rest (the row moved
