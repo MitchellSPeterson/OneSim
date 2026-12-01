@@ -48,6 +48,9 @@ test('unavailable services, declared installed clients and native exception name
   const f = fixture(t, { ios: { infoPlist: { LSApplicationQueriesSchemes: ['message', 'ms-outlook'] } } });
   assert.equal(await f.mailAPI.isAvailableAsync(), false);
   assert.equal(await f.smsAPI.isAvailableAsync(), false);
+  for (const attachments of [5, [5], [{ uri: 1, mimeType: 'text/plain', filename: 'note.txt' }]]) {
+    await assert.rejects(f.smsAPI.sendSMSAsync(['1'], 'x', { attachments }), { code: 'ERR_ARGUMENT_CAST' });
+  }
   for (const release of ['', 'ios27/']) {
     const url = new URL(
       '../../../tests/fixtures/' + release + 'rn-communication-ios/oracle-before.json',

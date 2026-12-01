@@ -166,15 +166,16 @@ module.exports = function communication(rt, h, { panel, files, coded }) {
   async function sendSMSAsync(addresses, message, options = {}) {
     arrayOfStrings(addresses, 'addresses');
     if (typeof message !== 'string') throw coded('ERR_ARGUMENT_CAST', 'Expected message string');
-    check('sms', sms.available);
-    if (!Array.isArray(options?.attachments ?? []))
+    const attachments = options?.attachments ?? [];
+    if (!Array.isArray(attachments))
       throw coded('ERR_ARGUMENT_CAST', 'Expected an array of SMS attachments');
+    if (attachments.some((a) => !a || ![a.mimeType, a.filename, a.uri].every((v) => typeof v === 'string')))
+      throw coded('ERR_ARGUMENT_CAST', 'Invalid SMS attachment');
+    check('sms', sms.available);
     active.add('sms');
     try {
       const names = [];
-      for (const a of options?.attachments ?? []) {
-        if (!a || ![a.mimeType, a.filename, a.uri].every((v) => typeof v === 'string'))
-          throw coded('ERR_ARGUMENT_CAST', 'Invalid SMS attachment');
+      for (const a of attachments) {
         if (!a.mimeType) fail('SMSMimeTypeException', 'Failed to find UTI for mimeType: ' + a.mimeType);
         if (/^(?:https?:|data:)/i.test(a.uri)) {
           try {
