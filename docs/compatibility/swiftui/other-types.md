@@ -88,7 +88,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `CubicKeyframe` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `DatePickerComponents` | 13 | ✅ | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Date and hour/minute on iOS. |
 | `DatePickerStyleConfiguration` | 16 | ✅ | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Label, selection, bounds and components for custom styles. |
-| `DefaultFocusEvaluationPriority` | 16 | ⬜ |  |  |
+| `DefaultFocusEvaluationPriority` | 16 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Automatic focus on appearance and user-initiated priority for Tab region entry. Native automatic relocation is unavailable. |
 | `DefaultToolbarItem` | 26 | ⬜ |  |  |
 | `DeviceHinge` | 13 | ⬜ |  |  |
 | `DeviceHingeContext` | 13 | ⬜ |  |  |
@@ -130,7 +130,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `EmptyWidgetConfiguration` | 14 | ⬜ |  |  |
 | `EnabledTextSelectability` | 15 | ⬜ |  |  |
 | `EnvironmentValues` | 13 | 🟠 | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) | `colorScheme`, `dismiss`, `dynamicTypeSize`, size classes, `isEnabled`, `openURL`, `scenePhase`, `EnvironmentKey` subscripts, `contentTransition`, `contentTransitionAddsDrawingGroup` |
-| `EventModifiers` | 13 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Spatial events currently report no modifiers |
+| `EventModifiers` | 13 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Native window supplies shift, control, option, command and keypad. RPC supplies the full mask. Window caps lock/function and spatial event modifiers are unavailable. |
 | `EveryMinuteTimelineSchedule` | 15 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `ExplicitTimelineSchedule` | 15 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `ExternalNonInteractiveAccessory` | 27 | ⬜ |  |  |
@@ -145,8 +145,8 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `FindContext` | 26 | ⬜ |  |  |
 | `FittedPresentationSizing` | 18 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) | No effect in compact width |
 | `FixedTextVariant` | 18 | ⬜ |  |  |
-| `FocusedValues` | 14 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
-| `FocusInteractions` | 17 | ⬜ |  |  |
+| `FocusedValues` | 14 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Typed key storage and resolution within the guest’s active tree. Native multi-window arbitration is unavailable. |
+| `FocusInteractions` | 17 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Activation and edit values are accepted. Both use the same click and Tab navigation. |
 | `Font` | 13 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Text styles and `.system(size:weight:design:)`. `Font.Width` statics are -0.3, -0.2, 0, and 0.3 |
 | `ForEachSectionCollection` | 18 | ⬜ |  |  |
 | `ForEachSubviewCollection` | 18 | ⬜ |  |  |
@@ -170,8 +170,8 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `HorizontalAlignment` | 13 | ✅ |  |  |
 | `HorizontalDirection` | 18 | ⬜ |  |  |
 | `HorizontalEdge` | 15 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
-| `HoverEffect` | 13.4 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
-| `HoverPhase` | 16 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `HoverEffect` | 13.4 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Built-in style constants. Custom hover effects and native rendering are unavailable. |
+| `HoverPhase` | 16 | ✅ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
 | `HStackLayout` | 16 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
 | `IdentityTransition` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `ImagePaint` | 13 | ⬜ | [#147](https://github.com/MitchellSPeterson/OneSim/issues/147) |  |
@@ -180,13 +180,13 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `InspectorCommands` | 17 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | Builds; iPhones show no menus |
 | `InterfaceOrientation` | 15 | ⬜ |  |  |
 | `ItemProviderTableRowModifier` | 16 | ⬜ |  |  |
-| `KeyboardShortcut` | 14 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
-| `KeyEquivalent` | 14 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `KeyboardShortcut` | 14 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Key and modifier matching, default and cancel actions. Localization mode is stored. Automatic localization and RTL mirroring are unavailable. |
+| `KeyEquivalent` | 14 | ✅ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
 | `KeyframesBuilder` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `KeyframeTimeline` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `KeyframeTrack` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `KeyframeTrackContentBuilder` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
-| `KeyPress` | 17 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `KeyPress` | 17 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Key, characters, phase and supplied modifiers. Browser delivery and some native key metadata, including caps lock and function in the window, are unavailable. |
 | `LabeledContentStyleConfiguration` | 16 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
 | `LabelStyleConfiguration` | 14 | ⬜ |  |  |
 | `LayoutDirection` | 13 | ✅ | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) |  |
@@ -225,11 +225,11 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `PagePresentationSizing` | 18 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) | No effect in compact width |
 | `PagingScrollTargetBehavior` | 17 | ✅ | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) |  |
 | `PaletteSelectionEffect` | 17 | ⬜ |  |  |
-| `PencilDoubleTapGestureValue` | 17.5 | ⬜ |  |  |
-| `PencilHoverPose` | 17.5 | ⬜ |  |  |
-| `PencilPreferredAction` | 17.5 | ⬜ |  |  |
-| `PencilSqueezeGesturePhase` | 17.5 | ⬜ |  |  |
-| `PencilSqueezeGestureValue` | 17.5 | ⬜ |  |  |
+| `PencilDoubleTapGestureValue` | 17.5 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Synthetic event value with optional hover pose. |
+| `PencilHoverPose` | 17.5 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Synthetic local location, anchor, distance and angles. |
+| `PencilPreferredAction` | 17.5 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Action constants are available. Native settings and system action dispatch are unavailable. |
+| `PencilSqueezeGesturePhase` | 17.5 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Synthetic active, ended and failed phases. |
+| `PencilSqueezeGestureValue` | 17.5 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Synthetic event value with optional hover pose. |
 | `PeriodicTimelineSchedule` | 15 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `PinnedScrollableViews` | 14 | ✅ |  |  |
 | `PopoverAttachmentAnchor` | 13 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) |  |

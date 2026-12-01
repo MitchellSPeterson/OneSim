@@ -21,6 +21,7 @@ pub const COMMANDS: &[&str] = &[
     "open_url",
     "continue_user_activity",
     "send_pointer_event",
+    "send_pencil_event",
     "send_drag_phase",
     "send_keyboard_event",
     "tick",
@@ -67,8 +68,8 @@ impl Host {
             "get_capabilities" => ok(json!({
                 "frameworks": ["swiftui", "react-native", "compose"], "platforms": ["ios", "android"], "commands": COMMANDS, "headless": true,
                 "devices": DEVICES.iter().map(|d| d.name).collect::<Vec<_>>(),
-                "pointer_events": ["down", "up", "click", "scroll"],
-                "keyboard": {"events": ["text", "key"], "keys": ["backspace", "enter", "back"]},
+                "pointer_events": ["down", "up", "click", "hover", "scroll"],
+                "keyboard": {"events": ["text", "key", "press"], "keys": ["backspace", "enter", "back"]},
                 "views": ["text", "vstack", "hstack", "zstack", "spacer", "button", "color", "rectangle", "shape", "divider",
                           "scroll", "list", "navigation", "toggle", "stepper", "text_field", "picker", "slider", "progress", "image", "label", "empty",
                           "canvas", "canvasItem", "visualEffect"],
@@ -121,6 +122,11 @@ impl Host {
                 let a: PointerParams = p(params)?;
                 let (hit, action) = self.pointer(&a.session_id, a.event)?;
                 ok(json!({"hit": hit, "action": action}))
+            }
+            "send_pencil_event" => {
+                let a: PencilParams = p(params)?;
+                let handled = self.pencil(&a.session_id, a.x, a.y, a.phase, a.pose)?;
+                ok(json!({"handled": handled}))
             }
             "send_drag_phase" => {
                 let a: DragPhaseParams = p(params)?;

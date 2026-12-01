@@ -34,7 +34,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `EnvironmentalModifier` | 13 | ⬜ |  |  |
 | `EnvironmentKey` | 13 | ✅ | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) |  |
 | `FileDocument` | 14 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) | Deprecated |
-| `FocusedValueKey` | 14 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `FocusedValueKey` | 14 | ✅ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
 | `GeometryEffect` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `Gesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) | Custom gestures recognize their `body` |
 | `InsettableShape` | 13 | ✅ | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) |  |

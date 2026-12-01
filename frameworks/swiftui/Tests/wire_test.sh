@@ -9,6 +9,8 @@ OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
 /usr/bin/python3 -I "$(dirname "$0")/environment_presentation_test.py" "$OUT/environmentpresentationlab"
 "$ROOT/scripts/build-swift-app.sh" "$(dirname "$0")/AsyncLifecycleLab.swift" "$OUT/asynclifecyclelab" AsyncLifecycleLab
 /usr/bin/python3 -I "$(dirname "$0")/async_lifecycle_test.py" "$OUT/asynclifecyclelab"
+"$ROOT/scripts/build-swift-app.sh" "$(dirname "$0")/SwiftInputLab.swift" "$OUT/swiftinputlab" SwiftInputLab
+/usr/bin/python3 -I "$(dirname "$0")/swift_input_test.py" "$OUT/swiftinputlab"
 "$ROOT/scripts/build-swift-app.sh" "$ROOT/examples/swiftui-counter/CounterView.swift" "$OUT/counter" CounterView
 "$ROOT/scripts/build-swift-app.sh" "$ROOT/examples/swiftui-app-entry" "$OUT/entry"
 "$ROOT/scripts/build-swift-app.sh" "$ROOT/examples/swiftui-showcase" "$OUT/showcase"

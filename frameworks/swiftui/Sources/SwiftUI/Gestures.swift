@@ -69,7 +69,7 @@ public struct GestureMask: OptionSet {
     public static let all = GestureMask(rawValue: 3)
 }
 
-public struct EventModifiers: OptionSet, Hashable {
+public struct EventModifiers: OptionSet, Hashable, Sendable {
     public let rawValue: Int
     public init(rawValue: Int) { self.rawValue = rawValue }
     public static let capsLock = EventModifiers(rawValue: 1 << 0)

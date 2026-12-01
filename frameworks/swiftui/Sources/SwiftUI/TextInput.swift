@@ -140,7 +140,9 @@ struct _TextInput {
         let targets = context.focus
         if !targets.isEmpty {
             rt.textFocus[path] = targets
-            node["focused"] = targets.contains { $0.isFocused() }
+            let focused = targets.contains { $0.isFocused() }
+            node["focused"] = focused
+            if focused { rt.swiftInput.publishFocus() }
             node["focus_action"] = rt.registerAction {
                 for (id, others) in rt.textFocus where id != path {
                     for other in others { other.blur() }
@@ -343,6 +345,7 @@ public struct FocusState<Value: Hashable>: _StateProperty {
                     view.contains { $0.identity == id && $0.value == value }
                 }
                 if !matchingViews.isEmpty {
+                    _Runtime.shared.swiftInput.focus = nil
                     let retained = Set(matchingViews.joined().map(\.identity))
                     for other in targets.joined() where !retained.contains(other.identity) { other.blur() }
                 }
@@ -350,6 +353,7 @@ public struct FocusState<Value: Hashable>: _StateProperty {
             state.wrappedValue = newValue
         }
     }
+    var isReset: Bool { wrappedValue == resetValue }
     public var projectedValue: Binding { Binding(state: self) }
 
     private var identity: ObjectIdentifier {

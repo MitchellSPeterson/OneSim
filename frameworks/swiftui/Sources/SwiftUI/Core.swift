@@ -246,6 +246,7 @@ final class _Runtime {
     var fields: [UInt64: (String) -> Void] = [:]
     var sliderEdits: [String: (Bool) -> Void] = [:]
     var textInput = _TextInputContext()
+    let swiftInput = _SwiftInputState()
     var textFocus: [String: [_TextFocus]] = [:]
     var disabled = false
     var buttonStyle = "automatic"
@@ -450,6 +451,24 @@ final class _Runtime {
     }
 
     private func _evaluate() -> Node {
+        let previousInput = swiftInput.registered
+        let hadValues = swiftInput.publishedValues
+        let previousChanges = changeSeen
+        let previousAnimations = animSeen
+        var tree = _evaluatePass()
+        if hadValues || swiftInput.publishedValues {
+            // Publishers can follow their readers in tree order.
+            swiftInput.updateValues()
+            changeSeen = previousChanges
+            animSeen = previousAnimations
+            tree = _evaluatePass()
+        }
+        changePending += swiftInput.removalCallbacks(previous: previousInput)
+        return tree
+    }
+
+    private func _evaluatePass() -> Node {
+        swiftInput.begin()
         actions.removeAll(keepingCapacity: true)
         fields.removeAll(keepingCapacity: true)
         let previousFocus = textFocus
@@ -736,7 +755,12 @@ func _f64(_ v: Any?) -> Double {
 func _applyLayout(_ line: String) {
     guard let obj = _jsonObject(line), let type = obj["type"] as? String else { return }
     let rt = _Runtime.shared
-    if type == "environment" {
+    if type == "swift_input" {
+        guard let sequence = obj["sequence"], let event = obj["event"] as? Node else { return }
+        let handled = rt.swiftInput.handle(event)
+        if rt.dirty { rt.submitTree() }
+        _send(["type": "swift_input_answer", "sequence": sequence, "handled": handled])
+    } else if type == "environment" {
         let name = obj["dynamicTypeSize"] as? String ?? "large"
         if let size = DynamicTypeSize.allCases.first(where: { "\($0)" == name }) { rt.dynamicType = size }
         let scale = _f64(obj["displayScale"])

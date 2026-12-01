@@ -293,6 +293,13 @@ impl Ctx<'_> {
                 let inner = self.mods(v, rest, p, env);
                 Lay::new(inner.size, None, vec![(o.x, o.y, inner)])
             }
+            Modifier::SwiftInput(target) => {
+                let inner = self.mods(v, rest, p, env);
+                let mut node = Node::new(format!("{}#input{}", v.id, rest.len()), "swift_input");
+                node.inspect = false;
+                node.swift_input = Some(Box::new(target.clone()));
+                Lay::new(inner.size, Some(node), vec![(0.0, 0.0, inner)])
+            }
             Modifier::Gesture(g) => {
                 let inner = self.mods(v, rest, p, env);
                 gesture_layer(format!("{}#gesture{}", v.id, rest.len()), g, inner)

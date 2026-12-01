@@ -420,6 +420,7 @@ pub struct Node {
     pub(crate) vector_brush: Option<onesim_protocol::ComposeBrush>,
     /// `.containerShape(_:)` carried by a layout-only container node for descendant relative/concentric shapes.
     pub container_shape: Option<Box<onesim_protocol::ContainerShapeSpec>>,
+    pub swift_input: Option<Box<onesim_protocol::SwiftInputTarget>>,
     /// Custom SwiftUI `Shape` whose `path(in:)` is evaluated by the guest for its laid-out size.
     pub custom_shape: Option<CustomShapeEval>,
     pub shadow: Option<Shadow>,
@@ -505,6 +506,7 @@ impl Node {
             vector: None,
             vector_brush: None,
             container_shape: None,
+            swift_input: None,
             custom_shape: None,
             shadow: None,
             glass: None,
@@ -637,7 +639,7 @@ impl Scene {
         None
     }
 
-    fn hit_where(&self, x: f64, y: f64, accepts: impl Fn(&Node) -> bool) -> Option<usize> {
+    pub fn hit_where(&self, x: f64, y: f64, accepts: impl Fn(&Node) -> bool) -> Option<usize> {
         // Content scrolled under the navigation bar / status bar is not tappable there.
         // Under an alert or sheet only the presentation layer (and chrome drawn after it) is reachable.
         let modal = self.nodes.iter().rposition(|n| n.kind == "scrim");
