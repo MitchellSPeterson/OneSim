@@ -196,18 +196,23 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     lsshot line-spacing
     echo "== SwiftUI line spacing (iOS $ios)"
     python3 scripts/compare_ios.py "$fx/swiftui-line-spacing-ios" "$lsout/onesim" "$lsout" || rc=1
-    # SwiftUI list row and section modifiers (tests/fixtures/swiftui-list-rows-ios/README.md).
+    # SwiftUI list row and section modifiers (tests/fixtures/ios27/swiftui-list-rows-ios/README.md).
     lrout=$out/swiftui-list-rows; mkdir -p "$lrout/onesim"
     lrshot() { local name=$1; shift; ./target/debug/onesim run "$listrows" "${base[@]}" "$@" --screenshot "$lrout/onesim/$name.png" >/dev/null; }
-    lrshot rows        --click Rows
-    lrshot separators  --click Separators
-    lrshot plain       --click Plain
-    lrshot spacing     --click Spacing
-    lrshot tall        --click Tall
-    lrshot short       --click Short
-    lrshot edit-active --click Edit --click Edit --wait 1000
-    echo "== SwiftUI list rows (iOS $ios)"
-    python3 scripts/compare_ios.py "$fx/swiftui-list-rows-ios" "$lrout/onesim" "$lrout" || rc=1
+    if [ ! -d "$fx/swiftui-list-rows-ios" ]; then
+      echo "Missing iOS $ios list-rows references: $fx/swiftui-list-rows-ios" >&2
+      rc=1
+    else
+      lrshot rows        --click Rows
+      lrshot separators  --click Separators
+      lrshot plain       --click Plain
+      lrshot spacing     --click Spacing
+      lrshot tall        --click Tall
+      lrshot short       --click Short
+      lrshot edit-active --click Edit --click Edit --wait 1000
+      echo "== SwiftUI list rows (iOS $ios)"
+      python3 scripts/compare_ios.py "$fx/swiftui-list-rows-ios" "$lrout/onesim" "$lrout" || rc=1
+    fi
     # SwiftUI animation: tests/fixtures/swiftui-animation-ios (see its README). --wait 600 settles all spring/ease animations.
     aout=$out/swiftui-animation; mkdir -p "$aout/onesim"
     ashot() { local name=$1; shift; ./target/debug/onesim run "$anim" "${base[@]}" "$@" --screenshot "$aout/onesim/$name.png" >/dev/null; }
