@@ -1,0 +1,452 @@
+{
+  "mail": false,
+  "clients": [],
+  "sms": false,
+  "contacts": {
+    "status": "granted",
+    "accessPrivileges": "all",
+    "canAskAgain": true,
+    "expires": "never",
+    "granted": true
+  },
+  "calendar": {
+    "status": "granted",
+    "canAskAgain": true,
+    "expires": "never",
+    "granted": true
+  },
+  "reminders": {
+    "status": "undetermined",
+    "canAskAgain": true,
+    "expires": "never",
+    "granted": false
+  },
+  "contactsNext": true,
+  "calendarNext": true,
+  "voices": [
+    {
+      "identifier": "com.apple.voice.super-compact.en-US.Samantha",
+      "name": "Samantha",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Albert",
+      "name": "Albert",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.BadNews",
+      "name": "Bad News",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Bahh",
+      "name": "Bahh",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Bells",
+      "name": "Bells",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Boing",
+      "name": "Boing",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Bubbles",
+      "name": "Bubbles",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Cellos",
+      "name": "Cellos",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Deranged",
+      "name": "Wobble",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Fred",
+      "name": "Fred",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.GoodNews",
+      "name": "Good News",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Hysterical",
+      "name": "Jester",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Junior",
+      "name": "Junior",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Kathy",
+      "name": "Kathy",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Organ",
+      "name": "Organ",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Princess",
+      "name": "Superstar",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Ralph",
+      "name": "Ralph",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Trinoids",
+      "name": "Trinoids",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Whisper",
+      "name": "Whisper",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.speech.synthesis.voice.Zarvox",
+      "name": "Zarvox",
+      "quality": "Default",
+      "language": "en-US"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.en-GB.Daniel",
+      "name": "Daniel",
+      "quality": "Default",
+      "language": "en-GB"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.en-AU.Karen",
+      "name": "Karen",
+      "quality": "Default",
+      "language": "en-AU"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.en-IE.Moira",
+      "name": "Moira",
+      "quality": "Default",
+      "language": "en-IE"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.en-IN.Rishi",
+      "name": "Rishi",
+      "quality": "Default",
+      "language": "en-IN"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.en-ZA.Tessa",
+      "name": "Tessa",
+      "quality": "Default",
+      "language": "en-ZA"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.it-IT.Alice",
+      "name": "Alice",
+      "quality": "Default",
+      "language": "it-IT"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.sv-SE.Alva",
+      "name": "Alva",
+      "quality": "Default",
+      "language": "sv-SE"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.fr-CA.Amelie",
+      "name": "Amélie",
+      "quality": "Default",
+      "language": "fr-CA"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.ms-MY.Amira",
+      "name": "Amira",
+      "quality": "Default",
+      "language": "ms-MY"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.de-DE.Anna",
+      "name": "Anna",
+      "quality": "Default",
+      "language": "de-DE"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.he-IL.Carmit",
+      "name": "Carmit",
+      "quality": "Default",
+      "language": "he-IL"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.id-ID.Damayanti",
+      "name": "Damayanti",
+      "quality": "Default",
+      "language": "id-ID"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.bg-BG.Daria",
+      "name": "Daria",
+      "quality": "Default",
+      "language": "bg-BG"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.nl-BE.Ellen",
+      "name": "Ellen",
+      "quality": "Default",
+      "language": "nl-BE"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.ro-RO.Ioana",
+      "name": "Ioana",
+      "quality": "Default",
+      "language": "ro-RO"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.pt-PT.Joana",
+      "name": "Joana",
+      "quality": "Default",
+      "language": "pt-PT"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.th-TH.Kanya",
+      "name": "Kanya",
+      "quality": "Default",
+      "language": "th-TH"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.ja-JP.Kyoko",
+      "name": "Kyoko",
+      "quality": "Default",
+      "language": "ja-JP"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.hr-HR.Lana",
+      "name": "Lana",
+      "quality": "Default",
+      "language": "hr-HR"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.sk-SK.Laura",
+      "name": "Laura",
+      "quality": "Default",
+      "language": "sk-SK"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.hi-IN.Lekha",
+      "name": "Lekha",
+      "quality": "Default",
+      "language": "hi-IN"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.uk-UA.Lesya",
+      "name": "Lesya",
+      "quality": "Default",
+      "language": "uk-UA"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.vi-VN.Linh",
+      "name": "Linh",
+      "quality": "Default",
+      "language": "vi-VN"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.pt-BR.Luciana",
+      "name": "Luciana",
+      "quality": "Default",
+      "language": "pt-BR"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.ar-001.Maged",
+      "name": "Majed",
+      "quality": "Default",
+      "language": "ar-001"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.hu-HU.Mariska",
+      "name": "Tünde",
+      "quality": "Default",
+      "language": "hu-HU"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.zh-TW.Meijia",
+      "name": "Meijia",
+      "quality": "Default",
+      "language": "zh-TW"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.el-GR.Melina",
+      "name": "Melina",
+      "quality": "Default",
+      "language": "el-GR"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.ru-RU.Milena",
+      "name": "Milena",
+      "quality": "Default",
+      "language": "ru-RU"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.es-ES.Monica",
+      "name": "Mónica",
+      "quality": "Default",
+      "language": "es-ES"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.ca-ES.Montserrat",
+      "name": "Montse",
+      "quality": "Default",
+      "language": "ca-ES"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.nb-NO.Nora",
+      "name": "Nora",
+      "quality": "Default",
+      "language": "nb-NO"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.es-MX.Paulina",
+      "name": "Paulina",
+      "quality": "Default",
+      "language": "es-MX"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.da-DK.Sara",
+      "name": "Sara",
+      "quality": "Default",
+      "language": "da-DK"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.fi-FI.Satu",
+      "name": "Satu",
+      "quality": "Default",
+      "language": "fi-FI"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.zh-HK.Sinji",
+      "name": "Sinji",
+      "quality": "Default",
+      "language": "yue-HK"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.fr-FR.Thomas",
+      "name": "Thomas",
+      "quality": "Default",
+      "language": "fr-FR"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.sl-SI.Tina",
+      "name": "Tina",
+      "quality": "Default",
+      "language": "sl-SI"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.zh-CN.Tingting",
+      "name": "Tingting",
+      "quality": "Default",
+      "language": "zh-CN"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.nl-NL.Xander",
+      "name": "Xander",
+      "quality": "Default",
+      "language": "nl-NL"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.tr-TR.Yelda",
+      "name": "Yelda",
+      "quality": "Default",
+      "language": "tr-TR"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.ko-KR.Yuna",
+      "name": "Yuna",
+      "quality": "Default",
+      "language": "ko-KR"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.pl-PL.Zosia",
+      "name": "Zosia",
+      "quality": "Default",
+      "language": "pl-PL"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.cs-CZ.Zuzana",
+      "name": "Zuzana",
+      "quality": "Default",
+      "language": "cs-CZ"
+    },
+    {
+      "identifier": "com.apple.voice.super-compact.ta-IN.Vani",
+      "name": "Vani",
+      "quality": "Default",
+      "language": "ta-IN"
+    },
+    {
+      "identifier": "com.apple.voice.compact.kn-IN.Alpana",
+      "name": "Soumya",
+      "quality": "Default",
+      "language": "kn-IN"
+    },
+    {
+      "identifier": "com.apple.voice.compact.te-IN.Geeta",
+      "name": "Geeta",
+      "quality": "Default",
+      "language": "te-IN"
+    },
+    {
+      "identifier": "com.apple.voice.compact.bn-IN.Paya",
+      "name": "Piya",
+      "quality": "Default",
+      "language": "bn-IN"
+    }
+  ],
+  "mailUnavailable": {
+    "code": "ERR_CANNOT_SEND_MAIL",
+    "message": "Calling the 'composeAsync' function has failed\n→ Caused by: Mail services are not available, make sure you're signed into the Mail app"
+  },
+  "smsUnavailable": {
+    "code": "ERR_S_MS_UNAVAILABLE",
+    "message": "Calling the 'sendSMSAsync' function has failed\n→ Caused by: SMS service is not available"
+  },
+  "syntheticContact": "Atlas Example",
+  "syntheticEvent": "OneSim atlas review",
+  "nextContact": "Atlas",
+  "nextEvent": {
+    "code": "ERR_UNAVAILABLE",
+    "message": "The method or property Calendar.getDefaultCalendar is not available on ios, are you sure you've linked all the native dependencies properly?"
+  },
+  "print": 1
+}

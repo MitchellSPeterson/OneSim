@@ -220,9 +220,27 @@ pub(crate) fn rn_tab_bar(params: &SceneParams, fonts: &mut Fonts, t: &TabBar, ho
     }
 }
 
-/// Presentation layers over a React Native screen: `alert` (`Alert.alert`, the scrim and card of `.alert`), `dialog`
-/// without an anchor (`ActionSheetIOS.showActionSheetWithOptions`) and `share` (`showShareActionSheetWithOptions`, the
-/// share sheet of `ShareLink`).
+impl Ctx<'_> {
+    fn presentation_sheet(&mut self, layer: &Layer, id: &str, pos: crate::SheetPos, depth: usize, geo: &Geo) -> Option<Lay> {
+        let Layer::Sheet { content, detents, drag_indicator, dismiss, background, corner_radius, background_interaction, content_interaction } = layer else { return None };
+
+        let large = (geo.h - geo.safe_top - SHEET_TOP_GAP - depth as f64 * SHEET_STACK_STEP).max(1.0);
+        let style = SheetStyle {
+            background: background.as_deref(),
+            corner_radius: *corner_radius,
+            interactive_up_through: match background_interaction {
+                Some(onesim_protocol::BackgroundInteraction::Enabled { up_through }) => {
+                    Some(up_through.map_or(f64::INFINITY, |d| Ctx::detent_h(&d, geo.h, large)))
+                }
+                _ => None,
+            },
+            scrolls_first: *content_interaction == Some(onesim_protocol::ContentInteraction::Scrolls),
+        };
+        Some(self.sheet(id, content, detents, *drag_indicator, *dismiss, &style, pos, depth, geo))
+    }
+}
+
+/// Draw React Native alerts, action and share sheets, and the sheets or covers used by Expo pickers.
 pub(crate) fn rn_alerts(params: &SceneParams, fonts: &mut Fonts, layers: &[Layer], out: &mut Vec<Node>) {
     let (w, h) = params.viewport;
     let geo = Geo { w, h, safe_top: params.device.safe_top, safe_bottom: params.device.safe_bottom, dev_bottom: params.device.safe_bottom, body: 17.0 };
@@ -236,6 +254,12 @@ pub(crate) fn rn_alerts(params: &SceneParams, fonts: &mut Fonts, layers: &[Layer
         let p = SceneParams { appearance: own.unwrap_or(params.appearance), ..params.reborrow() };
         let mut cx = ctx(&p, fonts);
         let lay = match layer {
+            Layer::Sheet { .. } => {
+                let id = format!("layer{i}");
+                let depth = layers[..i].iter().filter(|l| matches!(l, Layer::Sheet { .. })).count();
+                cx.presentation_sheet(layer, &id, params.sheets.get(&id).copied().unwrap_or_default(), depth, &geo).unwrap()
+            }
+            Layer::Cover { content } => cx.cover(content, &geo),
             Layer::Banner { content, action } => cx.notification_card(content, Some(*action), &geo, &mut banner_y),
             Layer::NotificationPermission { content } => cx.notification_card(content, None, &geo, &mut banner_y),
             Layer::Alert { title, message, actions } => cx.alert(title, message.as_deref(), actions, &geo),
@@ -343,21 +367,9 @@ fn layout_inner<'a>(root: &ViewNode, params: &'a SceneParams<'a>, fonts: &'a mut
         cx.desat = tints_gray(&layers[i + 1..]);
         cx.sheet_up = layers[i + 1..].iter().any(|l| matches!(l, Layer::Sheet { .. }));
         let lay = match layer {
-            Layer::Sheet { content, detents, drag_indicator, dismiss, background, corner_radius, background_interaction, content_interaction } => {
+            Layer::Sheet { .. } => {
                 let depth = layers[..i].iter().filter(|l| matches!(l, Layer::Sheet { .. })).count();
-                let large = (h - safe_top - SHEET_TOP_GAP - depth as f64 * SHEET_STACK_STEP).max(1.0);
-                let style = SheetStyle {
-                    background: background.as_deref(),
-                    corner_radius: *corner_radius,
-                    interactive_up_through: match background_interaction {
-                        Some(onesim_protocol::BackgroundInteraction::Enabled { up_through }) => {
-                            Some(up_through.map_or(f64::INFINITY, |d| Ctx::detent_h(&d, h, large)))
-                        }
-                        _ => None,
-                    },
-                    scrolls_first: *content_interaction == Some(onesim_protocol::ContentInteraction::Scrolls),
-                };
-                cx.sheet(&id, content, detents, *drag_indicator, *dismiss, &style, params.sheets.get(&id).copied().unwrap_or_default(), depth, &geo)
+                cx.presentation_sheet(layer, &id, params.sheets.get(&id).copied().unwrap_or_default(), depth, &geo).unwrap()
             }
             Layer::Cover { content } => cx.cover(content, &geo),
             Layer::Banner { content, action } => cx.notification_card(content, Some(*action), &geo, &mut banner_y),

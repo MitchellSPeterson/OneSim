@@ -50,7 +50,7 @@ pub enum GuestMessage {
     Event { name: String, #[serde(default)] detail: serde_json::Value },
     /// React Native native-module inventory, once after boot (same shape as the API's `modules.list`).
     Modules { modules: serde_json::Value },
-    /// Work for the host (React Native, section H): `method` `image.blurhash` / `image.thumbhash` / `text.render`.
+    /// Work for the host (React Native, section H): `method` `image.blurhash` / `image.thumbhash` / `text.render` / `print.pdf`.
     /// The host answers with `HostMessage::Response` carrying the same `id`.
     Request { id: u64, method: String, #[serde(default)] params: serde_json::Value },
 }
@@ -821,6 +821,12 @@ mod tests {
         assert!(matches!(&r, GuestMessage::Request { id: 7, method, params } if method == "image.blurhash" && params["x"] == 4));
         let ok = serde_json::to_value(HostMessage::Response { id: 7, result: Some(serde_json::json!("LEHV6n")), error: None }).unwrap();
         assert_eq!(ok, serde_json::json!({"type": "response", "id": 7, "result": "LEHV6n"}));
+        let print: GuestMessage = serde_json::from_value(serde_json::json!({
+            "type":"request", "id":9, "method":"print.pdf",
+            "params":{"html":"<p>Atlas</p>", "pageSize":{"width":612,"height":792},
+                      "printableRect":{"x":12,"y":24,"width":588,"height":744}, "useMarkupFormatter":true}
+        })).unwrap();
+        assert!(matches!(print, GuestMessage::Request { id: 9, method, params } if method == "print.pdf" && params["printableRect"]["height"] == 744));
         let bad = serde_json::to_value(HostMessage::Response { id: 8, result: None, error: Some("no".into()) }).unwrap();
         assert_eq!(bad, serde_json::json!({"type": "response", "id": 8, "error": "no"}));
     }

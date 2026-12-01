@@ -133,3 +133,12 @@ CSS animations/transitions, exiting/layout/shared-element animations. Check: `no
 Run `npm ci` in `examples/expo-notifications`, then `node frameworks/react-native/guest/run-notifications.mjs` from the repository root. Dispatch exercises the pinned Expo wrappers, permission decisions, calendar scheduling, foreground banners, task registration and cold launches.
 
 Notifications, category definitions and task registrations persist for the session. Hold a banner for category actions, tap to open, or swipe it up to leave its delivered record in place. Background processing tasks require the Expo background-task plugin or the iOS processing background mode. Remote notification tasks require the corresponding notification plugin option or background mode. Prebuilt bundles without manifest configuration cannot register background modes. The simulated device runs processing tasks on explicit triggers. While a worker is stopped, overdue notifications reconcile at its next launch. [Simulation commands](../../docs/api.md#expo-notification-and-task-simulation-on-ios)
+
+### Communication modules (iOS)
+
+`examples/expo-communication` runs the pinned mail, SMS, contacts, calendar, speech and print packages.
+Use `npm ci --prefix examples/expo-communication`, build `onesim-cli`, then run
+`node frameworks/react-native/guest/run-communication.mjs` for the Metro wire test.
+The example creates and deletes its own synthetic contact and calendar event. Its Oracle action logs
+native permission records, capabilities, speech voices and API outcomes. Mail and SMS use the
+unavailable iOS Simulator profile by default. See the [simulation controls](../../docs/api.md#expo-communication-simulation-on-ios).

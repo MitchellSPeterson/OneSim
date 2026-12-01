@@ -473,6 +473,17 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot fonts-dark         --dark --click Fonts
     }
     [ -z "$smoke" ] || continue
+    rr_states_communication() {
+      rrshot home
+      rrshot home-dark --dark
+      rrshot mail-unavailable --click Mail --click Availability
+      rrshot sms-unavailable --click SMS --click Availability
+      rrshot contacts-record --click Contacts --click Request --click "Allow Full Access" --click "Test contact"
+      rrshot calendar-event --click Calendar --click Request --click Allow --click "Test event"
+      rrshot speech-done --click Speech --click Speak --wait 3000
+      rrshot print-file --click Print --click "To file" --wait 500
+    }
+    rr_group examples/expo-communication communication rr_states_communication rn-communication-ios
     rr_states_notifications() {
       rrshot home
       rrshot scheduled --click Request --click Allow --click Schedule --wait 300

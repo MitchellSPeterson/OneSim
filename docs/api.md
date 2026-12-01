@@ -193,6 +193,17 @@ reconnects calls `events.subscribe` with the last `seq` it saw.
 - Guest → host `{"type":"event","name":"navigation.changed"|"module.unsupported"|"module.called",...,"detail":{...}}` (existing event line).
 - Host → guest `{"type":"simulate","module":"...","state":{...}}`.
 
+### Expo communication simulation on iOS
+
+| Module | Example state | Effect |
+|---|---|---|
+| `mail` | `{"available":true,"clients":["message://","ms-outlook://"]}` | Enable the draft editor and set installed client schemes. The default matches simulator availability. Client queries also respect the app's declared schemes. |
+| `sms` | `{"available":true}` | Enable the text message editor. Both composers emit a local `module.called` event when the user chooses Send. Set `result:"failed"` on either service to reject Send or `result:null` to restore success. |
+| `permissions` | `{"contacts":"limited","calendar":"granted"}` | Set `contacts`, `calendar`, `calendarWriteOnly` or `reminders` to `granted`, `denied` or `undetermined`. Contacts additionally accepts `limited`. Calendar access uses the app's Info.plist or config plugin. |
+| `contacts` | `{"add":[{"id":"atlas","givenName":"Atlas"}],"allowed":["atlas"]}` | Change the session address book. Other operations are `update`, `remove` and `reset:true`. Limited access exposes allowed contacts. |
+| `speech` | `{"instant":true}` | Drain the utterance queue with accelerated timing. Supply `voices` to replace the available voice records. |
+| `print` | `{"printers":[{"name":"Office","url":"ipp://office"}],"result":"completed"}` | Configure the simulated printers and job result. Other results are `cancelled`, `failed` and `null` for interactive selection. |
+
 ### Expo notification and task simulation on iOS
 
 Pass these module names and state objects to `modules.simulate`. Each action runs once, including across a guest reload.
