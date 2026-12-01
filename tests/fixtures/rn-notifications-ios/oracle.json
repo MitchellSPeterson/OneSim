@@ -1,0 +1,28 @@
+{
+  "empty": null,
+  "fold": 1919914200000,
+  "gap": 1899358200000,
+  "impossible": 1898645411000,
+  "ordinal": 1901851200000,
+  "permissions": {
+    "canAskAgain": true,
+    "expires": "never",
+    "granted": true,
+    "ios": {
+      "alertStyle": 1,
+      "allowsAlert": true,
+      "allowsAnnouncements": false,
+      "allowsBadge": true,
+      "allowsCriticalAlerts": null,
+      "allowsDisplayInCarPlay": null,
+      "allowsDisplayInNotificationCenter": true,
+      "allowsDisplayOnLockScreen": true,
+      "allowsPreviews": 1,
+      "allowsSound": true,
+      "providesAppNotificationSettings": false,
+      "status": 2
+    },
+    "status": "granted"
+  },
+  "week": 1894597200000
+}

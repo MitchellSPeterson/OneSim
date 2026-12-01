@@ -217,7 +217,7 @@ class Runtime {
     this.nextLayoutAnim = null; // LayoutAnimation.configureNext waiting for its commit: {config, total ms, done}
     this.layoutAnim = null; // ... committed, rides on the next emitted tree
     this.layoutAnimSeq = 0;
-    this.appState = 'active'; // AppState: active | inactive | background
+    this.appState = workerData?.launch?.appState || 'active'; // AppState: active | inactive | background
     this.liveTouch = null; // the finger down (last start / move), cancelled when the app resigns active
     this.touchGone = false;
     this.blobs = new Map(); // BlobModule store: blobId -> Buffer
@@ -618,13 +618,15 @@ class Runtime {
         }
         break;
       }
+      case 'gesture': this.registry?.notificationGesture?.(m); this.scheduleEmit(); break;
       case 'simulate': if (this.registry) this.registry.simulate(m.module, m.state, m.replay); else this.simQueue.push(m); break; // before boot: applied once the registry exists
       case 'action': { // a button of an alert / action sheet / share sheet: drop that layer, then run its handler
         const n = this.parents.has(m.id) && this.nodes.get(m.id);
         if (n && expoUI.viewName(n.viewName) && expoUI.action(n, cfg.platform, (event, payload) => this.dispatch(n, event, payload, 2))) break;
         const i = this.alerts.findIndex((a) => a.run.has(m.id));
         if (i < 0) return log(`OneSim: action ${m.id} matches no alert`);
-        const [a] = this.alerts.splice(i, 1);
+        const a = this.alerts[i];
+        if (a.kind !== 'banner') this.alerts.splice(i, 1);
         this.scheduleEmit();
         this.guard(a.run.get(m.id))();
         break;
@@ -644,6 +646,7 @@ class Runtime {
       case 'blur': this.blur(m.tag); break;
       case 'keyboard': this.keyboard(m.height); break;
       case 'text_input': { // `version` is ignored: the guest owns the text
+        if (this.registry?.notificationInput?.(m.field, m.text)) break;
         const n = this.nodes.get(m.field);
         if (n && expoUI.isField(n.viewName)) {
           const max = n.props.maxLength;
@@ -732,6 +735,11 @@ class Runtime {
   setAppState(state) {
     if (!['active', 'inactive', 'background'].includes(state) || state === this.appState) return;
     this.appState = state;
+    if (state === 'active' && this.mountOnForeground) {
+      const mount = this.mountOnForeground;
+      this.mountOnForeground = null;
+      mount();
+    }
     if (state !== 'active' && this.liveTouch) { const t = this.liveTouch; this.onMessage({ ...t, phase: 'cancel' }); this.touchGone = true; }
     this.emit('appStateDidChange', { app_state: state });
     this.scheduleEmit();
@@ -887,10 +895,10 @@ class Runtime {
   }
 
   // Full reload (DevSettings.reload, expo reloadAppAsync, React Refresh bail-out): main thread swaps the worker.
-  reload(reason) {
+  reload(reason, launch) {
     if (this.dead) return;
     log('OneSim: reload:', reason || '');
-    send({ type: '__reload', reason: String(reason || '') });
+    send({ type: '__reload', reason: String(reason || ''), launch });
   }
 
   dispose() {
@@ -901,6 +909,7 @@ class Runtime {
   makeRegistry(bundleSource) {
     const ver = /ReactNativeVersion\.major = (\d+);\s*ReactNativeVersion\.minor = (\d+);\s*ReactNativeVersion\.patch = (\d+)/.exec(bundleSource) || [0, 0, 0, 0];
     this.registry = require('./modules.js')(this, { node, log, sendError, sendEvent, unsupported, cfg, ver, insetsFor, loadImage, forgetImage, imageDone, readUri, nfetch, expo: this.expoClasses() });
+    if (workerData?.launch) this.registry.simulate(workerData.launch.module, workerData.launch.state, false);
     for (const m of this.simQueue.splice(0)) this.registry.simulate(m.module, m.state, m.replay);
     return this.registry;
   }
@@ -1124,7 +1133,11 @@ class Runtime {
       const key = keys.includes('main') ? 'main' : keys[0];
       if (!key) return sendError('no component registered with AppRegistry');
       const reg = this.getCallable('AppRegistry');
-      this.guard(() => reg.runApplication(key, { rootTag: ROOT_TAG, initialProps: {}, fabric: true }))();
+      const mount = this.guard(() => reg.runApplication(key, { rootTag: ROOT_TAG, initialProps: {}, fabric: true }));
+      if (workerData?.launch?.appState === 'background' && this.appState !== 'active') {
+        this.mountOnForeground = mount;
+        this.scheduleEmit();
+      } else mount();
       sendEvent(cfg.generation ? 'bundle.reloaded' : 'bundle.loaded', { url: bundleUrl });
       if (cfg.hmr) this.setupHmr();
       this.watchNavigation();
@@ -1207,11 +1220,11 @@ function mainThread() {
   process.on('exit', () => fs.rmSync(dataDir, { recursive: true, force: true }));
   const simulated = new Map(); // module -> merged `simulate` state, replayed into every new worker (state survives reloads)
   const out = (m) => process.stdout.write(JSON.stringify(m) + '\n');
-  const start = () => {
+  const start = (launch) => {
     if (worker) worker.terminate();
     out({ type: 'hello', protocol: 1 }); // every (re)start: the host drops what it told the previous worker (layout)
     base = last; // tree versions stay monotonic across reloads
-    const w = (worker = new Worker(__filename, { argv: process.argv.slice(2), stdout: false, stderr: false, workerData: { generation: ++generation, dataDir } }));
+    const w = (worker = new Worker(__filename, { argv: process.argv.slice(2), stdout: false, stderr: false, workerData: { generation: ++generation, dataDir, launch } }));
     for (const [module, state] of simulated) w.postMessage({ type: 'simulate', module, state, replay: true });
     const sockets = new Map();
     const fetching = createFetchSupervisor((message) => {
@@ -1232,7 +1245,7 @@ function mainThread() {
       }
       if (m.type === 'tree') { m.version += base; last = m.version; }
       if (w !== worker) return; // a worker that was already replaced
-      if (m.type === '__reload') return start();
+      if (m.type === '__reload') return start(m.launch);
       if (fetching.receive(m)) return;
       if (m.type !== '__ws') return out(m);
       const emit = (event, payload) => w.postMessage({ type: '__wsEvent', event, payload });
