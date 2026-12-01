@@ -157,7 +157,7 @@ extension View {
 
     @_disfavoredOverload
     public func background<S: ShapeStyle>(_ style: S, ignoresSafeAreaEdges edges: Edge.Set = .all) -> some View {
-        background(Rectangle().fill(style), alignment: .center)
+        background(Rectangle().fill(style).ignoresSafeArea(edges: edges), alignment: .center)
     }
 
     public func background(ignoresSafeAreaEdges edges: Edge.Set = .all) -> some View {
@@ -178,7 +178,7 @@ extension View {
 
     @_disfavoredOverload
     public func overlay<S: ShapeStyle>(_ style: S, ignoresSafeAreaEdges edges: Edge.Set = .all) -> some View {
-        overlay(Rectangle().fill(style), alignment: .center)
+        overlay(Rectangle().fill(style).ignoresSafeArea(edges: edges), alignment: .center)
     }
 
     public func overlay<S: ShapeStyle, T: Shape>(_ style: S, in shape: T, fillStyle: FillStyle = FillStyle()) -> some View {

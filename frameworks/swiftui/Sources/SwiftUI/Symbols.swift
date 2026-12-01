@@ -52,26 +52,10 @@ extension Label where Title == Text, Icon == Image {
 
 public enum ImageScale { case small, medium, large }
 
-/// Sets `contentMode` on the image node it wraps (other views ignore aspect ratio).
-struct _AspectView<Content: View>: View, _Flattenable {
-    typealias Body = Never
-    var body: Never { fatalError() }
-    let content: Content
-    let mode: String
-    func _children(_ path: String) -> [Node] {
-        var c = SwiftUI._children(content, path)
-        if !c.isEmpty, c[0]["kind"] as? String == "image" { c[0]["contentMode"] = mode }
-        return c
-    }
-}
-
 extension View {
     public func imageScale(_ scale: ImageScale) -> some View {
         _modified { ["imageScale": scale == .small ? "small" : scale == .large ? "large" : "medium"] }._settingEnvironment(\.imageScale, scale)
     }
-    public func scaledToFit() -> some View { _AspectView(content: self, mode: "fit") }
-    public func scaledToFill() -> some View { _AspectView(content: self, mode: "fill") }
-    public func aspectRatio(contentMode: ContentMode) -> some View { _AspectView(content: self, mode: contentMode == .fit ? "fit" : "fill") }
 }
 
 extension Image {
