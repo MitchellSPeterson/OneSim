@@ -471,10 +471,10 @@ impl Ctx<'_> {
                     spec.width = big.width;
                 }
                 let pitch = spec.pitch + env.line_spacing;
-                if pitch.is_finite() {
+                if pitch.is_finite() && env.line_spacing != 0.0 {
                     // Negative spacing removes the leading only: lines never come closer than the font's line
                     // height (iOS 27.2: -8 and -100 both give a 20.33 pt pitch at 17 pt).
-                    spec.pitch = pitch.max(spec.line_height);
+                    spec.pitch = pitch.max(spec.pitch.min(spec.line_height));
                 }
                 let mut l = self.text_lay_runs(&v.id, text, spec, fg, wrap, spans);
                 if env.redacted != 0 {

@@ -14,6 +14,7 @@ lists only what differs. `scripts/compare-ios.sh` renders every state with `--io
 | `swiftui-effects-ios` | `examples/swiftui-effects` | Light and dark effects screen |
 | `swiftui-type-ios` | `examples/swiftui-type` | the 2 states of `../swiftui-type-ios` |
 | `swiftui-animation-ios` | `examples/swiftui-animation` | the 3 states of `../swiftui-animation-ios` |
+| `swiftui-control-styling-ios` | `examples/swiftui-control-styling` | 4 states: label styles and symbols, control sizes and border shapes, redaction, preferred color scheme (see `../swiftui-control-styling-ios`) |
 | `swiftui-popovers-ios` | `examples/swiftui-popovers` | 11 states: popover as sheet and bubble, styled sheet, context menus, share sheet, PasteButton (see its README) |
 | `swiftui-forms-ios` | `examples/swiftui-forms` | 22 states: list and form styles, containers, edit mode, swipes (see its README) |
 | `rn-showcase-ios` | `examples/expo-showcase` in Expo Go 58.0.7 | the 18 states of `../rn-showcase-ios` |
