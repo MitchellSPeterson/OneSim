@@ -1,8 +1,8 @@
 # SwiftUI list row and section modifier references
 
 Captured from `examples/swiftui-list-rows` on the iPhone 18 Pro simulator running iOS 27.2 (1206 × 2622 px PNGs,
-light appearance, Large Dynamic Type). The iOS 26.5 set (iPhone 17 Pro, `../../swiftui-list-rows-ios/`) is not
-captured yet: the pinned 26.5 simulator was in use by another session.
+light appearance, Large Dynamic Type). The iOS 26.5 set (iPhone 17 Pro) is in
+`../../swiftui-list-rows-ios/`.
 
 Build the reference with:
 
