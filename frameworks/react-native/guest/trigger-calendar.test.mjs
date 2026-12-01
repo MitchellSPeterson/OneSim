@@ -23,6 +23,10 @@ test('recurring triggers and ISO calendar components', () => {
     assert.equal(next(fields), Date.parse(expected));
   assert.equal(next({ type: 'calendar', year: 2031, month: 2, day: 29 }), Date.parse('2031-03-01T23:59:30Z'));
   assert.equal(next({ type: 'calendar', day: 32 }), null);
+  assert.equal(compileTrigger(
+    { type: 'calendar', year: 2027, weekOfYear: 1, weekday: 1, hour: 0, minute: 0, second: 0 },
+    Date.UTC(2026, 11, 20), 'UTC',
+  ).due, Date.UTC(2027, 0, 10));
 });
 test('named zones and daylight saving', () => {
   const fields = { type: 'calendar', year: 2030, month: 1, day: 3, hour: 12 };

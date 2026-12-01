@@ -112,7 +112,6 @@ module.exports = function notifications(rt, h, moduleFor, actionId, files) {
   let timer,
     prompt,
     last = null,
-    pendingResponse = null,
     tokenReject;
   const handlers = new Map(),
     banners = new Map();
@@ -461,15 +460,7 @@ module.exports = function notifications(rt, h, moduleFor, actionId, files) {
         },
         async requestPermissionsAsync(options = {}) {
           if (prompt) return prompt;
-          if (state.auth === 1) return permission();
-          if (state.auth === 2 || state.auth === 4) {
-            for (const k of ['Alert', 'Badge', 'Sound'])
-              if (options['allow' + k]) state.settings['allows' + k] = true;
-            if (options.allowAlert) state.settings.alertStyle = 1;
-            if (options.provideAppNotificationSettings) state.settings.providesAppNotificationSettings = true;
-            save();
-            return permission();
-          }
+          if (state.auth === 1 || state.auth === 2 || state.auth === 4) return permission();
           if (options.allowProvisional) {
             authorize(3, options);
             return permission();
@@ -540,20 +531,11 @@ module.exports = function notifications(rt, h, moduleFor, actionId, files) {
       entry(
         emitter,
         {
-          addListener(name, fn) {
-            const sub = Object.getPrototypeOf(this).addListener.call(this, name, fn);
-            if (name === 'onDidReceiveNotificationResponse' && pendingResponse) {
-              const response = responseRecord(pendingResponse);
-              pendingResponse = null;
-              node.setImmediate(() => this.emit(name, response));
-            }
-            return sub;
-          },
           getLastNotificationResponse() {
             return responseRecord(last);
           },
           clearLastNotificationResponse() {
-            last = pendingResponse = null;
+            last = null;
           },
         },
         ['onDidReceiveNotification', 'onDidReceiveNotificationResponse', 'onDidClearNotificationResponse'],
@@ -629,7 +611,7 @@ module.exports = function notifications(rt, h, moduleFor, actionId, files) {
       backgroundtask: tasks.simulate,
       notifications(s, replay) {
         if (replay) return;
-        if (s.launchResponse) last = pendingResponse = copy(s.launchResponse);
+        if (s.launchResponse) last = copy(s.launchResponse);
         const status = authNames.indexOf(s.authorization);
         if (status >= 0) authorize(status);
         if (s.settings) {

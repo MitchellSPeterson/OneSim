@@ -99,6 +99,8 @@ test('settings, concurrent and interrupted prompts, provisional, denied and enti
   const [a, b] = await Promise.all(asks);
   assert.deepEqual(a, b);
   assert.equal(a.ios.allowsAlert, false);
+  const repeat = await s.perm.requestPermissionsAsync({ allowAlert: true, allowSound: true, provideAppNotificationSettings: true });
+  assert.deepEqual(repeat, a);
   await assert.rejects(s.badge.setBadgeCountAsync(-1), { code: 'ERR_UNEXPECTED' });
   assert.equal(await s.badge.setBadgeCountAsync(0), true);
   s.sim({ authorization: 'notDetermined' });

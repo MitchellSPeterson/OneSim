@@ -92,11 +92,14 @@ module.exports = function createRegistry(rt, h) {
     localauth: (s) => { sim.localauth = { success: s.success !== false, error: s.error }; }, // next authenticateAsync result
     permissions: (s, replay) => {
       for (const [k, v] of Object.entries(s)) {
-        if (!android && k === 'notifications') {
-          notifications.simulators.notifications({ authorization: {granted:'authorized', denied:'denied', undetermined:'notDetermined'}[v] }, replay);
+        const status = ['undetermined', 'denied', 'granted'].indexOf(v);
+        if (status < 0) {
+          log(`OneSim: simulate permissions: bad status ${JSON.stringify(v)} for ${k}`);
           continue;
         }
-        if (['granted', 'denied', 'undetermined'].includes(v)) sim.perms[k] = v; else log(`OneSim: simulate permissions: bad status ${JSON.stringify(v)} for ${k}`);
+        if (!android && k === 'notifications') {
+          notifications.simulators.notifications({ authorization: ['notDetermined', 'denied', 'authorized'][status] }, replay);
+        } else sim.perms[k] = v;
       }
     },
   };

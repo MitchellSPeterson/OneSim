@@ -57,9 +57,17 @@ export default function App() {
     const received = N.addNotificationReceivedListener((n) =>
       console.log('Dispatch received', n.request.identifier),
     );
-    const response = N.addNotificationResponseReceivedListener((r) =>
-      show(r.userText ? 'Reply · ' + r.userText : 'Opened · ' + r.notification.request.content.title),
-    );
+    const showResponse = (r) =>
+      show(r.userText ? 'Reply · ' + r.userText : 'Opened · ' + r.notification.request.content.title);
+    const last = N.getLastNotificationResponse();
+    if (last) {
+      showResponse(last);
+      N.clearLastNotificationResponse();
+    }
+    const response = N.addNotificationResponseReceivedListener((r) => {
+      console.log('Dispatch response event');
+      showResponse(r);
+    });
     return () => {
       received.remove();
       response.remove();

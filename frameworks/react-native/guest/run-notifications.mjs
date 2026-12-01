@@ -37,7 +37,9 @@ run(async () => {
   await click('Permissions', 'Access · granted');
   await click('Delivered', 'In notification center · 0');
   assert.equal(host.events.filter((e) => e.name === 'task.finished').length, executions);
-  // Cold response is visible through the listener installed by the freshly mounted app.
+  // The freshly mounted app reads the cold response without receiving a duplicate listener event.
+  const responseEvents = () => host.stderr.match(/Dispatch response event/g)?.length ?? 0;
+  const previousCount = responseEvents();
   await click('Deliver', 'Sent · Evening edition');
   await host.until(() => host.layers.some((l) => l.kind === 'banner'), 'immediate notification');
   host.send({
@@ -53,6 +55,7 @@ run(async () => {
   );
   host.send({ type: 'scene_phase', phase: 'active' });
   await see('Ready');
+  assert.equal(responseEvents(), previousCount);
   assert.deepEqual(host.errors, []);
   // Exercise hit testing and gesture dispatch through the host renderer.
   const inspect = (...interactions) =>
