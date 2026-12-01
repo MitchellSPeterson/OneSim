@@ -39,6 +39,8 @@ pub struct ShareLook {
     pub tile: (f64, f64),
     /// Leading edge and top of the title line.
     pub title: (f64, f64),
+    /// Leading edge and vertical offsets for a title with a file summary.
+    pub file_title: (f64, f64, f64),
     /// First cell's leading edge, cell pitch, cell width.
     pub cell: (f64, f64, f64),
     /// App icon size and its offset in the cell.
@@ -69,6 +71,7 @@ const IOS26: Look = Look {
         header_h: 104.33,
         tile: (24.33, 24.33),
         title: (103.33, 46.33),
+        file_title: (84.0, -8.0, 12.0),
         cell: (18.33, 88.33, 82.0),
         app_icon: (68.0, 7.0, 16.0),
         label_y: (92.0, 92.0),
@@ -94,6 +97,7 @@ const IOS27: Look = Look {
         header_h: 107.67,
         tile: (27.67, 28.0),
         title: (106.67, 50.67),
+        file_title: (88.0, -8.0, 12.0),
         cell: (19.67, 87.67, 82.0),
         app_icon: (66.0, 8.0, 16.0),
         label_y: (90.0, 88.0),

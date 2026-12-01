@@ -31,6 +31,7 @@ impl Ctx<'_> {
         let tile_fill = self.pick(SHARE_TILE);
         let mut kids: Vec<(f64, f64, Lay)> = vec![];
         // Header: the item's tile and title.
+        let file_tile = s.subtitle.is_some() && !s.link_glyph && !s.url && s.preview.is_none();
         let tile = if s.link_glyph && s.preview.is_none() {
             let (r, g2, b) = SHARE_LINK_GLYPH_FG;
             self.share_tile(&format!("{id}#tile"), SHARE_TILE_SIZE, SHARE_TILE_RADIUS, rgba(255, 255, 255, 1.0), None, "safari", SHARE_TILE_GLYPH, 400, rgba(r, g2, b, 1.0))
@@ -45,20 +46,26 @@ impl Ctx<'_> {
             }
             t
         } else {
-            self.share_tile(&format!("{id}#tile"), SHARE_TILE_SIZE, SHARE_TILE_RADIUS, tile_fill, None, "character.cursor.ibeam", SHARE_TILE_GLYPH, 300, secondary)
+            let (size, symbol, point_size) = if file_tile {
+                (SHARE_FILE_TILE_SIZE, "doc.text", SHARE_ACTION_GLYPH)
+            } else {
+                (SHARE_TILE_SIZE, "character.cursor.ibeam", SHARE_TILE_GLYPH)
+            };
+            self.share_tile(&format!("{id}#tile"), size, SHARE_TILE_RADIUS, tile_fill, None, symbol, point_size, 300, secondary)
         };
-        kids.push((m.tile.0, m.tile.1, tile));
+        kids.push((m.tile.0, m.tile.1 + (SHARE_TILE_SIZE - tile.size.h) / 2.0, tile));
         let tsz = SHARE_TITLE_PT;
         let (tfg, tw, ty) = if s.titled { (primary, 600, m.title.1 + SHARE_TITLED_DY) } else { (secondary, 400, m.title.1) };
         let tl = self.text_lay(&format!("{id}#title"), s.title, FontSpec::new(tsz, self.line_h(tsz), tw, TextAlign::Leading), tfg, None);
-        let tl = clip_w(tl, cw - m.title.0 - m.tile.0);
         if let Some(subtitle) = s.subtitle {
-            kids.push((m.title.0, ty - 8.0, tl));
-            let font = FontSpec::new(13.0, self.line_h(13.0), 400, TextAlign::Leading);
+            let (x, title_dy, subtitle_dy) = m.file_title;
+            let available = cw - x - m.tile.0;
+            kids.push((x, ty + title_dy, clip_w(tl, available)));
+            let font = FontSpec::new(SHARE_SUBTITLE_PT, self.line_h(SHARE_SUBTITLE_PT), 400, TextAlign::Leading);
             let detail = self.text_lay(&format!("{id}#subtitle"), subtitle, font, secondary, None);
-            kids.push((m.title.0, ty + 12.0, clip_w(detail, cw - m.title.0 - m.tile.0)));
+            kids.push((x, ty + subtitle_dy, clip_w(detail, available)));
         } else {
-            kids.push((m.title.0, ty, tl));
+            kids.push((m.title.0, ty, clip_w(tl, cw - m.title.0 - m.tile.0)));
         }
         for (i, y) in [(0, m.header_h), (1, m.sep.0)] {
             let mut sep = Node::new(format!("{id}#sep{i}"), "separator");

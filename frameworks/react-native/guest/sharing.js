@@ -5,14 +5,45 @@ const path = require('node:path');
 const { URL, pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 
-const extensions = new Map(Object.entries({
-  'public.plain-text': 'txt', 'text/plain': 'txt', 'public.jpeg': 'jpg', 'image/jpeg': 'jpg',
-  'public.png': 'png', 'image/png': 'png', 'com.adobe.pdf': 'pdf', 'application/pdf': 'pdf',
-  'public.json': 'json', 'application/json': 'json', 'public.mpeg-4': 'mp4', 'video/mp4': 'mp4',
-  'public.html': 'html', 'text/html': 'html', 'application/zip': 'zip', 'public.zip-archive': 'zip',
-}));
+// Preferred filename extensions as returned by UniformTypeIdentifiers.
+const extensions = new Map([
+  ['txt', 'public.plain-text', 'text/plain'],
+  ['md', 'net.daringfireball.markdown', 'text/markdown'],
+  ['csv', 'public.comma-separated-values-text', 'text/csv'],
+  ['html', 'public.html', 'text/html'],
+  ['css', 'public.css', 'text/css'],
+  ['js', 'com.netscape.javascript-source', 'text/javascript'],
+  ['xml', 'public.xml', 'application/xml', 'text/xml'],
+  ['json', 'public.json', 'application/json'],
+  ['pdf', 'com.adobe.pdf', 'application/pdf'],
+  ['docx', 'org.openxmlformats.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  ['jpeg', 'public.jpeg', 'image/jpeg'],
+  ['png', 'public.png', 'image/png'],
+  ['gif', 'com.compuserve.gif', 'image/gif'],
+  ['heic', 'public.heic', 'image/heic'],
+  ['webp', 'org.webmproject.webp', 'image/webp'],
+  ['svg', 'public.svg-image', 'image/svg+xml'],
+  ['mp3', 'public.mp3', 'audio/mpeg'],
+  ['mp4', 'public.mpeg-4', 'video/mp4'],
+  ['mov', 'com.apple.quicktime-movie', 'video/quicktime'],
+  ['zip', 'public.zip-archive', 'application/zip'],
+].flatMap(([ext, ...types]) => types.map(type => [type, ext])));
 
-module.exports = function sharing(rt, cfg, files, nfetch, show) {
+function fileSize(size) {
+  if (!size) return 'Zero KB';
+  if (size < 1000) return size + (size === 1 ? ' byte' : ' bytes');
+  const units = ['KB', 'MB', 'GB', 'TB', 'PB', 'EB'];
+  let index = 0;
+  let count = size / 1000;
+  while (index < units.length - 1 && count >= 999.5) {
+    count /= 1000;
+    index++;
+  }
+  const digits = Math.min(index, 2);
+  return new Intl.NumberFormat('en-US', { maximumFractionDigits: digits }).format(count) + ' ' + units[index];
+}
+
+module.exports = function sharing(rt, cfg, files, nfetch, show, log = () => {}) {
   const store = path.join(cfg.dataDir, 'sharing.json');
   const cache = files.legacyConstants.cacheDirectory + 'expo-sharing-tmp/';
   const inbox = files.legacyConstants.cacheDirectory + 'expo-sharing-inbox/';
@@ -63,13 +94,19 @@ module.exports = function sharing(rt, cfg, files, nfetch, show) {
       }
     }
   }
+  function removeStaged(uri) {
+    try { fs.rmSync(files.local(uri, true), { recursive: true, force: true }); }
+    catch { log('OneSim: unable to clean up a staged share'); }
+  }
   function clean() {
-    const root = files.local(cache, true);
-    if (!initialized && fs.existsSync(root)) {
-      for (const name of fs.readdirSync(root)) fs.rmSync(files.local(cache + encodeURIComponent(name), true), { recursive: true, force: true });
+    if (!initialized) {
+      initialized = true;
+      try {
+        const root = files.local(cache, true);
+        if (fs.existsSync(root)) for (const name of fs.readdirSync(root)) removeStaged(cache + encodeURIComponent(name));
+      } catch { log('OneSim: unable to access the share staging directory'); }
     }
-    initialized = true;
-    while (completed.length) fs.rmSync(files.local(completed.pop(), true), { recursive: true, force: true });
+    while (completed.length) removeStaged(completed.pop());
   }
   return {
     methods: {
@@ -85,22 +122,29 @@ module.exports = function sharing(rt, cfg, files, nfetch, show) {
           fs.accessSync?.(source, fs.constants.R_OK);
         } catch { throw new Error("You don't have access to the provided file"); }
         let name = path.basename(source);
-        const ext = extensions.get(options.UTI) || extensions.get(options.mimeType);
+        const ext = extensions.get(options.UTI) || extensions.get(String(options.mimeType).toLowerCase());
         let staged;
         if (ext && path.extname(name) !== '.' + ext) {
-          staged = cache + session + '/' + randomUUID();
-          fs.mkdirSync(files.local(staged, true), { recursive: true });
-          name += '.' + ext;
-          const dest = files.local(staged + '/' + encodeURIComponent(name), true);
-          try { fs.linkSync(source, dest); } catch { fs.cpSync(source, dest); }
-          source = dest;
+          const directory = cache + session + '/' + randomUUID();
+          const stagedName = name + '.' + ext;
+          try {
+            fs.mkdirSync(files.local(directory, true), { recursive: true });
+            const dest = files.local(directory + '/' + encodeURIComponent(stagedName), true);
+            try { fs.linkSync(source, dest); } catch { fs.cpSync(source, dest); }
+            staged = directory;
+            source = dest;
+            name = stagedName;
+          } catch {
+            removeStaged(directory);
+            log('OneSim: sharing the original file because type staging failed');
+          }
         }
         try {
           const suffix = path.extname(name);
           const size = fs.statSync(source).size;
-          const type = ({ '.txt': 'Text Document', '.pdf': 'PDF Document', '.jpg': 'JPEG Image', '.png': 'PNG Image' })[suffix.toLowerCase()] || 'Document';
-          const filePreview = cfg.iosVersion === '26.5' ? { title: name } : {
-            title: path.basename(name, suffix), subtitle: type + ' · ' + size + (size === 1 ? ' byte' : ' bytes'),
+          const type = ({ '.txt': 'Text Document', '.pdf': 'PDF Document', '.jpg': 'JPEG Image', '.jpeg': 'JPEG Image', '.png': 'PNG Image' })[suffix.toLowerCase()] || 'Document';
+          const filePreview = {
+            title: path.basename(name, suffix), subtitle: type + ' · ' + fileSize(size),
           };
           await new Promise((resolve, reject) => show({ message: name, filePreview, copyValue: pathToFileURL(source).href }, reject, resolve));
           return null;
@@ -126,7 +170,8 @@ module.exports = function sharing(rt, cfg, files, nfetch, show) {
     },
     simulate(state, replay) {
       if (!replay && (Array.isArray(state.payloads) || state.payloads === null)) {
-        receive(state.payloads || []);
+        try { receive(state.payloads || []); }
+        catch { log('OneSim: sharing simulation rejected an invalid payload'); }
       }
     },
   };

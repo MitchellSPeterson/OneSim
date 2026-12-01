@@ -482,6 +482,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot home
       rrshot browser-cancel --click 'Open browser' --click Done
       rrshot auth-cancel --click 'Sign in' --wait 300 --click Cancel
+      rrshot file-share --click 'Share file'
       rrshot file-closed --click 'Share file' --click 200,120
       rrshot message-copied --click 'Share message' --click Copy
     }

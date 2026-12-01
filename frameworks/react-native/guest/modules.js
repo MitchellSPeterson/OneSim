@@ -78,7 +78,7 @@ module.exports = function createRegistry(rt, h) {
   const notifications = !android && require('./notifications.js')(rt, h, name => instance(byName.get(name)), () => ++alertSeq * 1000, files);
   const browser = !android && require('./web-browser.js')(rt, h, () => ++alertSeq * 1000, nodeIos,
     url => actionSheets().showShareActionSheetWithOptions({ url }));
-  const sharing = !android && require('./sharing.js')(rt, { ...cfg, iosVersion: OS_VERSION }, files, h.nfetch, (...args) => actionSheets().showShareActionSheetWithOptions(...args));
+  const sharing = !android && require('./sharing.js')(rt, cfg, files, h.nfetch, (...args) => actionSheets().showShareActionSheetWithOptions(...args), log);
   const simulators = {
     ...(!android && { webbrowser: browser.simulate, sharing: sharing.simulate }),
     ...notifications.simulators,
@@ -219,7 +219,11 @@ module.exports = function createRegistry(rt, h) {
           if (name !== 'More') return finish(true, ACTIVITY[name])();
           const choices = ['Reminders'].filter(item => !excluded.has(ACTIVITY[item]));
           actionSheets().showActionSheetWithOptions({ title: 'Apps', options: [...choices, 'Done'], cancelButtonIndex: choices.length }, index => {
-            if (index < choices.length) return finish(true, ACTIVITY[choices[index]])();
+            const selected = choices[index];
+            if (selected) {
+              sendEvent('module.called', { module: 'ShareSheet', method: selected, args: [] });
+              return finish(true, ACTIVITY[selected])();
+            }
             rt.alerts.push({ layer, run, kind: 'sheet' });
             rt.scheduleEmit();
           });

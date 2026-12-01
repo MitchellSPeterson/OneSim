@@ -195,7 +195,7 @@ reconnects calls `events.subscribe` with the last `seq` it saw.
 
 ### Browser, authentication and sharing on iOS
 
-Use `modules.simulate` with module `webbrowser` and state `{"navigate":"webshare://return?code=fixture"}` to navigate an open session. A matching auth callback resolves the pending promise. Replay after reload ignores navigation. The browser and share activity events carry empty argument arrays so shared content, callback parameters, cookies and authorization headers stay private.
+Use `modules.simulate` with module `webbrowser` and state `{"navigate":"webshare://return?code=fixture"}` to navigate an open session. A matching auth callback resolves the pending promise. Simulated HTTP(S) redirects match the configured endpoint to avoid accepting an intermediate login page. Replay after reload ignores navigation. The browser and share activity events carry empty argument arrays so shared content, callback parameters, cookies and authorization headers stay private.
 
 Set `{"follow":true}` before opening a session to follow a loopback OAuth fixture on the Node host. Follow mode handles up to 20 redirects. Headers and cookies are confined to the initial origin and dropped after an origin change. Normal sessions reuse an origin-scoped cookie store. Ephemeral sessions discard it after dismissal. Remote destinations can be driven with `navigate`.
 

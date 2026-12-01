@@ -374,6 +374,7 @@ jobs:
           npm ci --prefix examples/expo-router-stack
           npm ci --prefix examples/expo-default
           npm ci --prefix examples/expo-apis
+          npm ci --prefix examples/expo-web-share
           SIMCORE_FALLBACK=1 scripts/compare-ios.sh
       - name: Upload comparison sheets
         if: always() && runner.os == 'Linux'

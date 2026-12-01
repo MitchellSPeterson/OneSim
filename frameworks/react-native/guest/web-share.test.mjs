@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, symlinkSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, symlinkSync, readFileSync, existsSync, truncateSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -30,7 +30,7 @@ const later = () => new Promise(r => setImmediate(r));
 
 test('browser validation, Unicode host, immediate lock, stacking, user and programmatic dismissal', async t => {
   const { rt, boot } = runtime(t), b = boot().methods;
-  for (const u of ['', 'bad', 'javascript:void(0)', 'file:///tmp/x', 'https://u:p@local/']) await assert.rejects(b.openBrowserAsync(u), /not valid/);
+  for (const u of ['', 'bad', 'javascript:void(0)', 'file:///tmp/x']) await assert.rejects(b.openBrowserAsync(u), /not valid/);
   const first = b.openBrowserAsync('https://例え.test/');
   assert.deepEqual(await b.openBrowserAsync('https://one.test'), { type: 'locked' });
   await later();
@@ -39,8 +39,15 @@ test('browser validation, Unicode host, immediate lock, stacking, user and progr
   assert.equal(rt.alerts.at(-1).layer.kind, 'sheet');
   tap(rt, 'Close');
   assert.equal((await second).type, 'cancel');
-  assert.deepEqual(await b.dismissBrowser(), await first);
   await assert.rejects(b.dismissBrowser(), /no web browser/);
+  assert.equal(rt.alerts.length, 1);
+  tap(rt, 'Done');
+  assert.deepEqual(await first, { type: 'cancel' });
+  const third = b.openBrowserAsync('https://user:password@private.test/');
+  assert.match(JSON.stringify(rt.alerts[0].layer), /private.test/);
+  assert.doesNotMatch(JSON.stringify(rt.alerts[0].layer), /user|password/);
+  assert.deepEqual(await b.dismissBrowser(), { type: 'dismiss' });
+  assert.deepEqual(await third, { type: 'dismiss' });
 });
 
 test('consent, cancellation, concurrent auth, replay and universal callback matching', async t => {
@@ -59,7 +66,8 @@ test('consent, cancellation, concurrent auth, replay and universal callback matc
   assert.deepEqual(await pending, { type: 'success', url: 'https://app.test/return?code=synthetic', error: null });
   const canceled = b.openAuthSessionAsync('https://login.test', null);
   tap(rt, 'Cancel');
-  assert.equal((await canceled).type, 'cancel');
+  assert.deepEqual(await canceled, { type: 'cancel', url: null,
+    error: 'The operation couldn’t be completed. (com.apple.AuthenticationServices.WebAuthenticationSession error 1.)' });
   const other = b.openAuthSessionAsync('https://login.test', null, { preferEphemeralSession: true });
   send('app://return');
   await b.dismissAuthSession();
@@ -87,6 +95,35 @@ test('follow confines headers and cookies to the original origin and never fetch
   assert.equal(requests[1].headers.get('cookie'), 'id=synthetic');
   for (const r of requests.slice(2)) assert.deepEqual([...r.headers], []);
   assert.doesNotMatch(JSON.stringify(events), /synthetic|Bearer|code=/);
+});
+
+test('credential-bearing auth URLs can open without being fetched', async t => {
+  const requests = [];
+  const { rt, boot } = runtime(t, { nfetch: url => { requests.push(url); } });
+  const w = boot();
+  w.simulate({ follow: true }, true);
+  const auth = w.methods.openAuthSessionAsync('http://user:password@127.0.0.1:1/start', 'app://return',
+    { preferEphemeralSession: true });
+  await later();
+  assert.deepEqual(requests, []);
+  assert.doesNotMatch(JSON.stringify(rt.alerts[0].layer), /user|password/);
+  tap(rt, 'Cancel');
+  assert.equal((await auth).type, 'cancel');
+});
+
+test('loopback callback waits for the configured host, port, and path', async t => {
+  const requests = [], hops = ['/login', 'http://127.0.0.1:2/cb', 'http://127.0.0.1:1/cb?code=synthetic'];
+  const { boot } = runtime(t, { nfetch: url => {
+    requests.push(url);
+    const location = hops.shift();
+    return Object.assign(Promise.resolve({ get: () => location, status: 302, headers: [] }), { abort() {} });
+  } });
+  const w = boot();
+  w.simulate({ follow: true }, true);
+  const result = await w.methods.openAuthSessionAsync('http://127.0.0.1:1/start', 'http://127.0.0.1:1/cb',
+    { preferEphemeralSession: true });
+  assert.equal(result.url, 'http://127.0.0.1:1/cb?code=synthetic');
+  assert.deepEqual(requests, ['http://127.0.0.1:1/start', 'http://127.0.0.1:1/login', 'http://127.0.0.1:2/cb']);
 });
 
 test('cookie scope, expiry, persistent and ephemeral sessions', t => {
@@ -131,11 +168,57 @@ test('file sandbox, staged Unicode name, empty files, overlapping shares, cleanu
   assert.notEqual(received[0].value, payloads[0].value);
   assert.equal(readFileSync(fileURLToPath(received[0].value)).length, 0);
   assert.equal((await w.methods.getResolvedSharedPayloadsAsync())[0].contentSize, 0);
+  for (const value of [null, uri(cfg.dataDir), uri(join(dir, 'missing'))]) {
+    w.simulate({ payloads: [{ value, shareType: 'file' }] }, false);
+    assert.deepEqual(w.methods.getSharedPayloads(), received);
+  }
   w.methods.clearSharedPayloads();
   assert.ok(existsSync(source));
   assert.ok(!existsSync(fileURLToPath(received[0].value)));
   w.simulate({ payloads }, true);
   assert.deepEqual(w.methods.getSharedPayloads(), []);
+});
+
+test('file staging uses native preferred extensions and falls back when staging fails', async t => {
+  const { rt, cfg, host } = runtime(t), files = filesystem(host);
+  let sheet;
+  const w = sharing(rt, cfg, files, undefined, (o, _, resolve) => { sheet = o; resolve(); });
+  for (const [filename, options, expected] of [
+    ['picture.jpg', { mimeType: 'image/jpeg' }, 'picture.jpg.jpeg'],
+    ['picture.jpeg', { UTI: 'public.jpeg' }, 'picture.jpeg'],
+    ['picture', { UTI: 'com.compuserve.gif', mimeType: 'image/jpeg' }, 'picture.gif'],
+    ['data', { UTI: 'unknown.type', mimeType: 'text/csv' }, 'data.csv'],
+    ['data', { mimeType: 'application/octet-stream' }, 'data'],
+  ]) {
+    const source = join(files.documentsPath, filename);
+    writeFileSync(source, 'payload');
+    const uri = pathToFileURL(source).href;
+    await w.methods.shareAsync(uri, options);
+    assert.equal(sheet.message, expected);
+    assert.equal(readFileSync(fileURLToPath(sheet.copyValue), 'utf8'), 'payload');
+    assert.equal(sheet.copyValue === uri, expected === filename);
+    if (expected.endsWith('.jpeg')) assert.equal(sheet.filePreview.subtitle, 'JPEG Image · 7 bytes');
+  }
+  const cache = fileURLToPath(files.legacyConstants.cacheDirectory + 'expo-sharing-tmp');
+  rmSync(cache, { recursive: true, force: true });
+  writeFileSync(cache, 'occupied');
+  const source = pathToFileURL(join(files.documentsPath, 'data')).href;
+  await w.methods.shareAsync(source, { UTI: 'public.png' });
+  assert.equal(sheet.message, 'data');
+  assert.equal(sheet.copyValue, source);
+});
+
+test('file size descriptions use decimal units across size boundaries', async t => {
+  const { rt, cfg, host } = runtime(t), files = filesystem(host);
+  const source = join(files.documentsPath, 'file.txt');
+  writeFileSync(source, '');
+  let subtitle;
+  const w = sharing(rt, cfg, files, undefined, ({ filePreview }, _, resolve) => { subtitle = filePreview.subtitle; resolve(); });
+  for (const [size, label] of [[0, 'Zero KB'], [1, '1 byte'], [999, '999 bytes'], [1000, '1 KB'], [999999, '1 MB'], [5242880, '5.2 MB']]) {
+    truncateSync(source, size);
+    await w.methods.shareAsync(pathToFileURL(source).href);
+    assert.equal(subtitle, 'Text Document · ' + label);
+  }
 });
 
 test('iOS and Android registry routing', t => {
@@ -171,6 +254,13 @@ test('RN data items, failed decode, empty text and activity exclusion', t => {
   q.run.get(q.layer.activities.Reminders)();
   assert.deepEqual(result, [true, 'com.apple.reminders.sharingextension']);
   assert.deepEqual(events[0].args, []);
+  show({ message: 'Through Apps' }, (...args) => { result = args; });
+  const more = rt.alerts.pop();
+  more.run.get(more.layer.activities.More)();
+  const apps = rt.alerts.pop();
+  apps.run.get(apps.layer.actions.find(action => action.label.text === 'Reminders').action)();
+  assert.deepEqual(result, [true, 'com.apple.reminders.sharingextension']);
+  assert.deepEqual(events.slice(-2).map(e => [e.method, e.args]), [['More', []], ['Reminders', []]]);
 });
 
 test('browser navigation history and sharing retain the original pending session', async t => {
