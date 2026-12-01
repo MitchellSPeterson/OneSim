@@ -244,7 +244,7 @@ impl Ctx<'_> {
     /// across container boundaries such as `TabView`.
     pub(super) fn place_root_in(&mut self, root: &ViewNode, g: &Geo, base: Env) -> Lay {
         let full_bleed = matches!(root.kind, ViewKind::Navigation { .. } | ViewKind::List { .. } | ViewKind::Scroll { .. } | ViewKind::TabView { .. });
-        if full_bleed {
+        let mut out = if full_bleed {
             let env = Env { safe_top: g.safe_top, bottom_inset: g.safe_bottom, size: g.body, ..base };
             let lay = self.view(root, Prop { w: Some(g.w), h: Some(g.h) }, env);
             Lay::new(Size { w: g.w, h: g.h }, None, vec![(0.0, 0.0, lay)])
@@ -253,7 +253,15 @@ impl Ctx<'_> {
             let lay = self.view(root, Prop { w: Some(g.w), h: Some(sh) }, Env { safe_top: 0.0, bottom_inset: 0.0, size: g.body, ..base });
             let (x, y) = ((g.w - lay.size.w) / 2.0, g.safe_top + (sh - lay.size.h) / 2.0);
             Lay::new(Size { w: g.w, h: g.h }, None, vec![(x, y, lay)])
-        }
+        };
+        // The keyboard's inset replaces the container's at the bottom while it is up (section Z).
+        out.safe = Some(super::safe_area::SafeRegion {
+            top: g.safe_top,
+            bottom: g.dev_bottom.min(g.safe_bottom),
+            keyboard: (g.safe_bottom > g.dev_bottom + 0.5).then_some(g.safe_bottom),
+            ..Default::default()
+        });
+        out
     }
 
     /// `.fullScreenCover`: an opaque screen above everything (status bar aside).

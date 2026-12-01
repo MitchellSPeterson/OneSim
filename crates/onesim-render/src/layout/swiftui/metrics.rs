@@ -326,11 +326,20 @@ pub(super) struct Lay {
     pub(super) shared_kids: Option<(f64, Arc<ListContent>)>,
     /// Child that is the modified view when `kids` also holds a decoration (background, overlay, mask).
     pub(super) content_child: Option<u8>,
+    /// `.zIndex`: paint and hit order among siblings (stable, ascending; section Z).
+    pub(super) z: f64,
+    /// `.ignoresSafeArea`: re-laid out into the safe-area insets it touches after placement (section Z).
+    pub(super) ignore: Option<Box<super::safe_area::IgnoreSafe>>,
+    /// The safe area of this subtree: insets from this frame (root, navigation content, `.safeAreaInset`, ...).
+    pub(super) safe: Option<super::safe_area::SafeRegion>,
 }
 
 impl Lay {
     pub(super) fn new(size: Size, node: Option<Node>, kids: Vec<(f64, f64, Lay)>) -> Self {
-        Self { size, node: node.map(Box::new), kids, infl: (0.0, 0.0, 0.0, 0.0), embedded: None, shared_kids: None, content_child: None }
+        Self {
+            size, node: node.map(Box::new), kids, infl: (0.0, 0.0, 0.0, 0.0), embedded: None, shared_kids: None, content_child: None,
+            z: 0.0, ignore: None, safe: None,
+        }
     }
 }
 
@@ -360,6 +369,9 @@ pub(super) struct Env {
     /// Top/bottom safe-area insets for full-bleed scrollers (consumed by list/scroll).
     pub(super) safe_top: f64,
     pub(super) bottom_inset: f64,
+    /// Horizontal safe-area insets a scroller adds to its content (`.safeAreaPadding`, `.safeAreaInset`; section Z).
+    pub(super) safe_leading: f64,
+    pub(super) safe_trailing: f64,
     /// `imageScale` in effect for symbols.
     pub(super) img: ImageScale,
     /// Laid out as (part of) a list row: `Label` uses the fixed icon column and accent icon.
@@ -541,6 +553,8 @@ pub(super) fn gesture_layer(id: String, g: &onesim_protocol::GestureMod, inner: 
     let mut n = Node::new(id, "gesture");
     n.gesture = Some(Box::new(g.clone()));
     n.inspect = false;
+    // Reached through its content (or a `.contentShape`), never by its own bounds (section Z).
+    n.hit_content = true;
     // Touches land where an `.offset` moved the content, so the gesture frame moves with it.
     let (dx, dy) = moved_by(&inner);
     let size = inner.size;
@@ -780,6 +794,8 @@ impl Env {
             tint: None,
             safe_top: 0.0,
             bottom_inset: 0.0,
+            safe_leading: 0.0,
+            safe_trailing: 0.0,
             img: ImageScale::Medium,
             in_row: false,
             in_toolbar: false,
