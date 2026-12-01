@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "Dispatch",
+    "slug": "expo-notifications",
+    "plugins": [["expo-notifications", {"enableBackgroundRemoteNotifications": true}], "expo-background-task"],
+    "ios": {"bundleIdentifier": "org.onesim.dispatch"},
+    "userInterfaceStyle": "automatic"
+  }
+}

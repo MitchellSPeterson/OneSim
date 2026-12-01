@@ -75,7 +75,7 @@ private struct _LegibilityKey: EnvironmentKey { static let defaultValue: Legibil
 private struct _PresentedKey: EnvironmentKey {
     static var defaultValue: Bool { _Runtime.shared.dismissHook != nil || (_Runtime.shared.nav?.collectingDepth ?? 0) > 0 }
 }
-private struct _FocusedKey: EnvironmentKey { static var defaultValue: Bool { _Runtime.shared.textInput.focus.contains { $0.isFocused() } } }
+private struct _FocusedKey: EnvironmentKey { static var defaultValue: Bool { _Runtime.shared.swiftInput.scopedFocus || _Runtime.shared.textInput.focus.contains { $0.isFocused() } } }
 private struct _PresentationModeKey: EnvironmentKey { static let defaultValue: Binding<PresentationMode>? = nil }
 private struct _RedactionKey: EnvironmentKey { static let defaultValue: RedactionReasons = [] }
 private struct _BackgroundStyleKey: EnvironmentKey { static let defaultValue: AnyShapeStyle? = nil }

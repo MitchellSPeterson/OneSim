@@ -37,14 +37,14 @@ export function startGuest({ workerUrl, env = {}, onMessage, onFile }) {
     else if (m.op === 'close') sockets.get(m.id)?.close(m.code, m.reason);
   }
 
-  function start() {
+  function start(launch) {
     stop();
     onMessage({ type: 'hello', protocol: 1 }); // every (re)start: the renderer drops what it told the previous worker (layout)
     base = last; // tree versions stay monotonic across reloads
     const w = (worker = new Worker(workerUrl));
     const sockets = new Map(), fetching = new Map();
     stop = () => { w.terminate(); sockets.forEach((ws) => ws.close()); fetching.forEach((ac) => ac.abort()); };
-    w.postMessage({ type: '__init', env, pageOrigin: location.origin, workerData: { generation: ++generation, dataDir }, files });
+    w.postMessage({ type: '__init', env, pageOrigin: location.origin, workerData: { generation: ++generation, dataDir, launch }, files });
     for (const [module, state] of simulated) w.postMessage({ type: 'simulate', module, state, replay: true });
     w.onmessage = ({ data: m }) => {
       if (m.type === '__treeJson') {
@@ -55,7 +55,7 @@ export function startGuest({ workerUrl, env = {}, onMessage, onFile }) {
       if (m.type === 'tree') { m.version += base; last = m.version; }
       if (w !== worker) return; // a worker that was already replaced
       if (m.type === '__fs') { if (!m.entry) return void files.delete(m.path); files.set(m.path, m.entry); return void (m.entry.data && onFile?.(m.path, m.entry.data)); }
-      if (m.type === '__reload') return start();
+      if (m.type === '__reload') return start(m.launch);
       if (m.type === '__fetch') return void pageFetch(w, m, fetching);
       if (m.type === '__fetchAbort') return fetching.get(m.id)?.abort();
       if (m.type === '__ws') return socket(w, m, sockets);

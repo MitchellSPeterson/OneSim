@@ -87,6 +87,11 @@ pub enum Layer {
         #[serde(default, rename = "contentInteraction", skip_serializing_if = "Option::is_none")]
         content_interaction: Option<ContentInteraction>,
     },
+    /// OneSim's permission decision panel, with its guest-owned action buttons.
+    #[serde(rename = "notificationPermission")]
+    NotificationPermission { content: Box<ViewNode> },
+    /// A non-modal notification card. The action opens its notification.
+    Banner { content: Box<ViewNode>, action: u64 },
     /// `.fullScreenCover`.
     Cover { content: Box<ViewNode> },
     /// `.alert`; `actions` are `button` nodes in source order.

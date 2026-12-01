@@ -34,7 +34,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `EnvironmentalModifier` | 13 | ⬜ |  |  |
 | `EnvironmentKey` | 13 | ✅ | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) |  |
 | `FileDocument` | 14 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) | Deprecated |
-| `FocusedValueKey` | 14 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `FocusedValueKey` | 14 | ✅ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
 | `GeometryEffect` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `Gesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) | Custom gestures recognize their `body` |
 | `InsettableShape` | 13 | ✅ | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) |  |
@@ -70,10 +70,10 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `ToolbarContent` | 14 | 🟠 | [#43](https://github.com/MitchellSPeterson/OneSim/issues/43) | Supports compositions of renderer-backed toolbar items. Platform customization is pending. |
 | `TransactionKey` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `Transition` | 17 | 🟠 | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) | Built-in transitions run natively; custom `body(content:phase:)` extracts `opacity` and `offset` |
-| `UIGestureRecognizerRepresentable` | 18 | ⬜ | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) |  |
+| `UIGestureRecognizerRepresentable` | 18 | 🟠 | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) | Native Swift guest retains the coordinator and recognizer and routes single-finger tap counts through the SwiftUI touch engine. Native recognizers, delegate arbitration, targets, and multitouch recognizers are unavailable. |
 | `UIHostingSceneDelegate` | 26 | ⬜ |  |  |
-| `UIViewControllerRepresentable` | 13 | ⬜ | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) |  |
-| `UIViewRepresentable` | 13 | ⬜ | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) |  |
+| `UIViewControllerRepresentable` | 13 | 🟠 | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) | Native Swift guest runs coordinator and controller lifecycle hooks and emits a sized placeholder or hosted SwiftUI tree. No native containment, presentation, or UIKit drawing. |
+| `UIViewRepresentable` | 13 | 🟠 | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) | Native Swift guest runs coordinator, make, update and dismantle and emits a transparent size placeholder. No UIKit drawing, native events, or host layout proposals. |
 | `VectorArithmetic` | 13 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `View` | 13 | ✅ |  |  |
 | `ViewModifier` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |

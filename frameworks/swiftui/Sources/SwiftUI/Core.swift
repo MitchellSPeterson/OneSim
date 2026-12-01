@@ -35,6 +35,10 @@ func _children<V: View>(_ v: V, _ path: String) -> [Node] {
         return [node]
     }
     if let f = v as? _Flattenable { return f._children(path) }
+    #if !os(WASI)
+    if let bridge = v as? any UIViewRepresentable { return [bridge._emitUIKit(path)] }
+    if let bridge = v as? any UIViewControllerRepresentable { return [bridge._emitUIKit(path)] }
+    #endif
     _bindState(v, path)
     return _children(v.body, path)
 }
@@ -242,6 +246,7 @@ final class _Runtime {
     var fields: [UInt64: (String) -> Void] = [:]
     var sliderEdits: [String: (Bool) -> Void] = [:]
     var textInput = _TextInputContext()
+    let swiftInput = _SwiftInputState()
     var textFocus: [String: [_TextFocus]] = [:]
     var disabled = false
     var buttonStyle = "automatic"
@@ -446,6 +451,24 @@ final class _Runtime {
     }
 
     private func _evaluate() -> Node {
+        let previousInput = swiftInput.registered
+        let hadValues = swiftInput.publishedValues
+        let previousChanges = changeSeen
+        let previousAnimations = animSeen
+        var tree = _evaluatePass()
+        if hadValues || swiftInput.publishedValues {
+            // Publishers can follow their readers in tree order.
+            swiftInput.updateValues()
+            changeSeen = previousChanges
+            animSeen = previousAnimations
+            tree = _evaluatePass()
+        }
+        changePending += swiftInput.removalCallbacks(previous: previousInput)
+        return tree
+    }
+
+    private func _evaluatePass() -> Node {
+        swiftInput.begin()
         actions.removeAll(keepingCapacity: true)
         fields.removeAll(keepingCapacity: true)
         let previousFocus = textFocus
@@ -476,12 +499,24 @@ final class _Runtime {
         var tree = withObservationTracking(render) { _Runtime.shared.markDirty() }
         emittedNavigationStates.removeAll(keepingCapacity: true)
         if !layers.isEmpty { tree = ["kind": "presentation", "id": "presentation", "content": tree, "layers": layers] }
+        #if os(WASI)
         slots = slots.filter { touched.contains($0.key) }
+        #else
+        var removedBridges: [_UIKitBridgeSlot] = []
+        slots = slots.filter { key, value in
+            if touched.contains(key) { return true }
+            if let bridge = value as? _UIKitBridgeSlot { removedBridges.append(bridge) }
+            return false
+        }
+        #endif
         visualEffectFrames = visualEffectFrames.filter { visualEffectIDs.contains($0.key) }
         changeSeen = changeNow
         animSeen = animNow
         anchorScroll = anchorScrollNow   // a later button action (stack empty) can still scrollTo
         dirty = false
+        #if !os(WASI)
+        for bridge in removedBridges { bridge.dismantle() }
+        #endif
         #if canImport(Combine) && !os(WASI)
         asyncLifecycle.receivers.commit()
         #endif
@@ -631,6 +666,7 @@ func _onesimStart(_ render: @escaping () -> Node) -> Never {
         }
         DispatchQueue.main.async {
             rt.asyncLifecycle.stop()
+            for case let bridge as _UIKitBridgeSlot in rt.slots.values { bridge.dismantle() }
             _appWillTerminate()
             exit(0)
         }
@@ -719,7 +755,12 @@ func _f64(_ v: Any?) -> Double {
 func _applyLayout(_ line: String) {
     guard let obj = _jsonObject(line), let type = obj["type"] as? String else { return }
     let rt = _Runtime.shared
-    if type == "environment" {
+    if type == "swift_input" {
+        guard let sequence = obj["sequence"], let event = obj["event"] as? Node else { return }
+        let handled = rt.swiftInput.handle(event)
+        if rt.dirty { rt.submitTree() }
+        _send(["type": "swift_input_answer", "sequence": sequence, "handled": handled])
+    } else if type == "environment" {
         let name = obj["dynamicTypeSize"] as? String ?? "large"
         if let size = DynamicTypeSize.allCases.first(where: { "\($0)" == name }) { rt.dynamicType = size }
         let scale = _f64(obj["displayScale"])

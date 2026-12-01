@@ -242,6 +242,21 @@ pub struct ScrollRefresh {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SwiftInputTarget {
+    pub id: String,
+    #[serde(default)]
+    pub hover: bool,
+    #[serde(default)]
+    pub focus: bool,
+    #[serde(default)]
+    pub keyboard: bool,
+    #[serde(default)]
+    pub pencil_tap: bool,
+    #[serde(default)]
+    pub pencil_squeeze: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Modifier {
     Padding(Edges),
@@ -271,6 +286,7 @@ pub enum Modifier {
     Offset(Offset),
     /// The view carries SwiftUI gestures (section L).
     Gesture(GestureMod),
+    SwiftInput(SwiftInputTarget),
     /// `.containerShape(_:)`: records the container shape for descendant `ContainerRelativeShape` and `ConcentricRectangle` (section N).
     ContainerShape(Box<ContainerShapeSpec>),
     /// `.id(_:)`: names the view for `ScrollViewProxy.scrollTo` (section M).

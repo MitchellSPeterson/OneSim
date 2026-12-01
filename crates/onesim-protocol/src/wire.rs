@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum GuestMessage {
     Hello { protocol: u32 },
+    #[serde(rename = "swift_input_answer")]
+    SwiftInputAnswer { sequence: u64, handled: bool },
     Tree { version: u64, root: Box<ViewNode> },
     Error { message: String },
     /// Compose synchronous offscreen text measurement, including during the initial composition.
@@ -439,10 +441,54 @@ pub struct BackEvent {
     pub time: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyPhase { Down, Repeat, Up }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HoverTarget {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SwiftInputEvent {
+    Hover { x: f64, y: f64, targets: Vec<HoverTarget> },
+    Focus { target: Option<String> },
+    Key {
+        key: String,
+        characters: String,
+        modifiers: u32,
+        phase: KeyPhase,
+        text_focus: Option<String>,
+        targets: Vec<String>,
+        focusable: Vec<String>,
+    },
+    Pencil { target: String, phase: PencilPhase, pose: Option<PencilPose> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PencilPhase { DoubleTap, Active, Ended, Failed }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PencilPose {
+    pub location: [f64; 2],
+    pub anchor: [f64; 2],
+    pub z_distance: f64,
+    pub altitude: f64,
+    pub azimuth: f64,
+    pub roll: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum HostMessage {
     Action { id: u64, version: u64 },
+    #[serde(rename = "swift_input")]
+    SwiftInput { sequence: u64, event: SwiftInputEvent },
     #[serde(rename = "text_input")]
     TextInput { field: u64, version: u64, text: String },
     /// Compose ClickableText: UTF-16 caret offset under a tap.

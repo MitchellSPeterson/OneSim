@@ -223,12 +223,30 @@ impl PointerEvent {
 pub enum KeyboardEvent {
     Text { text: String },
     Key { key: String },
+    Press {
+        key: String,
+        #[serde(default)]
+        characters: String,
+        #[serde(default)]
+        modifiers: u32,
+        phase: crate::KeyPhase,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct KeyboardParams {
     pub session_id: String,
     pub event: KeyboardEvent,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PencilParams {
+    pub session_id: String,
+    pub x: f64,
+    pub y: f64,
+    pub phase: crate::PencilPhase,
+    #[serde(default)]
+    pub pose: Option<crate::PencilPose>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

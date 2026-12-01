@@ -162,7 +162,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     gshot gestures-dark          --dark
     gshot gestures-dragged       --drag "Drag me,100,0"
     gshot gestures-long-pressed  --long-press Hold
-    gshot gestures-double-tapped --click Double-tap --click Double-tap
+    gshot gestures-double-tapped --double-click Double-tap
     gshot gestures-pinched       --pinch "Pinch or rotate,1.5"
     echo "== SwiftUI gestures (swiftui-gestures, iOS $ios)"
     python3 scripts/compare_ios.py $fx/swiftui-gestures-ios "$gout/onesim" "$gout" || rc=1
@@ -473,6 +473,12 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot fonts-dark         --dark --click Fonts
     }
     [ -z "$smoke" ] || continue
+    rr_states_notifications() {
+      rrshot home
+      rrshot scheduled --click Request --click Allow --click Schedule --wait 300
+      rrshot category --click Category --wait 300
+    }
+    rr_group examples/expo-notifications notifications rr_states_notifications rn-notifications-ios
     rr_states_playback() {
       playback_shot() {
         local state=$1; shift

@@ -124,7 +124,7 @@ fn handle_line(line: &str) -> bool {
                 deliver_gesture(cb, ctx, &v);
             }
         }
-        Some("geometry" | "scroll_position" | "layout" | "tick" | "pasteboard" | "scene_phase" | "open_url" | "continue_user_activity") => {
+        Some("swift_input" | "geometry" | "scroll_position" | "layout" | "tick" | "pasteboard" | "scene_phase" | "open_url" | "continue_user_activity") => {
             if let Some(cb) = STATE.with(|s| s.borrow().on_layout) {
                 let owned = CString::new(line).unwrap_or_default();
                 unsafe { cb(ctx as *mut c_void, owned.as_ptr()) };
