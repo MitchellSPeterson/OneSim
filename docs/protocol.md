@@ -653,6 +653,16 @@ JS-driven push/pop needs no message. The guest spaces appear events by 350 ms
   SwiftUI): `appStateDidChange` `{app_state}`; a touch in progress is cancelled as the app resigns active (its later
   moves are dropped until the next finger).
 
+### Expo playback on iOS (issue #52)
+
+The Node guest sends a `ViewManagerAdapter_ExpoVideo_VideoView` RN node with the numeric player shared-object ID,
+`contentFit` (contain, cover or fill), an optional `contentPosition` in points (`dx`, `dy`), and the decoded
+frame in the existing `__simcoreImage` payload. Frames and app state travel independently of audio output.
+Controls use existing RN children and touch messages. The fullscreen view retains its Fabric tag.
+`scene_phase` applies the player's background policy. `simulate permissions` accepts the `microphone` key,
+and `simulate audio` accepts `{"input":"tone"}`, `{"input":"silence"}` or `{"input":{"path":"/absolute/input.wav"}}`
+for the simulated recorder and stream. A host PCM WAV loops and is resampled to the requested rate.
+
 ### Guest requests (issue #50)
 
 Guest → host `{"type":"request","id","method","params"}`, host → guest `{"type":"response","id","result"?,"error"?}`

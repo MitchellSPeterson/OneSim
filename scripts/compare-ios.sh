@@ -473,6 +473,16 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot fonts-dark         --dark --click Fonts
     }
     [ -z "$smoke" ] || continue
+    rr_states_playback() {
+      rrshot audio-loaded --wait 2500
+      rrshot audio-seeked --wait 2500 --click "Seek 1 s" --wait 200
+      rrshot video-first-frame --click Video --wait 2500
+      rrshot video-seek-2s --click Video --wait 2500 --click "Seek 2 s" --wait 250
+      for state in audio-loaded audio-seeked video-first-frame video-seek-2s; do
+        if ! [[ -s "$o/onesim/$state.png" && -s "$fx/$fixtures/$state.png" ]]; then echo "missing playback state $state"; rc=1; fi
+      done
+    }
+    rr_group examples/expo-playback playback rr_states_playback rn-playback-ios
     rr_group examples/expo-apis apis rr_states_apis rn-apis-ios
     rr_group examples/expo-default tabs rr_states_tabs
     rr_group examples/expo-router-stack stack rr_states_stack

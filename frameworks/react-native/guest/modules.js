@@ -47,7 +47,7 @@ module.exports = function createRegistry(rt, h) {
   // ---- simulated platform state (host control: `simulate`) ----
   const sim = {
     clip: '', clipEm: null,
-    perms: { location: 'undetermined', tracking: 'undetermined' }, // undetermined -> granted on request (the user taps Allow); denied stays denied
+    perms: { location: 'undetermined', tracking: 'undetermined', microphone: 'undetermined' }, // undetermined -> granted on request (the user taps Allow); denied stays denied
     pos: { latitude: 37.3349, longitude: -122.009, accuracy: 5, altitude: 0, heading: null, speed: null }, // Apple Park
     watchers: new Map(), // watchId -> expo-location module instance (event emitter)
     battery: { level: 1, state: 3, lowPowerMode: false }, brightness: 0.5, lock: 0, localauth: { success: true }, // expo-battery / -brightness / -screen-orientation / -local-authentication
@@ -70,12 +70,14 @@ module.exports = function createRegistry(rt, h) {
 
   const nodeIos = !android && process.platform !== 'browser';
   const files = require('./filesystem.js')(h, nodeIos ? emitOn : null);
+  const playback = nodeIos && require('./playback.js')(rt, h, images, { get: () => permission('microphone'), ask: () => ask('microphone'), files });
   const sqlite = nodeIos && require('./sqlite.js')(h, files);
   const asyncStorage = require('./asyncstorage.js')(h);
   const hash = (alg, buf) => crypto.createHash(String(alg).replace('-', '').toLowerCase()).update(buf), granted = { status: 'granted', expires: 'never', granted: true, canAskAgain: true };
   const PORTRAIT_LOCKS = [0, 2, 3], ZERO_UUID = '00000000-0000-0000-0000-000000000000'; // OrientationLock DEFAULT, PORTRAIT, PORTRAIT_UP
 
   const simulators = {
+    ...(playback ? { audio: playback.simulate } : {}),
     // replay = state the supervisor re-sends to a new worker: the store already holds it (and the app may have changed it since).
     securestore: (s, replay) => { if (!replay) for (const [k, v] of Object.entries(s)) { if (v == null) { const o = store.read(); delete o[storeKey(k)]; store.write(o); } else storeSet(v, k); } },
     clipboard: (s) => { setClip(s.text ?? ''); if (sim.clipEm) rt.guard(() => sim.clipEm.emit('onClipboardChanged', { contentTypes: ['plain-text'] }))(); },
@@ -361,6 +363,7 @@ module.exports = function createRegistry(rt, h) {
 
     // ---- expo modules (globalThis.expo.modules) ----
     { name: 'ExpoFetchModule', package: 'expo', kind: 'expo', status: 'implemented', methods: () => rt.expoFetch(SharedObject) },
+    ...(playback ? playback.entries : []),
     ...(sqlite ? [sqlite] : []),
     { name: 'FileSystem', package: 'expo-file-system', kind: 'expo', status: 'implemented', async: true, events: ['downloadProgress'], constants: files.constants,
       methods: { ...all(['downloadFileAsync', 'cancelDownloadAsync', 'pickDirectoryAsync', 'pickFileAsync', 'canPreview', 'preview']), ...files.methods } },
@@ -549,7 +552,7 @@ module.exports = function createRegistry(rt, h) {
       methods: Object.entries(e.make ? {} : implsOf(e)).filter(([k, v]) => typeof v === 'function' || v === UNSUP).map(([k]) => k).filter((k) => !HIDDEN.has(k)),
       events: e.events || [], permissions: e.permissions || [],
     })),
-    images,
+    images, playback,
     // Host `open_url`: the system opens `url` in the app.
     openURL(url) { if (!android) receiveURL(String(url)); else log('OneSim: open_url is iOS-only for React Native'); },
     simulate(module, state, replay) {

@@ -602,6 +602,7 @@ pub enum ViewKind {
         children: Vec<ViewNode>,
     },
     /// React Native Fabric node (`id` = reactTag). `props` is Fabric's flat attribute payload.
+    /// Image and Expo Video views carry their decoded bitmap in `__simcoreImage` (protocol H).
     Rn {
         component: String,
         #[serde(default)]
