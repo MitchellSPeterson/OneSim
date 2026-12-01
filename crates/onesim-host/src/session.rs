@@ -652,7 +652,7 @@ impl Session {
         let sequence = self.swift_input_sequence;
         self.send(&HostMessage::SwiftInput { sequence, event })?;
         let g = self.shared.cv.wait_timeout_while(self.shared.lock(), ACTION_TIMEOUT, |i| {
-            !i.exited && !i.swift_input_answer.is_some_and(|(answer, _)| answer == sequence)
+            !i.exited && i.swift_input_answer.is_none_or(|(answer, _)| answer != sequence)
         }).unwrap_or_else(|e| e.into_inner()).0;
         match g.swift_input_answer {
             Some((answer, handled)) if answer == sequence => Ok(handled),
