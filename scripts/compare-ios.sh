@@ -473,6 +473,12 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot fonts-dark         --dark --click Fonts
     }
     [ -z "$smoke" ] || continue
+    rr_states_notifications() {
+      rrshot home
+      rrshot scheduled --click Request --click Allow --click Schedule --wait 300
+      rrshot category --click Category --wait 300
+    }
+    rr_group examples/expo-notifications notifications rr_states_notifications rn-notifications-ios
     rr_group examples/expo-apis apis rr_states_apis rn-apis-ios
     rr_group examples/expo-default tabs rr_states_tabs
     rr_group examples/expo-router-stack stack rr_states_stack

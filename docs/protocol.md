@@ -344,6 +344,8 @@ System chrome uses the same effect:
 | layer | fields |
 |---|---|
 | `sheet` | `"content"`, `"detents"?: [Detent]`, `"dragIndicator"?: bool`, `"dismiss"?: u64` |
+| `notificationPermission` | `"content": ViewNode`. A modal OneSim panel with guest-owned permission decision buttons. |
+| `banner` | `"content": ViewNode`, `"action": u64`. A non-modal notification card below the safe area. The card uses section L gestures keyed by `notification#<action>` for tap, expansion and swipe dismissal. |
 | `cover` | `"content"` (`.fullScreenCover`) |
 | `alert` | `"title"`, `"message"?: ViewNode`, `"actions": [button ViewNode]` |
 | `dialog` | `"title"`, `"titleVisible"`, `"message"?`, `"actions"`, `"anchor"?: node id`, `"dismiss"?: u64`, `"appearance"?: "light"\|"dark"` (`.confirmationDialog`; React Native `ActionSheetIOS`, section H) |
@@ -637,6 +639,10 @@ JS-driven push/pop needs no message. The guest spaces appear events by 350 ms
   → opacity 0, `scaleXY` → scale 0, `scaleX` / `scaleY` → that axis 0; nothing configured → immediate). Curves: `linear`,
   `easeIn`, `easeOut`, `easeInEaseOut`, `keyboard` (UIKit's keyboard curve), `spring` (Fabric's spring interpolation,
   `springDamping`, sampled). A removal in a later, unconfigured commit is immediate.
+
+### Notifications and task delivery (iOS, issue #54)
+
+The React Native guest accepts `simulate` for `notifications`, `backgroundtask` and the `notifications` permission. App-owned requests, delivered notifications, badge, categories and task registrations live in the session sandbox. Delivery uses wall-clock timers. Explicit launch commands restart the guest and dispatch the pending notification response or task to the new bundle. The guest mounts a background-launched app when it enters the foreground. The host forwards `notification.presented` and `task.finished` through its event stream. [Simulation state objects](api.md#expo-notification-and-task-simulation-on-ios)
 
 ### Linking (iOS, issue #50)
 

@@ -1429,6 +1429,20 @@ mod tests {
         build_scene(&tree, &params, &mut Fonts::new())
     }
 
+    #[test]
+    fn notification_banners_stack_below_safe_area_and_leave_the_app_interactive() {
+        let banner = |action, text| json!({"kind":"banner","action":action,"content":{
+            "kind":"text","id":format!("body{action}"),"text":text,"modifiers":[{"lineLimit":{"max":2}}]}});
+        let scene = presented(json!([banner(42, "مساء الخير 🌙"), banner(43, "Second")]));
+        let first = scene.nodes.iter().find(|n| n.action == Some(42)).unwrap();
+        let second = scene.nodes.iter().find(|n| n.action == Some(43)).unwrap();
+        assert!(first.bounds.y >= 59.0 && second.bounds.y >= first.bounds.y + first.bounds.h);
+        assert!(scene.gesture_targets(first.bounds.x + 3.0, first.bounds.y + 3.0).iter()
+            .any(|i| scene.nodes[*i].action == Some(42)));
+        assert!(scene.gesture_targets(30.0, 715.0).is_empty());
+        assert!(!scene.nodes.iter().any(|n| n.kind == "scrim"));
+    }
+
     fn sheet_layer(extra: Value) -> Value {
         let b = |i: u64, t: &str, role: Option<&str>| {
             let mut v = json!({"kind":"button","id":format!("s#{i}"),"action":1000 + i,"label":{"kind":"text","id":format!("s#{i}#l"),"text":t}});

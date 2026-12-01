@@ -127,3 +127,9 @@ CSS animations/transitions, exiting/layout/shared-element animations. Check: `no
   A dropped `/hot` socket is not retried.
 - **Animations**: NativeAnimated absent → JS-driven, one tree per frame (the guest patches RN's `flushQueue`/warning so an absent module is silent). Reanimated animations also emit one tree per frame.
 - Trees are sent whole on every commit; incremental mutations are a later wire change.
+
+### iOS notifications and background tasks
+
+Run `npm ci` in `examples/expo-notifications`, then `node frameworks/react-native/guest/run-notifications.mjs` from the repository root. Dispatch exercises the pinned Expo wrappers, permission decisions, calendar scheduling, foreground banners, task registration and cold launches.
+
+Notifications, category definitions and task registrations persist for the session. Hold a banner for category actions, tap to open, or swipe it up to leave its delivered record in place. Background processing tasks require the Expo background-task plugin or the iOS processing background mode. Remote notification tasks require the corresponding notification plugin option or background mode. Prebuilt bundles without manifest configuration cannot register background modes. The simulated device runs processing tasks on explicit triggers. While a worker is stopped, overdue notifications reconcile at its next launch. [Simulation commands](../../docs/api.md#expo-notification-and-task-simulation-on-ios)
