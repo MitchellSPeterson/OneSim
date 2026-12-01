@@ -101,7 +101,7 @@ module.exports = function speech(rt, h, { emitOn, coded }) {
       if (isWordLike) {
         emit('WillSayNextString', job.id, { charIndex: index, charLength: segment.length });
         if (current === job && !instant) {
-          schedule(Math.ceil(segment.length * 0.4 / job.rate));
+          schedule(Math.ceil(segment.length * 65 / job.rate));
           return;
         }
       }
@@ -129,7 +129,7 @@ module.exports = function speech(rt, h, { emitOn, coded }) {
       const job = current;
       timer = current = tail = undefined;
       paused = false;
-      if (job) emit('Stopped', job.id);
+      for (let cancelled = job; cancelled; cancelled = cancelled.next) emit('Stopped', cancelled.id);
     },
     async pause() {
       if (current) {

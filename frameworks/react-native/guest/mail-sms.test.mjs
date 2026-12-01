@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import mailSms from './mail-sms.js';
 import common from './comm-common.js';
+import createRegistry from './modules.js';
 
 function fixture(t, config = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'onesim-comm-'));
@@ -54,6 +55,7 @@ test('unavailable services, declared installed clients and native exception name
     );
     const oracle = JSON.parse(readFileSync(url, 'utf8'));
     await assert.rejects(f.mailAPI.composeAsync({}), oracle.mailUnavailable);
+    await assert.rejects(f.mailAPI.composeAsync({ recipients: 123 }), { code: 'ERR_ARGUMENT_CAST' });
     await assert.rejects(f.smsAPI.sendSMSAsync([], '', {}), oracle.smsUnavailable);
   }
   f.mail({ clients: ['not-a-client://', 'ms-outlook://', 'message://'] });
@@ -111,19 +113,21 @@ test('draft editing, attachments, save, delete, dismissal and single flight', as
   f.sms({ result: 'failed' });
   const failedSMS = f.smsAPI.sendSMSAsync([], '');
   f.button('Send');
-  await assert.rejects(failedSMS, { code: 'ERR_S_MS_SENDING' });
+  await assert.rejects(failedSMS, { code: 'ERR_S_MS_SENDING', message: /^User's attempt/ });
   f.mail({ result: 'failed' });
   const failedMail = f.mailAPI.composeAsync({});
   f.button('Send');
-  await assert.rejects(failedMail, { code: 'ERR_SENDING_FAILED' });
+  await assert.rejects(failedMail, { code: 'ERR_SENDING_FAILED', message: /^Something went wrong/ });
   assert.equal(f.events.length, 2);
 });
 test('permissions share in-flight requests, persist decisions and distinguish missing plist keys', async (t) => {
-  const f = fixture(t, { plugins: [['expo-calendar', { writeOnlyAccess: true }]] });
+  const f = fixture(t, { plugins: ['expo-contacts', ['expo-calendar', { writeOnlyAccess: true }]] });
   assert.equal(f.ctx.permission('calendar').status, 'denied');
   assert.equal(f.ctx.permission('calendarWriteOnly').status, 'undetermined');
   const p = f.ctx.requestPermission('contacts');
   assert.equal(p, f.ctx.requestPermission('contacts'));
+  f.button('Continue');
+  await Promise.resolve();
   f.button('Allow Limited Access');
   assert.deepEqual(await p, {
     status: 'granted',
@@ -136,4 +140,52 @@ test('permissions share in-flight requests, persist decisions and distinguish mi
   f.ctx.setPermission('contacts', 'denied');
   assert.equal((await f.ctx.requestPermission('contacts')).canAskAgain, false);
   assert.equal(f.rt.alerts.length, 0);
+});
+
+test('contact prompt dismissal settles both steps and calendar denial applies to both scopes', async t => {
+  const f = fixture(t, { plugins: ['expo-contacts', 'expo-calendar'] });
+  const closed = f.ctx.requestPermission('contacts');
+  f.button();
+  assert.equal((await closed).status, 'undetermined');
+  const closedChooser = f.ctx.requestPermission('contacts');
+  f.button('Continue');
+  await Promise.resolve();
+  f.button();
+  assert.equal((await closedChooser).status, 'undetermined');
+  const denied = f.ctx.requestPermission('contacts');
+  f.button("Don't Allow");
+  assert.equal((await denied).status, 'denied');
+  const full = f.ctx.requestPermission('calendar');
+  const write = f.ctx.requestPermission('calendarWriteOnly');
+  assert.equal(f.rt.alerts.length, 1);
+  f.button("Don't Allow");
+  for (const result of await Promise.all([full, write])) assert.equal(result.status, 'denied');
+  assert.equal(f.newContext().permission('calendarWriteOnly').status, 'denied');
+});
+
+test('ActionSheetIOS dismissal cannot strand communication permission or compose', async t => {
+  const f = fixture(t, { plugins: ['expo-contacts'] });
+  const rt = { ...f.rt, worklets: { modules: {} } };
+  const h = {
+    cfg: { dataDir: f.dataDir, platform: 'ios' },
+    node: { setImmediate },
+    log() {},
+    sendEvent() {},
+    expo: { SharedObject: class {}, NativeModule: class {}, SharedRef: class {} },
+  };
+  const native = createRegistry(rt, h);
+  const actionSheet = native.turbo.explicit('ActionSheetManager');
+  const dismiss = () => {
+    const panel = rt.alerts.at(-1);
+    actionSheet.dismissActionSheet();
+    assert.equal(rt.alerts.at(-1), panel);
+    f.button();
+  };
+  const pending = native.expoModules.ExpoContacts.requestPermissionsAsync();
+  dismiss();
+  assert.equal((await pending).status, 'undetermined');
+  native.simulate('mail', { available: true });
+  const compose = native.expoModules.ExpoMailComposer.composeAsync({});
+  dismiss();
+  assert.deepEqual(await compose, { status: 'cancelled' });
 });

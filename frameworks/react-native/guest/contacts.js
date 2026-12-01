@@ -154,7 +154,7 @@ module.exports = function contacts(rt, h, ctx) {
       fs.mkdirSync(files.local(dest, true), { recursive: true });
       const extension = /\.(png|jpe?g|webp|gif|heic|tiff?)$/i.exec(source)?.[0] || '';
       const target = dest + uuid() + extension;
-      fs.copyFileSync(source, files.local(target, true));
+      fs.cpSync(source, files.local(target, true));
       return target;
     } catch { throw coded('ERR_FAILED_TO_OPEN_IMAGE', 'Could not open provided image'); }
   }

@@ -113,7 +113,6 @@ module.exports = function communication(rt, h, { panel, files, coded }) {
   async function composeAsync(options) {
     if (!options || typeof options !== 'object' || Array.isArray(options))
       throw coded('ERR_ARGUMENT_CAST', 'Expected mail options');
-    check('mail', mail.available);
     const recipients = ['recipients', 'ccRecipients', 'bccRecipients'].map((key) =>
       arrayOfStrings(options[key] ?? [], key),
     );
@@ -122,7 +121,9 @@ module.exports = function communication(rt, h, { panel, files, coded }) {
       throw coded('ERR_ARGUMENT_CAST', 'Expected string');
     if (options.isHtml != null && typeof options.isHtml !== 'boolean')
       throw coded('ERR_ARGUMENT_CAST', 'Expected boolean isHtml');
-    const names = arrayOfStrings(options.attachments ?? [], 'attachments').map((uri) => attachment(uri, true));
+    const attachments = arrayOfStrings(options.attachments ?? [], 'attachments');
+    check('mail', mail.available);
+    const names = attachments.map((uri) => attachment(uri, true));
     const rows = recipients.map((list, i) => draftField(['To', 'Cc', 'Bcc'][i], list.join(', ')));
     const shownBody = options.isHtml ? textBody(body) : body;
     rows.push(draftField('Subject', options.subject ?? ''), draftField('Message', shownBody));
@@ -132,7 +133,7 @@ module.exports = function communication(rt, h, { panel, files, coded }) {
         const choice = await panel('Mail draft', names.join('\n'), ['Send', 'Cancel'], rows, 'Dismiss');
         if (choice === 'Send') {
           if (mail.result === 'failed')
-            fail('SendingFailedException', 'Something went wrong while trying to send the email: nil');
+            throw coded('ERR_SENDING_FAILED', 'Something went wrong while trying to send the email: nil');
           const [to, cc, bcc] = rows.slice(0, 3).map((row, i) => addressList(row, recipients[i]));
           const unchangedBody = rows[4].value === shownBody;
           called('ExpoMailComposer', 'composeAsync', [
@@ -188,8 +189,8 @@ module.exports = function communication(rt, h, { panel, files, coded }) {
       const choice = await panel('Text message', names.join('\n'), ['Send', 'Cancel'], rows);
       if (choice !== 'Send') return { result: 'cancelled' };
       if (sms.result === 'failed')
-        fail(
-          'SMSSendingException',
+        throw coded(
+          'ERR_S_MS_SENDING',
           "User's attempt to save or send an SMS was unsuccessful.\nThis can occur when the device loses connection to WiFi or Cellular",
         );
       called('ExpoSMS', 'sendSMSAsync', [addressList(rows[0], addresses), rows[1].value, options]);

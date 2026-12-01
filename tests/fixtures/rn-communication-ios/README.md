@@ -19,7 +19,7 @@ Both simulators returned false for mail and SMS availability. Use the OneSim sim
 to exercise composing, editing and cancelling a draft. A simulated send emits a guest event.
 
 The [native captures](native/) document iOS behavior. OneSim provides its own permission, composer,
-picker and print panels. The pixel comparisons cover app-owned results.
+picker and print panels. Contacts requests first ask whether to continue, then offer full or limited access. The pixel comparisons cover app-owned results, and the guest tests exercise both decisions and dismissal.
 
 The next contacts wrapper returned “Atlas” from its synthetic record. Expo Go's next calendar
 wrapper reported `ERR_UNAVAILABLE` even though the raw optional native module exists. OneSim

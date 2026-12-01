@@ -348,18 +348,26 @@ module.exports = function calendarModule(rt, h, ctx) {
       originalStartDate: iso(t),
     };
   }
-  function eventAt(db, id, when) {
-    const s = find(db.events, id, 'Event');
-    if (when == null && !s.excluded?.includes(s.startDate)) return s;
+  function occurrenceAt(series, when) {
+    if (when == null && !series.excluded?.includes(series.startDate)) return series;
     if (when == null) {
-      const excluded = new Set(s.excluded);
-      for (const t of occurrences(s, 8640000000000000)) if (!excluded.has(iso(t))) return rowAt(s, t);
-      fail('EventNotFoundException', 'Event with id ' + id + ' could not be found');
+      const excluded = new Set(series.excluded);
+      for (const t of occurrences(series, 8640000000000000)) {
+        if (!excluded.has(iso(t))) return rowAt(series, t);
+      }
+      return null;
     }
     const t = date(when);
-    if (s.excluded?.includes(iso(t))) fail('EventNotFoundException', 'Event with id ' + id + ' could not be found');
-    for (const start of occurrences(s, t + 1, t)) if (t === start) return rowAt(s, t);
-    fail('EventNotFoundException', 'Event with id ' + id + ' could not be found');
+    if (series.excluded?.includes(iso(t))) return null;
+    for (const start of occurrences(series, t + 1, t)) {
+      if (t === start) return rowAt(series, t);
+    }
+    return null;
+  }
+  function eventAt(db, id, when) {
+    const row = occurrenceAt(find(db.events, id, 'Event'), when);
+    if (!row) fail('EventNotFoundException', 'Event with id ' + id + ' could not be found');
+    return row;
   }
   function listEvents(ids, from, to) {
     requireAccess('calendar');
@@ -387,10 +395,10 @@ module.exports = function calendarModule(rt, h, ctx) {
       series.recurrenceRule = { ...series.recurrenceRule, endDate: iso(date(first) - 1), occurrence: undefined };
     else series.excluded = [...(series.excluded || []), first];
   }
-  function saveEvent(input, options = {}, nullable, access = 'calendar') {
+  function applyEvent(db, input, options = {}, nullable, access = 'calendar') {
     if (access) requireAccess(access);
-    const db = store.read();
-    const old = input.id && eventAt(db, input.id, input.instanceStartDate);
+    const series = input.id && find(db.events, input.id, 'Event');
+    const old = series && (access === null ? series : eventAt(db, input.id, input.instanceStartDate));
     const cid = input.calendarId ?? old?.calendarId;
     if (!cid) fail('CalendarIdRequiredException', 'CalendarId is required');
     if (access === 'calendarWriteOnly' && !granted('calendar') && cid !== virtual.id)
@@ -421,8 +429,7 @@ module.exports = function calendarModule(rt, h, ctx) {
       row.endDate = iso(zone.instant(Math.max(firstDay + DAY, lastDay)));
     }
     row.calendarId = cal.id;
-    const series = old && find(db.events, input.id, 'Event');
-    if (series?.recurrenceRule && (!options?.futureEvents || old.startDate !== series.startDate)) {
+    if (access !== null && series?.recurrenceRule && (!options?.futureEvents || old.startDate !== series.startDate)) {
       if (options?.futureEvents && row.recurrenceRule?.occurrence && !input.recurrenceRule) {
         let skipped = 0;
         for (const _ of occurrences(series, date(old.startDate))) skipped++;
@@ -444,6 +451,11 @@ module.exports = function calendarModule(rt, h, ctx) {
       row.id = 'event-' + ++db.sequence;
       db.events.push(row);
     } else db.events[db.events.indexOf(series)] = row;
+    return row;
+  }
+  function saveEvent(input, options, nullable, access) {
+    const db = store.read();
+    const row = applyEvent(db, input, options, nullable, access);
     store.write(db);
     return row;
   }
@@ -451,9 +463,10 @@ module.exports = function calendarModule(rt, h, ctx) {
     requireAccess('calendar');
     if (!input.id) fail('EventIdRequiredException', 'Event Id is required');
     const db = store.read();
-    if (!db.events.some((e) => e.id === input.id)) return;
-    const row = eventAt(db, input.id, input.instanceStartDate),
-      series = find(db.events, row.id, 'Event');
+    const series = db.events.find((e) => e.id === input.id);
+    if (!series) return;
+    const row = occurrenceAt(series, input.instanceStartDate);
+    if (!row) return;
     if (series.recurrenceRule && (!opts?.futureEvents || row.startDate !== series.startDate))
       cutSeries(series, row.startDate, opts?.futureEvents);
     else db.events = db.events.filter((e) => e !== series);
@@ -860,5 +873,43 @@ module.exports = function calendarModule(rt, h, ctx) {
     status: 'implemented',
     permissions: ['calendar', 'calendarWriteOnly', 'reminders'],
   });
-  return { entries: [entry('ExpoCalendar', legacy), entry('CalendarNext', next)], simulators: {} };
+  function simulateCalendar(state, replay) {
+    if (replay) return;
+    try {
+      const { reset, add = [], update = [], remove = [] } = state;
+      if (![add, update, remove].every(Array.isArray)) throw new Error('Expected event operation arrays');
+      const db = store.read();
+      if (reset === true) db.events = [];
+      const removed = new Set(remove);
+      db.events = db.events.filter((event) => !removed.has(event.id));
+      for (const [items, updating] of [[add, false], [update, true]]) {
+        for (const item of items) {
+          if (!item || typeof item.id !== 'string' || !item.id) throw new Error('Expected an event id');
+          const existing = db.events.find((event) => event.id === item.id);
+          if (Boolean(existing) !== updating || (!updating && /^event-\d+$/.test(item.id))) {
+            throw new Error('Unexpected event id');
+          }
+          // External updates target the series record directly, including its attendees.
+          const row = applyEvent(db, {
+            ...item,
+            id: existing?.id,
+            calendarId: item.calendarId ?? existing?.calendarId ?? defaultCal(db, 'event').id,
+            instanceStartDate: undefined,
+          }, undefined, undefined, null);
+          row.id = item.id;
+          if (item.attendees !== undefined) {
+            if (!Array.isArray(item.attendees) ||
+              item.attendees.some((person) => !person || typeof person.name !== 'string')) {
+              throw new Error('Expected attendee records');
+            }
+            row.attendees = clone(item.attendees);
+          }
+        }
+      }
+      store.write(db);
+    } catch {
+      h.log?.('OneSim: calendar simulation rejected an invalid event operation');
+    }
+  }
+  return { entries: [entry('ExpoCalendar', legacy), entry('CalendarNext', next)], simulators: { calendar: simulateCalendar } };
 };

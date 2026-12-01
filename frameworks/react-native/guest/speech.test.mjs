@@ -48,7 +48,7 @@ test('huge utterance yields, pause survives re-entry and stopping clears the que
   f.listener = () => { f.listener = () => {}; f.api.stop(); };
   await f.api.resume();
   f.tick();
-  assert.deepEqual(f.events.at(-1), ['Stopped', { id: 'huge' }]);
+  assert.deepEqual(f.events.slice(-2), [['Stopped', { id: 'huge' }], ['Stopped', { id: 'queued' }]]);
   assert.equal(await f.api.isSpeaking(), false);
   assert.equal(f.timers.size, 0);
   await f.api.stop();

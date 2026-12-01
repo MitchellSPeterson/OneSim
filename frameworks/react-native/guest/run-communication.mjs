@@ -36,6 +36,7 @@ run(async () => {
   await click('Back', 'Correspondence');
   await click('Contacts', 'Test contact');
   host.tap('Request');
+  await button('Continue');
   await button('Allow Full Access');
   await see('granted');
   await click('Test contact', 'Atlas Example');

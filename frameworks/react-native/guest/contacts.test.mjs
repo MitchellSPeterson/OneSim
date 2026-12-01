@@ -37,6 +37,8 @@ test('permission outcomes, limited visibility, two change events and persistent 
   assert.equal((await a.legacy.getPermissionsAsync()).status, 'undetermined');
   await assert.rejects(a.legacy.hasContactsAsync(), { code: 'ERR_CONTACTS_CHECK_FAILED' });
   const permission = a.legacy.requestPermissionsAsync();
+  a.tap('Continue');
+  await Promise.resolve();
   a.tap('Allow Limited Access');
   assert.equal((await permission).accessPrivileges, 'limited');
   assert.equal(await a.Contact.getCount(), 0);

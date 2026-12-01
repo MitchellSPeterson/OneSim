@@ -15,8 +15,8 @@ function fixture(t, config = { plugins: ['expo-calendar'] }) {
     const ctx = common.createContext(rt, h, null, null, null, (code, message) =>
       Object.assign(Error(message), { code }),
     );
-    const { entries } = calendarModule(rt, h, ctx);
-    return { next: entries[1].methods, legacy: entries[0].methods, ctx };
+    const { entries, simulators } = calendarModule(rt, h, ctx);
+    return { next: entries[1].methods, legacy: entries[0].methods, ctx, simulate: simulators.calendar };
   }
   const first = load();
   function grant() {
@@ -80,6 +80,9 @@ test('daily wall clock across DST, detached edits, split future count, deletes a
   assert.equal((await cal.listEvents(start, start + 7 * day)).length, 4);
   await assert.rejects(legacy.getEventByIdAsync(series.id, events[1].startDate), { code: 'ERR_EVENT_NOT_FOUND' });
   assert.deepEqual(await series.getAttendees(), []);
+  await legacy.deleteEventAsync({ id: series.id, instanceStartDate: events[1].startDate });
+  await legacy.deleteEventAsync({ id: series.id, instanceStartDate: new Date(start + 20 * day).toISOString() });
+  assert.equal((await cal.listEvents(start, start + 7 * day)).length, 4);
 });
 
 test('monthly last weekday, yearly leap day and a long unbounded collection', async (t) => {
@@ -267,4 +270,32 @@ test('all-day durations span local midnights across a fall DST fold', async (t) 
   const [row] = await cal.listEvents('2024-11-04T04:30:00.000Z', '2024-11-04T04:45:00.000Z');
   assert.equal(row.startDate, '2024-11-03T04:00:00.000Z');
   assert.equal(row.endDate, '2024-11-04T05:00:00.000Z');
+});
+
+test('host event imports are atomic, persist across reload, and allow local attendee responses', async t => {
+  const { legacy, simulate, load, grant, ctx } = fixture(t);
+  const id = 'external-visit';
+  const event = { ...sample, id, attendees: [{ name: 'Atlas', isCurrentUser: true, status: 'pending' }] };
+  simulate({ add: [event, { ...event, id: 'broken', startDate: 'invalid' }] });
+  grant();
+  await assert.rejects(legacy.getEventByIdAsync(id), { code: 'ERR_EVENT_NOT_FOUND' });
+  simulate({ add: [event] }, true);
+  await assert.rejects(legacy.getEventByIdAsync(id), { code: 'ERR_EVENT_NOT_FOUND' });
+  simulate({ add: [event] });
+  assert.equal((await legacy.getAttendeesForEventAsync({ id }))[0].status, 'pending');
+  ctx.panel = async (_title, _message, actions) => {
+    assert.ok(actions.includes('Maybe'));
+    return 'Maybe';
+  };
+  assert.deepEqual(await legacy.openEventInCalendarAsync({ id }), { action: 'responded' });
+  simulate({ update: [{ id, title: 'Updated' }] });
+  assert.equal((await load().legacy.getEventByIdAsync(id)).title, 'Updated');
+  assert.equal((await load().legacy.getAttendeesForEventAsync({ id }))[0].status, 'tentative');
+  simulate({ update: [{ id, title: 'Discarded' }, { id: 'missing' }] });
+  assert.equal((await legacy.getEventByIdAsync(id)).title, 'Updated');
+  simulate({ remove: [id] });
+  await assert.rejects(legacy.getEventByIdAsync(id), { code: 'ERR_EVENT_NOT_FOUND' });
+  simulate({ add: [event] });
+  simulate({ reset: true });
+  await assert.rejects(legacy.getEventByIdAsync(id), { code: 'ERR_EVENT_NOT_FOUND' });
 });

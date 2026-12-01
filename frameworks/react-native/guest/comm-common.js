@@ -96,7 +96,7 @@ function createContext(rt, h, files, emitOn, nextId, coded) {
         modifiers: [{ padding: { top: 22, leading: 24, bottom: 24, trailing: 24 } }],
       };
       rt.alerts.push({
-        kind: 'sheet',
+        kind: 'communication',
         run,
         layer: {
           kind: 'sheet',
@@ -127,16 +127,18 @@ function createContext(rt, h, files, emitOn, nextId, coded) {
     const plugin = config?.plugins?.find((p) => (Array.isArray(p) ? p[0] : p) === packageName);
     if (key === 'calendarWriteOnly' && !explicit && !(Array.isArray(plugin) && plugin[1]?.writeOnlyAccess))
       return usage('calendar');
-    if (!plugin && config && key !== 'contacts') return false;
+    if (!plugin && config) return false;
     const options = Array.isArray(plugin) ? plugin[1] || {} : {};
     if ((key === 'calendarWriteOnly' && !options.writeOnlyAccess) || (key === 'calendar' && options.writeOnlyAccess))
       return false;
     return options[option] ?? 'Allow $(PRODUCT_NAME) to ' + description;
   }
   function permission(key) {
-    const value = usage(key) ? perms[key] || 'undetermined' : 'denied';
+    const calendarDenied = (key === 'calendar' || key === 'calendarWriteOnly') &&
+      (perms.calendar === 'denied' || perms.calendarWriteOnly === 'denied');
+    const value = !usage(key) || calendarDenied ? 'denied' : perms[key] || 'undetermined';
     const status =
-      value === 'limited' || (key === 'calendarWriteOnly' && perms.calendar === 'granted') ? 'granted' : value;
+      value === 'limited' || (key === 'calendarWriteOnly' && !!usage(key) && !calendarDenied && perms.calendar === 'granted') ? 'granted' : value;
     return {
       status,
       granted: status === 'granted',
@@ -149,11 +151,18 @@ function createContext(rt, h, files, emitOn, nextId, coded) {
   }
   function setPermission(key, value) {
     perms[key] = value;
+    if (key === 'calendar' || key === 'calendarWriteOnly') {
+      const other = key === 'calendar' ? 'calendarWriteOnly' : 'calendar';
+      if (value === 'denied' || value === 'undetermined') perms[other] = value;
+      else if (perms[other] === 'denied') delete perms[other];
+    }
     access.write(perms);
   }
   function requestPermission(key) {
     if (permission(key).status !== 'undetermined') return Promise.resolve(permission(key));
     if (pending.has(key)) return pending.get(key);
+    const other = key === 'calendar' ? 'calendarWriteOnly' : key === 'calendarWriteOnly' ? 'calendar' : null;
+    if (pending.has(other)) return pending.get(other).then(() => requestPermission(key));
     const name = rt.manifest?.extra?.expoClient?.name || 'This app';
     const label = {
       contacts: 'contacts',
@@ -161,9 +170,13 @@ function createContext(rt, h, files, emitOn, nextId, coded) {
       calendarWriteOnly: 'add calendar events',
       reminders: 'reminders',
     }[key];
-    const choices = key === 'contacts' ? ['Allow Full Access', 'Allow Limited Access', 'Deny'] : ['Allow', 'Deny'];
+    const choices = key === 'contacts' ? ["Don't Allow", 'Continue'] : ['Allow', "Don't Allow"];
     const promise = panel('Access to ' + label, String(usage(key)).replaceAll('$(PRODUCT_NAME)', name), choices)
+      .then((choice) => choice === 'Continue'
+        ? panel('Choose contact access', name, ['Allow Limited Access', 'Allow Full Access'])
+        : choice)
       .then((choice) => {
+        if (choice === 'Cancel') return permission(key);
         setPermission(
           key,
           choice === 'Allow Limited Access' ? 'limited' : choice.startsWith('Allow') ? 'granted' : 'denied',

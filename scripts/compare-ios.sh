@@ -478,7 +478,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot home-dark --dark
       rrshot mail-unavailable --click Mail --click Availability
       rrshot sms-unavailable --click SMS --click Availability
-      rrshot contacts-record --click Contacts --click Request --click "Allow Full Access" --click "Test contact"
+      rrshot contacts-record --click Contacts --click Request --click Continue --click "Allow Full Access" --click "Test contact"
       rrshot calendar-event --click Calendar --click Request --click Allow --click "Test event"
       rrshot speech-done --click Speech --click Speak --wait 3000
       rrshot print-file --click Print --click "To file" --wait 500
