@@ -25,6 +25,21 @@ struct StylingProbe: View {
     }
 }
 
+// The four `.sensoryFeedback` overloads. Split out with explicitly typed closures: chained inline they take the
+// Swift type checker too long on CI.
+struct FeedbackProbe: View {
+    let count: Int
+    var body: some View {
+        let evenOnly: (Int, Int) -> Bool = { _, new in new % 2 == 0 }
+        let softOnThree: (Int, Int) -> SensoryFeedback? = { _, new in new == 3 ? SensoryFeedback.impact(flexibility: .soft) : nil }
+        let selectionOnOne: () -> SensoryFeedback? = { count == 1 ? SensoryFeedback.selection : nil }
+        let heavy = SensoryFeedback.impact(weight: .heavy, intensity: 0.5)
+        let base = Text("Count \(count)").sensoryFeedback(SensoryFeedback.success, trigger: count)
+        let twice = base.sensoryFeedback(heavy, trigger: count, condition: evenOnly)
+        return twice.sensoryFeedback(trigger: count, softOnThree).sensoryFeedback(trigger: count, selectionOnOne)
+    }
+}
+
 struct ControlStylingLab: View {
     @State private var count = 0
     @State private var dark = false
@@ -33,11 +48,7 @@ struct ControlStylingLab: View {
         VStack {
           Group {
             Button("Bump") { count += 1 }
-            Text("Count \(count)")
-                .sensoryFeedback(.success, trigger: count)
-                .sensoryFeedback(.impact(weight: .heavy, intensity: 0.5), trigger: count) { old, new in new % 2 == 0 }
-                .sensoryFeedback(trigger: count) { old, new in new == 3 ? .impact(flexibility: .soft) : nil }
-                .sensoryFeedback(trigger: count) { count == 1 ? .selection : nil }
+            FeedbackProbe(count: count)
             Text("Help target").help("Shows help")
             Text("Copy me").textSelection(.enabled)
             Text("Fixed text").textSelection(.disabled)
