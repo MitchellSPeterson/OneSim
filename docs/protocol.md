@@ -43,7 +43,8 @@ Mismatched major version → `protocol_version` error.
 | `continue_user_activity` | `{"session_id","activityType","attributes"?:{...}}` | `{"scene_phase"}` (SwiftUI, section Y) |
 | `send_pointer_event` | `{"session_id","event":{"kind":"down"\|"up"\|"click","x","y"}}` | `{"hit": <node id or null>, "action": <bool>}` |
 | `send_drag_phase` | `{"session_id","phase":"begin"\|"move"\|"end","x","y","time_ms"?:f64}` | `{"changed": <bool>}` (incremental finger drag; `time_ms` defaults to `clock_ms`) |
-| `send_keyboard_event` | `{"session_id","event":{...}}` | `unsupported` error in v1 |
+| `send_keyboard_event` | `{"session_id","event":{...}}` | `{}` (text editing in section D and SwiftUI physical keys in section Z) |
+| `send_pencil_event` | `{"session_id","x","y","phase","pose"?}` | `{"handled":bool}` (SwiftUI, section Z) |
 | `tick` | `{"session_id","dt_ms":f64}` | `{"clock_ms":f64,"animating":bool}` (advance deterministic clock by one step) |
 | `wait` | `{"session_id","ms":f64}` | `{"clock_ms":f64,"animating":bool}` (advance clock in 16 ms frames) |
 | `capture_screenshot` | `{"session_id","path":"out.png"?}` | `{"width","height","path"}` or `{"width","height","png_base64"}` |
@@ -1385,7 +1386,44 @@ the rest close up. A tap outside and a swipe down run `dismiss`. `subject` and `
 - The native Darwin guest constructs a Foundation `NSUserActivity` from `attributes`. Recognized fields are `title`, `userInfo` (JSON object), `webpageURL`, `referrerURL`, `targetContentIdentifier`, `persistentIdentifier`, `requiredUserInfoKeys` (array of strings), `eligibleForHandoff`, `eligibleForSearch`, `eligibleForPublicIndexing`, and `needsSave` (Booleans).
 - The guest reports changes to advertised activities as `{"type":"event","name":"user_activity.changed","detail":{"id","activityType","active","attributes"?}}`. The host forwards them on the v2 event stream. `id` identifies the visible modifier within the session. `attributes` is present when active. Handoff, Spotlight indexing, and continuation streams need an OS activity provider.
 
-## Z. v1 additions: SwiftUI layout, safe-area and hit-testing modifiers (additive, protocol version stays 1)
+## Z. SwiftUI focus, hover, physical keys and Pencil
+
+SwiftUI views register input targets with a `swiftInput` modifier in the view tree.
+The modifier contains a structural `id` and boolean `hover`, `focus`, `keyboard`,
+`pencil_tap` and `pencil_squeeze` flags (omitted flags default to false).
+The renderer positions the target around the modified view, respecting clipping and
+presentation layers. It does not add an inspection node.
+
+The native host sends `{"type":"swift_input","sequence":1,"event":{...}}` over
+the guest wire. Event kinds are:
+
+- `hover` with screen `x`, `y` and `targets` (innermost first), each with `id`
+  and local `x`, `y`. An empty array exits the previous targets.
+- `focus` with `target`, a focusable ID or null to clear stand-alone view focus.
+- `key` with a grapheme `key`, the typed `characters` (which may be empty),
+  `modifiers` bit mask, `phase` (`down`, `repeat`, or `up`), `text_focus`
+  (focused field ID or null), `targets` (keyboard marker IDs in tree order)
+  and `focusable` (available stand-alone focusable IDs in tree order).
+- `pencil` with `target`, `phase` (`double_tap`, `active`, `ended`, or
+  `failed`), and optional `pose`. A pose contains `location` and `anchor` pairs,
+  `z_distance`, and `altitude`, `azimuth` and `roll` in radians.
+
+The guest sends any updated tree first, then responds with
+`{"type":"swift_input_answer","sequence":1,"handled":true}`. This lets ignored
+physical-key events fall through to text editing even if the guest also changed
+state. Key press release events never edit text.
+
+The `send_keyboard_event` RPC accepts `{"kind":"press","key":"q","phase":"down",
+"characters":"q","modifiers":16}` for a SwiftUI session. `characters` defaults
+to empty and `modifiers` to zero. The seven low bits represent caps lock, shift,
+control, option, command, numeric pad and function, in that order. Use
+`send_pointer_event` with kind `hover` for pointer motion, and coordinates outside
+the viewport to leave. `send_pencil_event` accepts `session_id`, `x`, `y`, `phase`
+and optional `pose`. It hit-tests the screen coordinates for that phase and
+returns `{"handled":true}` when a callback ran. Pose locations are local to
+the target. This RPC provides synthetic Pencil events for clients and tests.
+
+## AA. v1 additions: SwiftUI layout, safe-area and hit-testing modifiers (additive, protocol version stays 1)
 
 ### Modifiers
 

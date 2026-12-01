@@ -102,7 +102,7 @@ impl Ctx<'_> {
         } else {
             let avail = (h - ctop - bottom).max(0.0);
             let c = self.view(content, Prop { w: Some(w), h: Some(avail) }, Env { bottom_inset: 0.0, ..cenv });
-            // Content under the bars: they are its safe-area insets (section Z).
+            // Content under the bars: they are its safe-area insets (section AA).
             let mut region = Lay::new(Size { w, h }, None, vec![((w - c.size.w) / 2.0, ctop + (avail - c.size.h) / 2.0, c)]);
             region.safe = Some(super::safe_area::SafeRegion { top: ctop, bottom, ..Default::default() });
             kids.push((0.0, 0.0, region));

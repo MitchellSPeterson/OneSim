@@ -438,11 +438,31 @@ impl Host {
         }
         let s = self.get(id)?;
         s.inter.version = version;
+        let input = s.is_swiftui().then(|| swift_pointer(&scene, ev)).flatten();
         let effect = s.inter.pointer(&scene, ev);
         s.invalidate_scene();
         let out = (s.inter.hit.clone(), s.inter.acted);
         s.send_effect(effect)?;
+        if let Some(input) = input {
+            s.send_swift_input(input)?;
+        }
         Ok(out)
+    }
+
+    pub fn pencil(&mut self, id: &str, x: f64, y: f64, phase: PencilPhase, pose: Option<PencilPose>) -> Result<bool, ApiError> {
+        let s = self.get(id)?;
+        s.require_input()?;
+        if !s.is_swiftui() {
+            return Err(err(ErrorCode::Unsupported, "Pencil events require a SwiftUI session"));
+        }
+        self.sync_guest_clock(id)?;
+        let (scene, _, _) = self.scene(id)?;
+        let hit = scene.hit_where(x, y, |n| n.swift_input.as_ref().is_some_and(|t| {
+            if phase == PencilPhase::DoubleTap { t.pencil_tap } else { t.pencil_squeeze }
+        }));
+        let Some(target) = hit.and_then(|i| scene.nodes[i].swift_input.as_ref()) else { return Ok(false) };
+        let s = self.get(id)?;
+        s.send_swift_input(SwiftInputEvent::Pencil { target: target.id.clone(), phase, pose })
     }
 
     /// A whole `drag` on a React Native scroll view, run as live phases (each settles first): JS gets the touch and
@@ -615,6 +635,12 @@ impl Host {
     pub fn keyboard(&mut self, id: &str, ev: KeyboardEvent) -> Result<(), ApiError> {
         self.get(id)?.require_input()?;
         self.sync_guest_clock(id)?;
+        let ev = match ev {
+            KeyboardEvent::Press { key, characters, modifiers, phase } => {
+                return self.swift_key(id, key, characters, modifiers, phase);
+            }
+            ev => ev,
+        };
         let session = self.get(id)?;
         if let KeyboardEvent::Key { key } = &ev {
             let standard = matches!(key.as_str(), "backspace" | "enter" | "back" | "copy" | "select_all");
@@ -638,6 +664,46 @@ impl Host {
         let effect = s.inter.keyboard(&scene, ev).map_err(|m| err(ErrorCode::InvalidState, m))?;
         s.invalidate_scene();
         s.send_effect(effect)
+    }
+
+    fn swift_key(&mut self, id: &str, key: String, characters: String, modifiers: u32, phase: KeyPhase) -> Result<(), ApiError> {
+        if !self.get(id)?.is_swiftui() {
+            return Err(err(ErrorCode::Unsupported, "key presses require a SwiftUI session"));
+        }
+        let (scene, _, _) = self.scene(id)?;
+        let start = scene.nodes.iter().rposition(|n| n.kind == "scrim").unwrap_or(0);
+        let hooks = || scene.nodes[start..].iter().filter_map(|n| n.swift_input.as_ref());
+        let targets: Vec<_> = hooks().filter(|t| t.keyboard).map(|t| t.id.clone()).collect();
+        let focusable: Vec<_> = hooks().filter(|t| t.focus).map(|t| t.id.clone()).collect();
+        if !targets.is_empty() || !focusable.is_empty() {
+            let s = self.get(id)?;
+            let text_focus = s.inter.focus.clone();
+            if s.send_swift_input(SwiftInputEvent::Key {
+                key: key.clone(), characters: characters.clone(), modifiers, phase, text_focus, targets, focusable,
+            })? {
+                return Ok(());
+            }
+        }
+        if phase == KeyPhase::Up {
+            return Ok(());
+        }
+        // Prefer the existing text editing path for unhandled hardware events.
+        const CONTROL_OR_COMMAND: u32 = (1 << 2) | (1 << 4);
+        let editing = match key.as_str() {
+            "\u{8}" | "\u{7f}" => Some("backspace"),
+            "\r" => Some("enter"),
+            "a" | "A" if modifiers & CONTROL_OR_COMMAND != 0 => Some("select_all"),
+            "c" | "C" if modifiers & CONTROL_OR_COMMAND != 0 => Some("copy"),
+            _ => None,
+        };
+        let ev = if let Some(key) = editing {
+            KeyboardEvent::Key { key: key.into() }
+        } else if modifiers & CONTROL_OR_COMMAND == 0 && !characters.is_empty() && !characters.chars().any(char::is_control) {
+            KeyboardEvent::Text { text: characters }
+        } else {
+            return Ok(());
+        };
+        self.keyboard(id, ev)
     }
 
     /// A copy or speech request from the simulated selection toolbar.
@@ -746,4 +812,41 @@ impl Host {
     pub fn shutdown(&mut self) {
         self.sessions.values_mut().for_each(Session::stop);
     }
+}
+
+fn swift_pointer(scene: &Scene, ev: PointerEvent) -> Option<SwiftInputEvent> {
+    if ev.kind == PointerKind::Hover && scene.nodes.iter().any(|n| n.swift_input.as_ref().is_some_and(|t| t.hover)) {
+        let mut targets = Vec::new();
+        let mut hit = scene.hit_where(ev.x, ev.y, |n| {
+            n.swift_input.as_ref().is_some_and(|t| t.hover) || n.field.is_some() || n.action.is_some()
+        });
+        while let Some(i) = hit {
+            let node = &scene.nodes[i];
+            if let Some(target) = node.swift_input.as_ref().filter(|t| t.hover) {
+                targets.push(HoverTarget { id: target.id.clone(), x: ev.x - node.bounds.x, y: ev.y - node.bounds.y });
+            }
+            hit = node.parent;
+        }
+        return Some(SwiftInputEvent::Hover { x: ev.x, y: ev.y, targets });
+    }
+    if !matches!(ev.kind, PointerKind::Click | PointerKind::Up)
+        || !scene.nodes.iter().any(|n| n.swift_input.as_ref().is_some_and(|t| t.focus)) {
+        return None;
+    }
+    let mut hit = scene.hit_where(ev.x, ev.y, |n| {
+        n.swift_input.as_ref().is_some_and(|t| t.focus) || n.field.is_some() || n.action.is_some()
+            || n.kind == "keyboard" || n.role == onesim_render::Role::Key
+    });
+    while let Some(i) = hit {
+        let node = &scene.nodes[i];
+        if node.role == onesim_render::Role::Key || node.kind == "keyboard" {
+            return None;
+        }
+        if node.field.is_some() { break; }
+        if let Some(target) = node.swift_input.as_ref().filter(|t| t.focus) {
+            return Some(SwiftInputEvent::Focus { target: Some(target.id.clone()) });
+        }
+        hit = node.parent;
+    }
+    Some(SwiftInputEvent::Focus { target: None })
 }

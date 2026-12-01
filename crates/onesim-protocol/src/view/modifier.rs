@@ -324,7 +324,7 @@ pub struct ScrollRefresh {
     pub refreshing: bool,
 }
 
-/// `.fixedSize(horizontal:vertical:)`: the view gets its ideal size on each fixed axis (section Z).
+/// `.fixedSize(horizontal:vertical:)`: the view gets its ideal size on each fixed axis (section AA).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FixedSize {
     #[serde(default = "yes")]
@@ -349,7 +349,7 @@ fn all_regions() -> u8 {
     REGION_CONTAINER | REGION_KEYBOARD
 }
 
-/// `.ignoresSafeArea(_:edges:)` / `.edgesIgnoringSafeArea(_:)` (section Z).
+/// `.ignoresSafeArea(_:edges:)` / `.edgesIgnoringSafeArea(_:)` (section AA).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IgnoresSafeArea {
     /// `SafeAreaRegions` bits (container 1, keyboard 2).
@@ -370,7 +370,7 @@ pub enum InsetEdge {
     Trailing,
 }
 
-/// `.safeAreaInset(edge:alignment:spacing:content:)` (section Z).
+/// `.safeAreaInset(edge:alignment:spacing:content:)` (section AA).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SafeAreaInset {
     pub edge: InsetEdge,
@@ -383,7 +383,7 @@ pub struct SafeAreaInset {
     pub view: Box<ViewNode>,
 }
 
-/// `.contentShape(_:_:eoFill:)` (section Z): `view` is the shape, laid out in the modified view's frame.
+/// `.contentShape(_:_:eoFill:)` (section AA): `view` is the shape, laid out in the modified view's frame.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContentShapeMod {
     pub view: Box<ViewNode>,
@@ -394,13 +394,28 @@ pub struct ContentShapeMod {
     pub interaction: bool,
 }
 
-/// `.aspectRatio(_:contentMode:)` on any view (section Z). `null` ratio uses the view's ideal size.
+/// `.aspectRatio(_:contentMode:)` on any view (section AA). `null` ratio uses the view's ideal size.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct AspectRatio {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ratio: Option<f64>,
     #[serde(rename = "contentMode")]
     pub content_mode: ContentMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SwiftInputTarget {
+    pub id: String,
+    #[serde(default)]
+    pub hover: bool,
+    #[serde(default)]
+    pub focus: bool,
+    #[serde(default)]
+    pub keyboard: bool,
+    #[serde(default)]
+    pub pencil_tap: bool,
+    #[serde(default)]
+    pub pencil_squeeze: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -433,6 +448,7 @@ pub enum Modifier {
     Offset(Offset),
     /// The view carries SwiftUI gestures (section L).
     Gesture(GestureMod),
+    SwiftInput(SwiftInputTarget),
     /// `.containerShape(_:)`: records the container shape for descendant `ContainerRelativeShape` and `ConcentricRectangle` (section N).
     ContainerShape(Box<ContainerShapeSpec>),
     /// `.id(_:)`: names the view for `ScrollViewProxy.scrollTo` (section M).
@@ -530,26 +546,26 @@ pub enum Modifier {
     ContentTransition(ContentTransitionKind),
     /// Accessibility semantics (section U). One partial record per call; the host merges them.
     Accessibility(Box<AccessibilityMod>),
-    /// `.fixedSize` (section Z).
+    /// `.fixedSize` (section AA).
     FixedSize(FixedSize),
-    /// `.hidden()`: laid out, not drawn, not hit-tested, hidden from accessibility (section Z).
+    /// `.hidden()`: laid out, not drawn, not hit-tested, hidden from accessibility (section AA).
     Hidden,
-    /// `.zIndex(_:)`: front-to-back order among siblings (section Z).
+    /// `.zIndex(_:)`: front-to-back order among siblings (section AA).
     ZIndex(f64),
-    /// `.position(x:y:)`: centers the view at (x, y) in a frame that fills the proposal (section Z).
+    /// `.position(x:y:)`: centers the view at (x, y) in a frame that fills the proposal (section AA).
     Position(Offset),
-    /// `.ignoresSafeArea` / `.edgesIgnoringSafeArea` (section Z).
+    /// `.ignoresSafeArea` / `.edgesIgnoringSafeArea` (section AA).
     IgnoresSafeArea(IgnoresSafeArea),
-    /// `.safeAreaInset` (section Z).
+    /// `.safeAreaInset` (section AA).
     SafeAreaInset(Box<SafeAreaInset>),
-    /// `.safeAreaPadding`: lengths resolved onto each edge (section Z).
+    /// `.safeAreaPadding`: lengths resolved onto each edge (section AA).
     SafeAreaPadding(Edges),
-    /// `.contentShape` (section Z).
+    /// `.contentShape` (section AA).
     ContentShape(Box<ContentShapeMod>),
-    /// `.allowsHitTesting(_:)` (section Z).
+    /// `.allowsHitTesting(_:)` (section AA).
     AllowsHitTesting(bool),
-    /// `.aspectRatio(_:contentMode:)` on any view (section Z).
+    /// `.aspectRatio(_:contentMode:)` on any view (section AA).
     AspectRatio(AspectRatio),
-    /// `.coordinateSpace(_:)`: names this view's frame for `frame(in: .named(_))` and gestures (section Z).
+    /// `.coordinateSpace(_:)`: names this view's frame for `frame(in: .named(_))` and gestures (section AA).
     CoordinateSpace(String),
 }

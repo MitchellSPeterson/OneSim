@@ -420,6 +420,7 @@ pub struct Node {
     pub(crate) vector_brush: Option<onesim_protocol::ComposeBrush>,
     /// `.containerShape(_:)` carried by a layout-only container node for descendant relative/concentric shapes.
     pub container_shape: Option<Box<onesim_protocol::ContainerShapeSpec>>,
+    pub swift_input: Option<Box<onesim_protocol::SwiftInputTarget>>,
     /// Custom SwiftUI `Shape` whose `path(in:)` is evaluated by the guest for its laid-out size.
     pub custom_shape: Option<CustomShapeEval>,
     pub shadow: Option<Shadow>,
@@ -490,16 +491,16 @@ pub struct Node {
     pub inspect: bool,
     /// Vertical scale of `text` about the bounds' centre (rows of a date picker's wheel, section S); 1 = none.
     pub text_squash: f32,
-    /// `.allowsHitTesting(false)` (or `.hidden()`) on this node or an ancestor: touches pass through (section Z).
+    /// `.allowsHitTesting(false)` (or `.hidden()`) on this node or an ancestor: touches pass through (section AA).
     pub hit_off: bool,
     /// Visible SwiftUI content (color, shape, text, image) or a content shape: it takes a touch inside its bounds
-    /// for its nearest interactive ancestor, and hides whatever lies under it (section Z).
+    /// for its nearest interactive ancestor, and hides whatever lies under it (section AA).
     pub hit_block: bool,
-    /// A gesture or plain-button node hit only through its content (no own-bounds hit), as SwiftUI does (section Z).
+    /// A gesture or plain-button node hit only through its content (no own-bounds hit), as SwiftUI does (section AA).
     pub hit_content: bool,
-    /// `.contentShape`: `Some(eo_fill)` when this node's geometry is the hit region of its subtree (section Z).
+    /// `.contentShape`: `Some(eo_fill)` when this node's geometry is the hit region of its subtree (section AA).
     pub hit_shape: Option<bool>,
-    /// `.coordinateSpace`: the key the host reports this node's frame under in `geometry` (section Z).
+    /// `.coordinateSpace`: the key the host reports this node's frame under in `geometry` (section AA).
     pub space: Option<String>,
 }
 
@@ -516,6 +517,7 @@ impl Node {
             vector: None,
             vector_brush: None,
             container_shape: None,
+            swift_input: None,
             custom_shape: None,
             shadow: None,
             glass: None,
@@ -588,7 +590,7 @@ impl Node {
         self.hit_shape = None;
     }
 
-    /// Whether (x, y) lies inside this node's drawn geometry: its rounded rect, ellipse or path (section Z).
+    /// Whether (x, y) lies inside this node's drawn geometry: its rounded rect, ellipse or path (section AA).
     pub fn shape_contains(&self, x: f64, y: f64) -> bool {
         let b = self.bounds;
         if !b.contains(x, y) {
@@ -779,7 +781,7 @@ impl Scene {
         None
     }
 
-    fn hit_where(&self, x: f64, y: f64, accepts: impl Fn(&Node) -> bool) -> Option<usize> {
+    pub fn hit_where(&self, x: f64, y: f64, accepts: impl Fn(&Node) -> bool) -> Option<usize> {
         // Content scrolled under the navigation bar / status bar is not tappable there.
         // Under an alert or sheet only the presentation layer (and chrome drawn after it) is reachable.
         let modal = self.nodes.iter().rposition(|n| n.kind == "scrim");
@@ -797,7 +799,7 @@ impl Scene {
             true
         };
         // The topmost node that takes the touch: one hit by its own bounds, or visible SwiftUI content, which hands
-        // the touch to its nearest accepting ancestor and hides whatever lies under it (section Z).
+        // the touch to its nearest accepting ancestor and hides whatever lies under it (section AA).
         let leaf = (0..self.nodes.len()).rev().find(|&i| {
             let n = &self.nodes[i];
             // The scrim catches taps outside the card. Empty or disabled content inside is inert.
@@ -821,7 +823,7 @@ impl Scene {
         None
     }
 
-    /// Visible SwiftUI content (or a content shape) that takes touches inside its geometry (section Z).
+    /// Visible SwiftUI content (or a content shape) that takes touches inside its geometry (section AA).
     fn blocks(&self, n: &Node) -> bool {
         (n.hit_block && n.opacity > 0.0) || n.hit_shape.is_some()
     }
@@ -829,7 +831,7 @@ impl Scene {
     fn clipped_in(&self, mut i: usize, x: f64, y: f64) -> bool {
         while let Some(p) = self.nodes[i].parent {
             let n = &self.nodes[p];
-            // A `.contentShape` limits its whole subtree to the shape (section Z).
+            // A `.contentShape` limits its whole subtree to the shape (section AA).
             if n.hit_shape.is_some() && !n.shape_contains(x, y) {
                 return false;
             }
@@ -873,7 +875,7 @@ impl Scene {
     pub fn gesture_targets(&self, x: f64, y: f64) -> Vec<usize> {
         let modal = self.nodes.iter().rposition(|n| n.kind == "scrim");
         // The topmost view under the finger: a gesture view hit by its own bounds, or visible content (a gesture
-        // view without its own bounds is reached only through its content, as in SwiftUI; section Z).
+        // view without its own bounds is reached only through its content, as in SwiftUI; section AA).
         let Some(top) = (0..self.nodes.len()).rev().find(|&i| {
             let n = &self.nodes[i];
             let own = n.gesture.is_some() && !n.hit_content;

@@ -76,12 +76,12 @@ def center(node):
     return f["x"] + f["width"] / 2.0, f["y"] + f["height"] / 2.0
 
 
-def click_label(cli, sid, label):
+def click_label(cli, sid, label, *, kind="click"):
     tree = cli.call("inspect_ui_tree", {"session_id": sid})["root"]
     n = find_node(tree, lambda x: x.get("label") == label or x.get("text") == label)
     assert n is not None, f"node with label/text {label!r} not found"
     x, y = center(n)
-    return cli.call("send_pointer_event", {"session_id": sid, "event": {"kind": "click", "x": x, "y": y}})
+    return cli.call("send_pointer_event", {"session_id": sid, "event": {"kind": kind, "x": x, "y": y}})
 
 
 def start_app(cli, app_path):
@@ -207,9 +207,8 @@ def test_swiftui_gestures(cli, app_path):
     tree_end = cli.call("inspect_ui_tree", {"session_id": sid})["root"]
     assert find_node(tree_end, lambda n: n.get("text") == "Offset 100, 0") is not None, "committed drag offset missing"
 
-    # Double tap
-    click_label(cli, sid, "Double-tap")
-    click_label(cli, sid, "Double-tap")
+    # Deliver both taps on one gesture timeline, independent of time between RPCs.
+    click_label(cli, sid, "Double-tap", kind="double_click")
     tree_dt = cli.call("inspect_ui_tree", {"session_id": sid})["root"]
     assert find_node(tree_dt, lambda n: n.get("text") == "Double taps: 1") is not None
 

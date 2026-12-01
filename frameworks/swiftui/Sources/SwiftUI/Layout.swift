@@ -25,7 +25,7 @@ public struct EdgeInsets: Equatable {
 
 public struct GeometryProxy {
     let geo: _Geo
-    /// The reader's view path: named coordinate spaces resolve to its nearest declaring ancestor (section Z).
+    /// The reader's view path: named coordinate spaces resolve to its nearest declaring ancestor (section AA).
     var path: String = ""
     public var size: CGSize { CGSize(width: geo.w, height: geo.h) }
     public var safeAreaInsets: EdgeInsets {

@@ -352,9 +352,9 @@ pub(super) struct Lay {
     pub(super) shared_kids: Option<(f64, Arc<ListContent>)>,
     /// Child that is the modified view when `kids` also holds a decoration (background, overlay, mask).
     pub(super) content_child: Option<u8>,
-    /// `.zIndex`: paint and hit order among siblings (stable, ascending; section Z).
+    /// `.zIndex`: paint and hit order among siblings (stable, ascending; section AA).
     pub(super) z: f64,
-    /// `.ignoresSafeArea`: re-laid out into the safe-area insets it touches after placement (section Z).
+    /// `.ignoresSafeArea`: re-laid out into the safe-area insets it touches after placement (section AA).
     pub(super) ignore: Option<Box<super::safe_area::IgnoreSafe>>,
     /// The safe area of this subtree: insets from this frame (root, navigation content, `.safeAreaInset`, ...).
     pub(super) safe: Option<super::safe_area::SafeRegion>,
@@ -395,7 +395,7 @@ pub(super) struct Env {
     /// Top/bottom safe-area insets for full-bleed scrollers (consumed by list/scroll).
     pub(super) safe_top: f64,
     pub(super) bottom_inset: f64,
-    /// Horizontal safe-area insets a scroller adds to its content (`.safeAreaPadding`, `.safeAreaInset`; section Z).
+    /// Horizontal safe-area insets a scroller adds to its content (`.safeAreaPadding`, `.safeAreaInset`; section AA).
     pub(super) safe_leading: f64,
     pub(super) safe_trailing: f64,
     /// `imageScale` in effect for symbols.
@@ -591,7 +591,7 @@ pub(super) fn gesture_layer(id: String, g: &onesim_protocol::GestureMod, inner: 
     let mut n = Node::new(id, "gesture");
     n.gesture = Some(Box::new(g.clone()));
     n.inspect = false;
-    // Reached through its content (or a `.contentShape`), never by its own bounds (section Z).
+    // Reached through its content (or a `.contentShape`), never by its own bounds (section AA).
     n.hit_content = true;
     // Touches land where an `.offset` moved the content, so the gesture frame moves with it.
     let (dx, dy) = moved_by(&inner);

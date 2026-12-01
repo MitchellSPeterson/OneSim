@@ -254,7 +254,7 @@ impl Ctx<'_> {
             let (x, y) = ((g.w - lay.size.w) / 2.0, g.safe_top + (sh - lay.size.h) / 2.0);
             Lay::new(Size { w: g.w, h: g.h }, None, vec![(x, y, lay)])
         };
-        // The keyboard's inset replaces the container's at the bottom while it is up (section Z).
+        // The keyboard's inset replaces the container's at the bottom while it is up (section AA).
         out.safe = Some(super::safe_area::SafeRegion {
             top: g.safe_top,
             bottom: g.dev_bottom.min(g.safe_bottom),

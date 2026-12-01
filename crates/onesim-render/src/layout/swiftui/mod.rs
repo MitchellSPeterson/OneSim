@@ -150,7 +150,7 @@ struct Ctx<'a> {
     /// Animation specs referenced by `Env::anim` (keeps `Env` `Copy` and small).
     anims: Vec<AnimationSpec>,
     has_container_shapes: bool,
-    /// Some view ignores the safe area: `resolve_safe_area` runs after placement (section Z).
+    /// Some view ignores the safe area: `resolve_safe_area` runs after placement (section AA).
     has_safe_ignores: bool,
     /// View subtrees re-laid out by `resolve_safe_area`, kept alive so `memo` addresses stay unique.
     keep: Vec<Arc<ViewNode>>,
@@ -1830,7 +1830,7 @@ mod tests {
         use crate::{DragPhase, Effect, Interaction};
         use onesim_protocol::{PointerEvent, PointerKind};
         // Background interaction up through medium: no scrim at medium, so the screen below takes taps.
-        // The button sits above the sheet: the sheet's own background takes touches on it (section Z).
+        // The button sits above the sheet: the sheet's own background takes touches on it (section AA).
         let j = r#"{"kind":"presentation","id":"p","content":{"kind":"vstack","id":"uv","children":[{"kind":"button","id":"u","action":3,"label":{"kind":"text","id":"ul","text":"under"}},{"kind":"spacer","id":"us"}]},
             "layers":[{"kind":"sheet","detents":[{"kind":"medium"},{"kind":"large"}],"dismiss":7,"cornerRadius":16,
               "backgroundInteraction":{"kind":"enabled","upThrough":{"kind":"medium"}},"contentInteraction":"scrolls",

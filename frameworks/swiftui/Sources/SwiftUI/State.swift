@@ -433,7 +433,7 @@ struct _TapView<Content: View>: View, _Primitive {
             return _attachGesture([node], path, .normal) { g._recognizer($0) }[0]
         }
         let inner = _eval(content, path + "/0")
-        // A `.contentShape` makes the tap a gesture view, hit only inside the shape (section Z).
+        // A `.contentShape` makes the tap a gesture view, hit only inside the shape (section AA).
         if rt.enclosingGesture || ((inner["modifiers"] as? [Node])?.contains(where: { $0["gesture"] != nil || $0["contentShape"] != nil }) ?? false) {
             guard !rt.disabled else { return inner }
             let g = TapGesture(count: 1).onEnded(action)

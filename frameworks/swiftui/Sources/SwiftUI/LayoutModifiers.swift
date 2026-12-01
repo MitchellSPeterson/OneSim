@@ -3,7 +3,7 @@ import Foundation
 import CoreGraphics
 #endif
 
-// Layout, safe-area and hit-testing modifiers and coordinate spaces (protocol section Z).
+// Layout, safe-area and hit-testing modifiers and coordinate spaces (protocol section AA).
 
 // MARK: - Supporting types
 

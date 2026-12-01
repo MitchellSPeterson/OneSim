@@ -101,7 +101,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.datePickerStyle` | 13 | 🟠 | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Supports built-in and custom styles. Native wheel momentum is incomplete. |
 | `.defaultAdaptableTabBarPlacement` | 18 | ⬜ |  |  |
 | `.defaultAppStorage` | 14 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) |  |
-| `.defaultFocus` | 17 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `.defaultFocus` | 17 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Applies a matching binding on appearance. User-initiated priority is used when Tab enters a region of stand-alone targets. The native focus engine’s automatic relocation is unavailable. |
 | `.defaultHoverEffect` | 17 | ⬜ |  |  |
 | `.defaultScrollAnchor` | 17 | ⬜ | [#144](https://github.com/MitchellSPeterson/OneSim/issues/144) |  |
 | `.defaultTabBarPlacement` | 13 | ⬜ |  |  |
@@ -144,13 +144,13 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.findNavigator` | 16 | ⬜ |  |  |
 | `.fixedSize` | 13 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
 | `.flipsForRightToLeftLayoutDirection` | 13 | ⬜ |  |  |
-| `.focusable` | 17 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
-| `.focused` | 15 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Tracks user and programmatic focus for text controls. Other focusable views are a gap. |
-| `.focusedObject` | 16 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
-| `.focusedSceneObject` | 16 | ⬜ |  |  |
-| `.focusedSceneValue` | 15 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
-| `.focusedValue` | 14 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
-| `.focusEffectDisabled` | 17 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `.focusable` | 17 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Click and Tab focus, Shift-Tab, focus-change callbacks and FocusState bindings. Activation and edit modes share traversal. Native directional and text-field traversal and focus rings are unavailable. |
+| `.focused` | 15 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Tracks user and programmatic focus for text controls and explicit focusable views. Native directional traversal is unavailable. |
+| `.focusedObject` | 16 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | ObservableObject publication and projected bindings. Uses the guest’s active view tree. |
+| `.focusedSceneObject` | 16 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Publishes an ObservableObject to the active guest scene. Multi-window scene arbitration is unavailable. |
+| `.focusedSceneValue` | 15 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Key paths, optional values and Observable objects in the active scene. Multi-window scene arbitration is unavailable. |
+| `.focusedValue` | 14 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Key paths, optional values and Observable objects in the active tree. Full native scene and focus-scope arbitration is unavailable. |
+| `.focusEffectDisabled` | 17 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Scopes isFocusEffectEnabled. The renderer does not draw native focus effects. |
 | `.font` | 13 | ✅ |  | `Font` text styles and `.system(size:weight:)` |
 | `.fontDesign` | 16.1 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Serif, rounded, and monospaced use the installed family. A missing family falls back |
 | `.fontWeight` | 16 | ✅ |  |  |
@@ -179,8 +179,8 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.help` | 14 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | The text becomes the accessibility hint; iPhone shows no tooltip |
 | `.hidden` | 13 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
 | `.highPriorityGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Competing multi-taps use a fixed 350 ms interval |
-| `.hoverEffect` | 13.4 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
-| `.hoverEffectDisabled` | 17 | ⬜ |  |  |
+| `.hoverEffect` | 13.4 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Built-in styles are accepted. Native pointer shapes, lift/highlight animation and custom hover effects are unavailable. |
+| `.hoverEffectDisabled` | 17 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Scopes isHoverEffectEnabled. Native hover rendering is unavailable. |
 | `.hueRotation` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Uses a device-space color matrix. |
 | `.id` | 13 | 🟠 | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) | Names the view for `scrollTo`. Does not reset `@State` |
 | `.ignoresSafeArea` | 13 | 🟠 | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | Screen, keyboard, navigation bar, `.safeAreaInset` and `.safeAreaPadding` insets. Sheets, popovers and tab bars add no insets to ignore |
@@ -194,7 +194,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.italic` | 16 | ✅ | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) |  |
 | `.itemProvider` | 13 | ⬜ | [#152](https://github.com/MitchellSPeterson/OneSim/issues/152) |  |
 | `.kerning` | 16 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Added to tracking in points |
-| `.keyboardShortcut` | 14 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `.keyboardShortcut` | 14 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | View shortcuts activate actionable controls on physical or injected key presses. Native localization, menu and scene shortcuts, and browser delivery are unavailable. |
 | `.keyboardType` | 13 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Number, ASCII number, decimal and phone pads. Pad chrome and alternate keys approximate iOS. Other types use the default keyboard. |
 | `.keyframeAnimator` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `.labeledContentStyle` | 16 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
@@ -255,7 +255,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.onAppear` | 13 | ✅ |  |  |
 | `.onChange` | 13 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | All three overloads. Each modifier forgets its last value when the view leaves the tree. |
 | `.onContinueUserActivity` | 14 | 🟠 | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Darwin guest receives matching activities through `app.continueUserActivity` with JSON user info. OS Handoff, startup restoration and continuation streams need an OS activity provider. |
-| `.onContinuousHover` | 16 | ⬜ |  |  |
+| `.onContinuousHover` | 16 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Native window or pointer RPC with local and global positions and an ended callback. Named spaces fall back to global. Browser delivery is unavailable. |
 | `.onDisappear` | 13 | ✅ |  |  |
 | `.onDrag` | 13.4 | ⬜ | [#152](https://github.com/MitchellSPeterson/OneSim/issues/152) |  |
 | `.onDragSessionUpdated` | 27 | ⬜ |  |  |
@@ -263,13 +263,13 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.onDropSessionUpdated` | 27 | ⬜ |  |  |
 | `.onGeometryChange` | 16 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
 | `.onHingeChange` | 13 | ⬜ |  |  |
-| `.onHover` | 13.4 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `.onHover` | 13.4 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Native window or pointer RPC enter and exit. Browser delivery and native pointer-capture tracking are unavailable. |
 | `.onInteractiveResizeChange` | 26 | ⬜ |  |  |
-| `.onKeyPress` | 17 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `.onKeyPress` | 17 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Focused-view callbacks filter keys, character sets and phases. Ignored presses fall through to other handlers or text editing. Browser delivery and some native key metadata, including caps lock and function in the window, are unavailable. |
 | `.onLongPressGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
 | `.onOpenURL` | 14 | 🟠 | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | Every handler in the window runs, in view order; not on the web build (no Foundation `URL`) |
-| `.onPencilDoubleTap` | 17.5 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
-| `.onPencilSqueeze` | 17.5 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `.onPencilDoubleTap` | 17.5 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Synthetic Pencil RPC supports the gesture with or without a hover pose. Hardware events and system preferences are unavailable. |
+| `.onPencilSqueeze` | 17.5 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Synthetic Pencil RPC supports active, ended and failed with optional hover pose. Hardware events and system preferences are unavailable. |
 | `.onPreferenceChange` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `.onReceive` | 13 | 🟠 | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Uses Apple Combine and delivers on the guest's main thread. Reference and Equatable publishers resubscribe when they change. Replacing an opaque publisher with another of the same type requires a new structural view identity, such as a different keyed `ForEach` element. |
 | `.onScrollGeometryChange` | 18 | ⬜ | [#144](https://github.com/MitchellSPeterson/OneSim/issues/144) |  |

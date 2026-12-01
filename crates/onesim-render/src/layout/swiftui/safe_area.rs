@@ -1,4 +1,4 @@
-//! Layout, safe-area and hit-testing modifiers (protocol section Z): `.fixedSize`, `.hidden`, `.zIndex`,
+//! Layout, safe-area and hit-testing modifiers (protocol section AA): `.fixedSize`, `.hidden`, `.zIndex`,
 //! `.position`, `.aspectRatio`, `.ignoresSafeArea`, `.safeAreaInset`, `.safeAreaPadding`, `.contentShape`,
 //! `.allowsHitTesting` and `.coordinateSpace`.
 //!

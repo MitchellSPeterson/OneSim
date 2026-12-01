@@ -1,4 +1,4 @@
-"""Layout, safe-area and hit-testing modifiers and coordinate spaces over the guest wire (protocol section Z)."""
+"""Layout, safe-area and hit-testing modifiers and coordinate spaces over the guest wire (protocol section AA)."""
 import json
 import subprocess
 import sys

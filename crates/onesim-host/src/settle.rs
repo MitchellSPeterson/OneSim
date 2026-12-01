@@ -85,7 +85,7 @@ fn nodes_needing_geometry(scene: &Scene) -> Vec<&str> {
 fn geometry_changes(scene: &Scene, safe_top: f64, safe_bottom: f64, sent: &BTreeMap<String, GeoBox>) -> BTreeMap<String, GeoBox> {
     let mut frames = BTreeMap::new();
     for n in &scene.nodes {
-        // A `.coordinateSpace` view reports its frame under its space key (section Z).
+        // A `.coordinateSpace` view reports its frame under its space key (section AA).
         let id = match (&n.space, n.proposal) {
             (Some(key), _) => key,
             (None, Some(_)) => &n.id,

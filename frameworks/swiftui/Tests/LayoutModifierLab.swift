@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Wire-test app for layout, safe-area and hit-testing modifiers and coordinate spaces (protocol section Z).
+// Wire-test app for layout, safe-area and hit-testing modifiers and coordinate spaces (protocol section AA).
 // layout_modifier_test.py checks every overload's wire form and drives geometry and gestures. Not a visual reference.
 
 @main
