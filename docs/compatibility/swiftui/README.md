@@ -34,10 +34,10 @@ are the ones that matter most.
 | [Scenes](scenes.md) | 67% (15.5/23) |
 | [Property wrappers](property-wrappers.md) | 60% (12/20) |
 | [Environment values](environment-values.md) | 27% (31.5/118) |
-| [Protocols](protocols.md) | 31% (24/78) |
-| [Other types](other-types.md) | 39% (158.5/410) |
+| [Protocols](protocols.md) | 33% (25.5/78) |
+| [Other types](other-types.md) | 39% (161.5/410) |
 | [Outside SwiftUI](outside-swiftui.md) | 64% (7/11) |
-| **Total** | **43% (594/1390)** |
+| **Total** | **43% (598.5/1390)** |
 <!-- coverage:end -->
 
 Refresh with `node scripts/api-coverage.mjs`; CI runs it with `--check`.

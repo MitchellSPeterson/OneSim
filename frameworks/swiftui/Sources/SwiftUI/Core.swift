@@ -35,6 +35,10 @@ func _children<V: View>(_ v: V, _ path: String) -> [Node] {
         return [node]
     }
     if let f = v as? _Flattenable { return f._children(path) }
+    #if !os(WASI)
+    if let bridge = v as? any UIViewRepresentable { return [bridge._emitUIKit(path)] }
+    if let bridge = v as? any UIViewControllerRepresentable { return [bridge._emitUIKit(path)] }
+    #endif
     _bindState(v, path)
     return _children(v.body, path)
 }
@@ -476,12 +480,24 @@ final class _Runtime {
         var tree = withObservationTracking(render) { _Runtime.shared.markDirty() }
         emittedNavigationStates.removeAll(keepingCapacity: true)
         if !layers.isEmpty { tree = ["kind": "presentation", "id": "presentation", "content": tree, "layers": layers] }
+        #if os(WASI)
         slots = slots.filter { touched.contains($0.key) }
+        #else
+        var removedBridges: [_UIKitBridgeSlot] = []
+        slots = slots.filter { key, value in
+            if touched.contains(key) { return true }
+            if let bridge = value as? _UIKitBridgeSlot { removedBridges.append(bridge) }
+            return false
+        }
+        #endif
         visualEffectFrames = visualEffectFrames.filter { visualEffectIDs.contains($0.key) }
         changeSeen = changeNow
         animSeen = animNow
         anchorScroll = anchorScrollNow   // a later button action (stack empty) can still scrollTo
         dirty = false
+        #if !os(WASI)
+        for bridge in removedBridges { bridge.dismantle() }
+        #endif
         #if canImport(Combine) && !os(WASI)
         asyncLifecycle.receivers.commit()
         #endif
@@ -631,6 +647,7 @@ func _onesimStart(_ render: @escaping () -> Node) -> Never {
         }
         DispatchQueue.main.async {
             rt.asyncLifecycle.stop()
+            for case let bridge as _UIKitBridgeSlot in rt.slots.values { bridge.dismantle() }
             _appWillTerminate()
             exit(0)
         }

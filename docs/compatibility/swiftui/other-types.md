@@ -387,13 +387,13 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `TupleTableColumnContent` | 16 | ⬜ |  |  |
 | `TupleTableRowContent` | 16 | ⬜ |  |  |
 | `TypesettingLanguage` | 17 | ⬜ |  |  |
-| `UIGestureRecognizerRepresentableContext` | 18 | ⬜ |  |  |
-| `UIGestureRecognizerRepresentableCoordinateSpaceConverter` | 18 | ⬜ |  |  |
-| `UIHostingConfiguration` | 16 | ⬜ | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) |  |
-| `UIHostingController` | 13 | ⬜ | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) |  |
+| `UIGestureRecognizerRepresentableContext` | 18 | 🟠 |  | Native Swift guest supplies a persistent coordinator and a coordinate converter for synthesized tap actions. |
+| `UIGestureRecognizerRepresentableCoordinateSpaceConverter` | 18 | 🟠 |  | Converts local and global tap points in the native Swift guest. Named spaces resolve to global, and velocity and translation are unavailable. |
+| `UIHostingConfiguration` | 16 | 🟠 | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) | Renders content, explicit margins, minimum size and backgrounds through a view representable in the native Swift guest. UIKit cell integration, default cell insets, and configuration state environment propagation are unavailable. |
+| `UIHostingController` | 13 | 🟠 | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) | Renders rootView through a controller representable in the native Swift guest. Standalone UIKit hosting, sizeThatFits(in:), sizing options, safe area overrides, and storyboard decoding are unavailable. |
 | `UIHostingControllerSizingOptions` | 16 | ⬜ |  |  |
-| `UIViewControllerRepresentableContext` | 13 | ⬜ | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) |  |
-| `UIViewRepresentableContext` | 13 | ⬜ | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) |  |
+| `UIViewControllerRepresentableContext` | 13 | 🟠 | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) | Environment and transaction snapshots are available in the native Swift guest. animate executes changes and completion synchronously. There is no UIKit animation driver. |
+| `UIViewRepresentableContext` | 13 | 🟠 | [#149](https://github.com/MitchellSPeterson/OneSim/issues/149) | Environment and transaction snapshots are available in the native Swift guest. animate executes changes and completion synchronously. There is no UIKit animation driver. |
 | `UnitCurve` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `UnitPoint` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
 | `URLDocumentConfiguration` | 13 | ⬜ |  |  |

@@ -41,3 +41,4 @@ for exe in counter entry showcase dataflow presentation tabs tabsmodern gesturel
   if otool -L "$OUT/$exe" | grep -q 'SwiftUI.framework'; then echo "FAIL: $exe links Apple SwiftUI" >&2; exit 1; fi
 done
 /usr/bin/python3 -I "$(dirname "$0")/wire_test.py" "$OUT/counter" "$OUT/entry" "$OUT/showcase" "$OUT/dataflow" "$OUT/presentation" "$OUT/tabs" "$OUT/tabsmodern" "$OUT/gesturelab" "$OUT/layoutlab" "$OUT/shapelab" "$OUT/typelab" "$OUT/animlab" "$OUT/statelab" "$OUT/controllab" "$OUT/pages" "$OUT/effectslab" "$OUT/textinputlab" "$OUT/pickers" "$OUT/pickerlab" "$OUT/navigation" "$OUT/navigationlab" "$OUT/formlab" "$OUT/forms" "$OUT/accessibilitylab" "$OUT/scenelab" "$OUT/scenedatalab" "$OUT/sceneoptlab" "$OUT/presentationlab"
+"$(dirname "$0")/uikit_bridging_test.sh"

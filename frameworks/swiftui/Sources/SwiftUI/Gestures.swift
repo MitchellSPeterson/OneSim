@@ -227,13 +227,16 @@ let _multiTapInterval: Double = 350
 var _tapMemory: [String: (count: Int, time: Double, at: CGPoint)] = [:]
 
 final class _TapR<V>: _GestureRecognizer<V> {
-    let id: String, count: Int, space: CoordinateSpace, make: (CGPoint) -> V
+    let id: String, count: Int, make: (_Touch, CGPoint) -> V
     var start = CGPoint()
     var waiting = false
     override var waitingForTap: Bool { waiting }
     override var tapCount: Int? { count }
-    init(_ id: String, count: Int, space: CoordinateSpace, make: @escaping (CGPoint) -> V) {
-        self.id = id; self.count = max(1, count); self.space = space; self.make = make
+    convenience init(_ id: String, count: Int, space: CoordinateSpace, make: @escaping (CGPoint) -> V) {
+        self.init(id, count: count) { touch, point in make(touch.local(point, space)) }
+    }
+    init(_ id: String, count: Int, make: @escaping (_Touch, CGPoint) -> V) {
+        self.id = id; self.count = max(1, count); self.make = make
     }
     private func failTap() { _tapMemory[id] = nil; waiting = false; fail() }
     override func _cancel(_ q: _Queue) { _tapMemory[id] = nil; waiting = false }
@@ -252,7 +255,7 @@ final class _TapR<V>: _GestureRecognizer<V> {
             let n = prev.map { t.time - $0.time <= _multiTapInterval && _distance($0.at, p) < 45 ? $0.count + 1 : 1 } ?? 1
             if n >= count {
                 _tapMemory[id] = nil
-                value = make(t.local(p, space))
+                value = make(t, p)
                 status = .ended
             } else {
                 _tapMemory[id] = (n, t.time, p)
@@ -868,14 +871,14 @@ struct _GestureEntry {
 
 /// Register `make` for each node and mark the node with a `gesture` modifier (section L). Each attachment has its own
 /// key, so `.gesture(a).gesture(b)` are two targets, `a` (attached first) inner.
-func _attachGesture(_ nodes: [Node], _ path: String, _ kind: _GestureKind, _ make: @escaping (String) -> _Recognizing) -> [Node] {
+func _attachGesture(_ nodes: [Node], _ path: String, _ kind: _GestureKind, identity: String = "", _ make: @escaping (String) -> _Recognizing) -> [Node] {
     let rt = _Runtime.shared
     let pans = make("").pans
     return nodes.enumerated().map { i, node in
         var n = node
         var mods = (n["modifiers"] as? [Node]) ?? []
         let count = mods.filter { $0["gesture"] != nil }.count
-        let key = "\(path)\(i == 0 ? "" : "~\(i)")#g\(count)"
+        let key = "\(path)\(i == 0 ? "" : "~\(i)")#g\(count)\(identity)"
         rt.gestures[key] = _GestureEntry(kind: kind, make: make)
         mods.append(["gesture": ["key": key, "pans": pans]])
         n["modifiers"] = mods
