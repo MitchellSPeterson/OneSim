@@ -1,4 +1,5 @@
 use super::*;
+use onesim_protocol::SeparatorVisibility;
 
 const REFRESH_HEIGHT: f64 = 181.0 / 3.0;
 const REFRESH_SPINNER: f64 = 28.0;
@@ -349,8 +350,11 @@ impl Ctx<'_> {
         let (top, bottom) = (env.safe_top, env.bottom_inset);
         let refresh = vertical.then(|| scroll_refresh(v)).flatten();
         let band = if refresh.is_some_and(|r| r.refreshing) { REFRESH_HEIGHT } else { 0.0 };
-        let margins = content_margins(&v.modifiers);
-        let child_env = Env { axis: None, safe_top: 0.0, bottom_inset: 0.0, ..env };
+        let mut margins = content_margins(&v.modifiers);
+        // Horizontal safe-area insets (`.safeAreaPadding`, `.safeAreaInset`) inset the content like margins.
+        margins.leading += env.safe_leading;
+        margins.trailing += env.safe_trailing;
+        let child_env = Env { axis: None, safe_top: 0.0, bottom_inset: 0.0, safe_leading: 0.0, safe_trailing: 0.0, ..env };
         let cp = if vertical {
             Prop { w: p.w.map(|w| (w - margins.leading - margins.trailing).max(0.0)), h: None }
         } else {
@@ -366,7 +370,8 @@ impl Ctx<'_> {
             (c.size.w + margins.leading + margins.trailing, c.size.h)
         };
         let w = fin(p.w).unwrap_or(cw);
-        let h = fin(p.h).unwrap_or(ch);
+        // A horizontal scroller is as tall as its content (measured on iOS 26.5 and 27.2: a `VStack` gives it no more).
+        let h = if vertical { fin(p.h).unwrap_or(ch) } else { ch };
         let max = ((cw - w).max(0.0), (ch - h).max(0.0));
         let off = self.scroll.get(&v.id).copied().unwrap_or((0.0, 0.0));
         let off = if vertical { (0.0, self.clamp_offset(off.1, max.1, h)) } else { (self.clamp_offset(off.0, max.0, w), 0.0) };
@@ -493,11 +498,18 @@ impl Ctx<'_> {
         let sec_col = if self.floating { let c = if self.dark { FLOAT_CARD.1 } else { FLOAT_CARD.0 }; rgba(c.0, c.1, c.2, 1.0) } else { self.semantic(Semantic::SecondaryGroupedBackground) };
         let sep_col = if self.floating { let c = if self.dark { FLOAT_SEP.1 } else { FLOAT_SEP.0 }; rgba(c.0, c.1, c.2, 1.0) } else { self.semantic(Semantic::Separator) };
         let secondary = self.semantic(Semantic::Secondary);
+        // Separators over a row's own background are translucent (iOS 27.2, list-rows rows).
+        let sep_over = if self.dark { SEPARATOR_OVER.1 } else { SEPARATOR_OVER.0 };
+        let sep_over = rgba(sep_over.0, sep_over.1, sep_over.2, sep_over.3);
+        let list_bg = self.semantic(if on_grouped_background(style) { Semantic::GroupedBackground } else { Semantic::Background });
+        let layout = list_layout(v);
+        let row_spacing = layout.and_then(|l| l.row_spacing).filter(|s| s.is_finite() && *s > 0.0);
+        let min_row = layout.and_then(|l| l.min_row_height).filter(|h| h.is_finite()).map_or(ROW_MIN_H, |h| h.max(0.0));
         let mut y = env.safe_top;
         let mut kids: Vec<(f64, f64, Lay)> = vec![];
-        let line = |id: String, w: f64| {
+        let line = |id: String, w: f64, color: Color| {
             let mut sp = Node::new(id, "separator");
-            sp.fill = Some(sep_col);
+            sp.fill = Some(color);
             sp.inspect = false;
             Lay::new(Size { w: w.max(0.0), h: 1.0 }, Some(sp), vec![])
         };
@@ -508,13 +520,20 @@ impl Ctx<'_> {
                 y += PLAIN_SECTION_GAP;
             }
             if has_header {
-                let hs = onesim_protocol::TextStyle::Headline.size_at(self.dts) as f32;
+                // `.headerProminence(.increased)`: bold primary title text (iOS 27.2, list-rows rows).
+                let prominent = sec.prominence == Some(onesim_protocol::Prominence::Increased);
+                let (hstyle, hweight, hcolor) = if prominent {
+                    (onesim_protocol::TextStyle::Title3, PROMINENT_HEADER_WEIGHT, self.semantic(Semantic::Primary))
+                } else {
+                    (onesim_protocol::TextStyle::Headline, 600, secondary)
+                };
+                let hs = hstyle.size_at(self.dts) as f32;
                 let mut t = if let Some(h) = &sec.header {
-                    let spec = FontSpec::new(hs, self.line_h(hs), 600, TextAlign::Leading);
-                    self.text_lay(&format!("{sid}#header"), h, spec, secondary, Some(inner_w as f32))
+                    let spec = FontSpec::new(hs, self.line_h(hs), hweight, TextAlign::Leading);
+                    self.text_lay(&format!("{sid}#header"), h, spec, hcolor, Some(inner_w as f32))
                 } else {
                     let hv = sec.header_view.as_deref().expect("header view");
-                    let henv = Env { fg: Some(secondary), size: hs, base_weight: 600, in_row: false, ..row_env };
+                    let henv = Env { fg: Some(hcolor), size: hs, base_weight: hweight, in_row: false, ..row_env };
                     self.view(hv, Prop { w: Some(inner_w), h: None }, henv)
                 };
                 if let Some(n) = t.node.as_mut() {
@@ -552,20 +571,40 @@ impl Ctx<'_> {
             let mut lifted: Vec<(f64, f64, Lay)> = vec![];
             let mut ry = 0.0;
             if grouped {
-                sec_kids.push((-margin, 0.0, line(format!("{sid}#top"), w)));
+                sec_kids.push((-margin, 0.0, line(format!("{sid}#top"), w, sep_col)));
             }
             let nrows = sec.rows.len();
+            let sec_sep = sec.separator.unwrap_or_default();
+            // `.listRowSpacing` in a grouped style: every row is its own card, without separators between them.
+            let spaced = row_spacing.filter(|_| !plain_like).is_some();
             for (ri, row) in sec.rows.iter().enumerate() {
                 let lr = list_row(row);
-                let mut c = self.view(row, Prop { w: Some(inner_w), h: None }, row_env);
-                // Measured: 34.3pt buttons and 44pt content get 15pt vertical padding, 32pt steppers 10pt.
-                let vpad = if has_bordered(row) || c.size.h > 33.0 { ROW_VPAD_BORDERED } else { ROW_VPAD };
-                let rh = row_min_height(row).max(c.size.h + 2.0 * vpad);
-                let yo = (rh - c.size.h) / 2.0;
-                expand_button(&mut c, 0.0, yo, (-row_pad, 0.0, gw - row_pad, rh));
-                let tx = first_text_x(&c, 0.0).unwrap_or(0.0);
+                let insets = lr.and_then(|l| l.insets).unwrap_or_default();
+                let lead = insets.leading.unwrap_or(row_pad);
+                let cw = (gw - lead - insets.trailing.unwrap_or(row_pad)).max(0.0);
+                let mut c = self.view(row, Prop { w: Some(cw), h: None }, row_env);
+                // Measured: 34.3pt buttons and 44pt content get 15pt vertical padding, 32pt steppers 10pt. Under a
+                // lower `defaultMinListRowHeight` every row shows its natural 15pt padding (iOS 27.2, list-rows short).
+                let vpad = if has_bordered(row) || c.size.h > 33.0 || min_row < ROW_MIN_H { ROW_VPAD_BORDERED } else { ROW_VPAD };
+                let (top, bottom) = (insets.top.unwrap_or(vpad), insets.bottom.unwrap_or(vpad));
+                let rh = row_min_height(row, min_row).max(c.size.h + top + bottom);
+                if lr.is_some_and(|l| l.insets.is_some()) {
+                    // Content inset by hand fills the row it sets (a `Color` with zero insets fills the whole row).
+                    let avail = (rh - top - bottom).max(0.0);
+                    let filled = self.view(row, Prop { w: Some(cw), h: Some(avail) }, row_env);
+                    if filled.size.h <= avail + 0.01 {
+                        c = filled;
+                    }
+                }
+                let yo = top + (rh - top - bottom - c.size.h) / 2.0;
+                expand_button(&mut c, 0.0, yo, (-lead, 0.0, gw - lead, rh));
+                let tx = first_text_x(&c, 0.0);
                 let mut rn = Node::new(format!("{sid}#r{ri}"), "row");
                 rn.inspect = false;
+                if spaced {
+                    rn.fill = Some(sec_col);
+                    rn.radius = CARD_RADIUS.min(rh / 2.0);
+                }
                 if let Some(g) = lr.and_then(|l| l.gesture.as_ref()) {
                     rn.gesture = Some(Box::new(g.clone()));
                 }
@@ -576,19 +615,64 @@ impl Ctx<'_> {
                     Some(sw) => self.swipe_actions(&format!("{sid}#r{ri}"), sw, gw, rh, ri == 0, last && !grouped && !plain_like, &mut rkids),
                     None => 0.0,
                 };
-                if shift != 0.0 {
-                    rkids.push(Self::swiped_cell(&format!("{sid}#r{ri}"), gw, rh, shift, (row_pad + shift, yo, c)));
-                } else {
-                    rkids.push((row_pad, yo, c));
+                let background = lr.and_then(|l| l.background.as_deref()).filter(|_| shift == 0.0);
+                if let Some(bg) = background {
+                    // The row's background replaces the cell's: the list background shows around it.
+                    let mut under = Node::new(format!("{sid}#r{ri}#under"), "rowbackground");
+                    under.fill = Some(list_bg);
+                    under.inspect = false;
+                    rkids.push((0.0, 0.0, Lay::new(Size { w: gw, h: rh }, Some(under), vec![])));
+                    let benv = Env { in_row: false, ..row_env };
+                    rkids.push((0.0, 0.0, self.view(bg, Prop { w: Some(gw), h: Some(rh) }, benv)));
                 }
-                let sep_below = if plain_like { style == ListStyle::Plain || !last || (sec.footer.is_none() && sec.footer_view.is_none()) } else { !last };
-                if sep_below && shift == 0.0 {
-                    let x0 = row_pad + tx;
-                    let x1 = gw - row_pad;
-                    // Measured: 1pt (3px @3x) solid line ending at the row boundary.
-                    rkids.push((x0, rh - 1.0, line(format!("{sid}#r{ri}#sep"), x1 - x0)));
-                } else if grouped && last {
-                    rkids.push((-margin + if tx > 0.0 { row_pad + tx } else { 0.0 }, rh - 1.0, line(format!("{sid}#r{ri}#sep"), w)));
+                if shift != 0.0 {
+                    rkids.push(Self::swiped_cell(&format!("{sid}#r{ri}"), gw, rh, shift, (lead + shift, yo, c)));
+                } else {
+                    rkids.push((lead, yo, c));
+                }
+                // Separators: the one between two rows is the upper row's bottom edge or the lower row's top edge (the
+                // upper row's setting first); the first row's top and the last row's bottom are the section's edges.
+                let row_sep = |l: Option<&onesim_protocol::ListRowMod>| l.and_then(|l| l.separator).unwrap_or_default();
+                let row_tint = |l: Option<&onesim_protocol::ListRowMod>| l.and_then(|l| l.separator_tint.clone()).unwrap_or_default();
+                let x1 = gw - row_pad;
+                let text_x0 = tx.map_or(row_pad, |t| lead + t);
+                // Content inset to the row edge (a `Color`) shows through it too.
+                let sep_color = if !self.floating && (background.is_some() || lr.is_some_and(|l| l.insets.is_some())) { sep_over } else { sep_col };
+                if shift == 0.0 && ri == 0 {
+                    let top_vis = row_sep(lr).top.or(sec_sep.top);
+                    if top_vis == Some(SeparatorVisibility::Visible) && !grouped {
+                        let (x0, x1) = if card { (0.0, gw) } else { (text_x0, x1) };
+                        rkids.push((x0, 0.0, line(format!("{sid}#top"), x1 - x0, sep_col)));
+                    } else if top_vis == Some(SeparatorVisibility::Hidden) && grouped {
+                        sec_kids.retain(|(_, _, l)| l.node.as_ref().is_none_or(|n| n.id != format!("{sid}#top")));
+                    }
+                }
+                if shift == 0.0 && !last {
+                    let next = list_row(&sec.rows[ri + 1]);
+                    let vis = row_sep(lr).bottom.or(row_sep(next).top);
+                    let show = match vis {
+                        Some(v) => v == SeparatorVisibility::Visible,
+                        None => !spaced,
+                    };
+                    if show {
+                        let tint = row_tint(lr).bottom.or(row_tint(next).top);
+                        let col = tint.map_or(sep_color, |c| self.color(&c));
+                        // Measured: 1pt (3px @3x) solid line ending at the row boundary.
+                        rkids.push((text_x0, rh - 1.0, line(format!("{sid}#r{ri}#sep"), x1 - text_x0, col)));
+                    }
+                } else if shift == 0.0 {
+                    let vis = row_sep(lr).bottom.or(sec_sep.bottom);
+                    let auto = if plain_like { style == ListStyle::Plain || (sec.footer.is_none() && sec.footer_view.is_none()) } else { grouped };
+                    if vis.map_or(auto, |v| v == SeparatorVisibility::Visible) {
+                        if grouped {
+                            let x = -margin + if tx.is_some_and(|t| t > 0.0) { text_x0 } else { 0.0 };
+                            rkids.push((x, rh - 1.0, line(format!("{sid}#r{ri}#sep"), w - x - margin, sep_color)));
+                        } else {
+                            // A card's bottom edge line runs on to the card's edge.
+                            let end = if card { gw } else { x1 };
+                            rkids.push((text_x0, rh - 1.0, line(format!("{sid}#r{ri}#sep"), end - text_x0, sep_color)));
+                        }
+                    }
                 }
                 if let Some(g) = lr.and_then(|l| l.reorder.as_ref()) {
                     let mut h = Node::new(format!("{sid}#r{ri}#reorder"), "reorder");
@@ -604,13 +688,20 @@ impl Ctx<'_> {
                     sec_kids.push((0.0, ry, rl));
                 }
                 ry += rh;
+                if !last {
+                    ry += row_spacing.unwrap_or(0.0);
+                }
             }
             sec_kids.extend(lifted);
             let mut sn = Node::new(&sid, "section");
-            if card {
+            if card && !spaced {
                 sn.fill = Some(sec_col);
                 sn.radius = CARD_RADIUS;
-            } else if grouped && !self.floating {
+                // Row backgrounds and content inset to the card's edge follow its rounded corners.
+                if sec.rows.iter().any(|r| list_row(r).is_some_and(|l| l.background.is_some() || l.insets.is_some())) {
+                    sn.clip_radius = Some(CARD_RADIUS);
+                }
+            } else if grouped && !self.floating && !spaced {
                 sn.fill = Some(sec_col);
             }
             sn.inspect = true;
@@ -629,7 +720,7 @@ impl Ctx<'_> {
                 let tx = first_text_x(&ft, 0.0).unwrap_or(0.0);
                 let fh = ft.size.h;
                 kids.push((margin + row_pad, y + (rh - fh) / 2.0, ft));
-                kids.push((margin + row_pad + tx, y + rh - 1.0, line(format!("{sid}#footer#sep"), gw - 2.0 * row_pad - tx)));
+                kids.push((margin + row_pad + tx, y + rh - 1.0, line(format!("{sid}#footer#sep"), gw - 2.0 * row_pad - tx, sep_col)));
                 y += rh;
             } else if has_footer {
                 let ft = if let Some(f) = &sec.footer {
@@ -654,7 +745,7 @@ impl Ctx<'_> {
                     y += 20.0;
                 }
             } else if !has_footer {
-                y += SECTION_GAP;
+                y += section_gap(sec.spacing, sections[si + 1].spacing);
             }
         }
         if plain_like {

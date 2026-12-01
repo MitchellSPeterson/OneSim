@@ -23,10 +23,13 @@ public struct ScrollView<Content: View>: View, _Primitive {
         let rt = _Runtime.shared
         rt.scrollStack.append(path)
         defer { rt.scrollStack.removeLast() }
-        let node: Node = ["kind": "scroll", "id": path,
-                "axis": axes.contains(.horizontal) && !axes.contains(.vertical) ? "horizontal" : "vertical",
+        let axis = axes.contains(.horizontal) && !axes.contains(.vertical) ? "horizontal" : "vertical"
+        _Spaces.shared.scrolls.append((path, axis))
+        var node: Node = ["kind": "scroll", "id": path, "axis": axis,
                 "indicators": showsIndicators ? "automatic" : "hidden",
                 "child": _eval(content, path + "/0")]
+        // `CoordinateSpace.scrollView` (section AA): reported once something asks for it.
+        if _Spaces.shared.wantScroll { node["modifiers"] = [["coordinateSpace": "#scroll:\(axis)"]] }
         #if !os(WASI)
         if axes.contains(.vertical) { return _withRefreshControl(node, at: path) }
         #endif

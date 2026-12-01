@@ -27,6 +27,9 @@ pub struct Look {
     pub keypad_top_inset: f64,
     /// `ShareLink`'s share sheet (`swiftui-popovers-ios/share`).
     pub share: ShareLook,
+    /// `.buttonBorderShape(.circle)`: the circle's diameter less the label's larger side plus the vertical padding,
+    /// and the clear margin its frame keeps on each side (`swiftui-control-styling-ios/sizes`).
+    pub circle_button: (f64, f64),
 }
 
 /// Share sheet metrics (points, card-local). The card floats `inset` from the sides and bottom.
@@ -63,6 +66,7 @@ const IOS26: Look = Look {
     always_suggestions: false,
     kb_dark_27: false,
     keypad_top_inset: 23.0,
+    circle_button: (2.33, 6.0),
     share: ShareLook {
         inset: (9.0, 9.33),
         card_h: 366.67,
@@ -88,6 +92,7 @@ const IOS27: Look = Look {
     always_suggestions: true,
     kb_dark_27: true,
     keypad_top_inset: 24.0,
+    circle_button: (1.0, 0.0),
     share: ShareLook {
         inset: (9.0, 9.0),
         card_h: 364.0,
