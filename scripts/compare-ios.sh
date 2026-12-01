@@ -38,6 +38,7 @@ shp="$guests/shapes"
 layout="$guests/layout"
 typeapp="$guests/type"
 linespacing="$guests/line-spacing"
+safearea="$guests/safe-area"
 anim="$guests/animation"
 blurreplace="$guests/blur-replace"
 controls="$guests/controls"
@@ -61,6 +62,7 @@ if want swiftui && [ -z "$smoke" ]; then
   scripts/build-swift-app.sh examples/swiftui-layout "$layout"
   scripts/build-swift-app.sh examples/swiftui-type "$typeapp"
   scripts/build-swift-app.sh examples/swiftui-line-spacing "$linespacing"
+  scripts/build-swift-app.sh examples/swiftui-safe-area "$safearea"
   scripts/build-swift-app.sh examples/swiftui-animation "$anim"
   scripts/build-swift-app.sh examples/swiftui-blur-replace "$blurreplace"
   scripts/build-swift-app.sh examples/swiftui-controls "$controls"
@@ -194,6 +196,17 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     lsshot line-spacing
     echo "== SwiftUI line spacing (iOS $ios)"
     python3 scripts/compare_ios.py "$fx/swiftui-line-spacing-ios" "$lsout/onesim" "$lsout" || rc=1
+    # SwiftUI safe area, layout and hit-testing modifiers: tests/fixtures/swiftui-safe-area-ios (see its README).
+    saout=$out/swiftui-safe-area; mkdir -p "$saout/onesim"
+    sashot() { local name=$1; shift; ./target/debug/onesim run "$safearea" "${base[@]}" "$@" --screenshot "$saout/onesim/$name.png" >/dev/null; }
+    sashot safe-ignore      --click Ignore
+    sashot safe-insets      --click Insets
+    sashot safe-inset-sides --click "Inset sides"
+    sashot safe-padding     --click Padding
+    sashot safe-layout      --click Layout
+    sashot safe-spaces      --click Spaces
+    echo "== SwiftUI safe area and layout modifiers (iOS $ios)"
+    python3 scripts/compare_ios.py "$fx/swiftui-safe-area-ios" "$saout/onesim" "$saout" || rc=1
     # SwiftUI animation: tests/fixtures/swiftui-animation-ios (see its README). --wait 600 settles all spring/ease animations.
     aout=$out/swiftui-animation; mkdir -p "$aout/onesim"
     ashot() { local name=$1; shift; ./target/debug/onesim run "$anim" "${base[@]}" "$@" --screenshot "$aout/onesim/$name.png" >/dev/null; }

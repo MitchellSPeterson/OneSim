@@ -74,7 +74,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `ContentMarginGuide` | 13 | ⬜ |  |  |
 | `ContentMarginPlacement` | 17 | 🟠 | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) | Accepted. Does not change the insets |
 | `ContentMode` | 13 | ✅ |  |  |
-| `ContentShapeKinds` | 15 | ⬜ |  |  |
+| `ContentShapeKinds` | 15 | 🟠 | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | Only `.interaction` has an effect |
 | `ContentSizeCategory` | 13 | 🟠 |  | Deprecated; maps to DynamicTypeSize. |
 | `ContentToolbarPlacement` | 18.4 | ⬜ |  |  |
 | `ContentTransition` | 16 | 🟠 | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) | `identity`, `interpolate`, `opacity`, `numericText`, `symbolEffect`; no per-glyph morphing |
@@ -83,7 +83,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `ControlSize` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
 | `ControlWidgetConfigurationBuilder` | 18 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
 | `ControlWidgetTemplateBuilder` | 18 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
-| `CoordinateSpace` | 13 | 🟠 | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) | `.named` is the screen (no `.coordinateSpace(name:)`) |
+| `CoordinateSpace` | 13 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | `.named` resolves to the nearest enclosing `.coordinateSpace`, else the screen; `.scrollView` |
 | `CrossFadeNavigationTransition` | 27 | ⬜ |  |  |
 | `CubicKeyframe` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `DatePickerComponents` | 13 | ✅ | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Date and hour/minute on iOS. |
@@ -153,12 +153,12 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `FormPresentationSizing` | 18 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) | No effect in compact width |
 | `FormStyleConfiguration` | 16 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
 | `GaugeStyleConfiguration` | 16 | 🟠 | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) | No `markedValueLabels` |
-| `GeometryProxy` | 13 | 🟠 | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) | `size` and `safeAreaInsets` from the host frame. `frame(in: .local)` origin is zero; `.global` and a named space are the host screen frame |
+| `GeometryProxy` | 13 | 🟠 | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) | `size` and `safeAreaInsets` from the host frame. `frame(in: .local)` origin is zero; `.global` is the host screen frame; a named space is relative to the nearest enclosing `.coordinateSpace` (`bounds(of:)` too) |
 | `GestureInputKinds` | 13 | ⬜ |  |  |
 | `GestureMask` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
 | `Glass` | 26 | 🟠 | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) | `interactive` has no visual effect |
 | `GlassEffectTransition` | 26 | ⬜ |  |  |
-| `GlobalCoordinateSpace` | 17 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
+| `GlobalCoordinateSpace` | 17 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
 | `Gradient` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Mutable stops, hashing and device/perceptual color space. Interpolation color spaces are approximated. |
 | `GraphicsContext` | 15 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Draw commands, context copying, clip layers and common filters. Resolved metrics, CG contexts, tiled images, shader, shadow and matrix filters, linear filter options and blur dithering are gaps. |
 | `GridItem` | 14 | ✅ | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) |  |
@@ -201,7 +201,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `LinearKeyframe` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `ListItemTint` | 14 | ⬜ |  |  |
 | `ListSectionSpacing` | 17 | ⬜ |  |  |
-| `LocalCoordinateSpace` | 17 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
+| `LocalCoordinateSpace` | 17 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
 | `LocalizedStringKey` | 13 | 🟠 | [#147](https://github.com/MitchellSPeterson/OneSim/issues/147) | The key, including interpolations, is the value. No bundle lookup |
 | `MatchedGeometryProperties` | 14 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `Material` | 15 | ⬜ | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) |  |
@@ -211,7 +211,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `MenuStyleConfiguration` | 14 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
 | `MoveKeyframe` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `MoveTransition` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
-| `NamedCoordinateSpace` | 17 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
+| `NamedCoordinateSpace` | 17 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | `.named`, `.scrollView`, `.scrollView(axis:)` |
 | `NavigationBarItem` | 13 | ✅ |  |  |
 | `NavigationPath` | 16 | 🟠 | [#151](https://github.com/MitchellSPeterson/OneSim/issues/151) | See value-navigation limits in [guest.md](guest.md) |
 | `NavigationSplitViewColumn` | 17 | 🟠 | [#43](https://github.com/MitchellSPeterson/OneSim/issues/43) | Sidebar, content, and detail in the compact presentation. Selection-driven updates are pending. |
@@ -260,7 +260,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `ReorderDifference` | 13 | ⬜ |  |  |
 | `ReservedRegion` | 13 | ⬜ |  |  |
 | `RoundedRectangularShapeCorners` | 26 | ✅ | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) |  |
-| `SafeAreaRegions` | 14 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
+| `SafeAreaRegions` | 14 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
 | `ScaleTransition` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `SceneBuilder` | 14 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | Any number of scenes, `if #available` |
 | `ScenePadding` | 16 | ⬜ |  |  |
@@ -400,7 +400,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `UserInterfaceSizeClass` | 13 | ✅ | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) |  |
 | `VerticalAlignment` | 13 | ✅ |  |  |
 | `VerticalDirection` | 18 | ⬜ |  |  |
-| `VerticalEdge` | 15 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
+| `VerticalEdge` | 15 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
 | `ViewAlignedScrollTargetBehavior` | 17 | 🟠 | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) | `limitBehavior` is stored and not applied |
 | `ViewBuilder` | 13 | 🟠 |  | Up to 10 children, `if`/`else`, optionals; identity is positional |
 | `ViewDimensions` | 13 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |

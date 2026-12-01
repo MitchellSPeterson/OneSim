@@ -18,7 +18,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `ControlWidget` | 18 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
 | `ControlWidgetConfiguration` | 18 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
 | `ControlWidgetTemplate` | 18 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
-| `CoordinateSpaceProtocol` | 17 | ⬜ |  |  |
+| `CoordinateSpaceProtocol` | 17 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
 | `CustomAnimation` | 17 | 🟠 | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) | Sampled into a curve over up to 2 s; `shouldMerge` is not called |
 | `CustomHoverEffect` | 18 | ⬜ |  |  |
 | `CustomizableToolbarContent` | 14 | 🟠 | [#43](https://github.com/MitchellSPeterson/OneSim/issues/43) | Supports declaration and initial visibility. The customization editor and persisted layout are pending. |
