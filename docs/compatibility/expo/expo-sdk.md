@@ -22,7 +22,7 @@ Part of [Expo / React Native API coverage](README.md): status legend, summary an
 | Clipboard | expo-clipboard | `ExpoClipboard` | 🟡 | ⬜ | | `modules.simulate clipboard` |
 | Haptics | expo-haptics | `ExpoHaptics` | 🟡 | ⬜ | | Emits `module.called` |
 | Location | expo-location | `ExpoLocation` | 🟡 | ⬜ | | Foreground only (default Apple Park); background, geocoding, geofencing, heading unsupported |
-| Web browser | expo-web-browser | `ExpoWebBrowser` | ⛔ | ⬜ | [#55](https://github.com/MitchellSPeterson/OneSim/issues/55) | Blocks `expo-auth-session` |
+| Web browser | expo-web-browser | `ExpoWebBrowser` | 🟠 | ⛔ | [#55](https://github.com/MitchellSPeterson/OneSim/issues/55) | OneSim browser and sign-in panels, stacked presentations, dismissal, scheme and universal-link callbacks. Reader mode, collapsing toolbars and live web content require a browser engine. |
 | Camera | expo-camera | `ExpoCamera` | ⛔ | ⬜ | [#58](https://github.com/MitchellSPeterson/OneSim/issues/58) | |
 | File system | expo-file-system | `FileSystem`, `ExponentFileSystem` | 🟠 | ⬜ | [#8](https://github.com/MitchellSPeterson/OneSim/issues/8), [#53](https://github.com/MitchellSPeterson/OneSim/issues/53) | Documents, Caches and an empty, read-only Bundle survive reloads. The Node guest supports modern and legacy HTTP(S) downloads and binary and multipart uploads, including progress, cancellation and download resume. Resume tokens are session-local and transfers run while the guest is alive. iOS background-session delivery, native resume tokens, pickers, preview and watchers are unavailable. |
 | Secure store | expo-secure-store | `ExpoSecureStore` | 🟡 | ⬜ | [#9](https://github.com/MitchellSPeterson/OneSim/issues/9) | Per-session store, kept across reloads; `modules.simulate securestore` seeds keys (`null` deletes); no biometrics |
@@ -44,8 +44,8 @@ Part of [Expo / React Native API coverage](README.md): status legend, summary an
 | Battery | expo-battery | `ExpoBattery` | 🟡 | ⬜ | | Full at 100%; `simulate battery {level, state, lowPowerMode}` updates it and emits the change events |
 | Brightness | expo-brightness | `ExpoBrightness` | 🟡 | ⬜ | | Value kept in session state (default 0.5); permission always granted; no effect on rendering |
 | Screen orientation | expo-screen-orientation | `ExpoScreenOrientation` | 🟡 | ⬜ | | Portrait only: `DEFAULT`, `PORTRAIT`, `PORTRAIT_UP` locks resolve, any other lock rejects as unsupported; no orientation change events |
-| Sharing | expo-sharing | | ⬜ | ⬜ | [#55](https://github.com/MitchellSPeterson/OneSim/issues/55) | |
-| Auth session | expo-auth-session | | ⬜ | ⬜ | [#55](https://github.com/MitchellSPeterson/OneSim/issues/55) | Needs expo-web-browser |
+| Sharing | expo-sharing | `ExpoSharing` | 🟠 | ⬜ | [#55](https://github.com/MitchellSPeterson/OneSim/issues/55) | Sandbox files, type-based staging for common UTIs and MIME types, and simulated incoming shares. File previews use summary text, share destinations are simulated, and the iPad popover and full system type catalog are unavailable. |
+| Auth session | expo-auth-session | | 🟠 | ⬜ | [#55](https://github.com/MitchellSPeterson/OneSim/issues/55) | Stock SDK wrappers including discovery, PKCE and token exchange. Interactive third-party login uses simulated navigation. Automatic redirects support loopback providers on the Node host. |
 | Local authentication | expo-local-authentication | `ExpoLocalAuthentication` | 🟡 | ⬜ | | Face ID enrolled; `simulate localauth {success, error?}` sets the next result; `authenticateAsync` emits `module.called` |
 | Contacts | expo-contacts | | ⬜ | ⬜ | [#56](https://github.com/MitchellSPeterson/OneSim/issues/56) | |
 | Calendar | expo-calendar | | ⬜ | ⬜ | [#56](https://github.com/MitchellSPeterson/OneSim/issues/56) | |

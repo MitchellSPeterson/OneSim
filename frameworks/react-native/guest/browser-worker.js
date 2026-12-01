@@ -69,6 +69,7 @@
     const r = new Buffer(20), rv = new DataView(r.buffer); [a, b, c, d, e].forEach((x, i) => rv.setUint32(i * 4, x)); return r;
   }
   const crypto = {
+    webcrypto: self.crypto,
     randomUUID: () => self.crypto.randomUUID(),
     randomFillSync: (a) => { const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let i = 0; i < u.length; i += 65536) self.crypto.getRandomValues(u.subarray(i, i + 65536)); return a; },
     // ponytail: SHA-1 only (the image cache's file names); md5/sha256 throw. Add digests here if an app needs expo-crypto sync hashes.

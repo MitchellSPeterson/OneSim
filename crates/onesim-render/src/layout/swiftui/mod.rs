@@ -220,6 +220,24 @@ pub(crate) fn rn_tab_bar(params: &SceneParams, fonts: &mut Fonts, t: &TabBar, ho
     }
 }
 
+fn sheet_layer(cx: &mut Ctx<'_>, params: &SceneParams, layers: &[Layer], i: usize, id: &str, geo: &Geo) -> Lay {
+    let Layer::Sheet { content, detents, drag_indicator, dismiss, background, corner_radius, background_interaction, content_interaction } = &layers[i] else { unreachable!() };
+    let depth = layers[..i].iter().filter(|l| matches!(l, Layer::Sheet { .. })).count();
+    let large = (geo.h - geo.safe_top - SHEET_TOP_GAP - depth as f64 * SHEET_STACK_STEP).max(1.0);
+    let style = SheetStyle {
+        background: background.as_deref(),
+        corner_radius: *corner_radius,
+        interactive_up_through: match background_interaction {
+            Some(onesim_protocol::BackgroundInteraction::Enabled { up_through }) => {
+                Some(up_through.map_or(f64::INFINITY, |d| Ctx::detent_h(&d, geo.h, large)))
+            }
+            _ => None,
+        },
+        scrolls_first: *content_interaction == Some(onesim_protocol::ContentInteraction::Scrolls),
+    };
+    cx.sheet(id, content, detents, *drag_indicator, *dismiss, &style, params.sheets.get(id).copied().unwrap_or_default(), depth, geo)
+}
+
 /// Presentation layers over a React Native screen: `alert` (`Alert.alert`, the scrim and card of `.alert`), `dialog`
 /// without an anchor (`ActionSheetIOS.showActionSheetWithOptions`) and `share` (`showShareActionSheetWithOptions`, the
 /// share sheet of `ShareLink`).
@@ -236,6 +254,8 @@ pub(crate) fn rn_alerts(params: &SceneParams, fonts: &mut Fonts, layers: &[Layer
         let p = SceneParams { appearance: own.unwrap_or(params.appearance), ..params.reborrow() };
         let mut cx = ctx(&p, fonts);
         let lay = match layer {
+            Layer::Cover { content } => cx.cover(content, &geo),
+            Layer::Sheet { .. } => sheet_layer(&mut cx, &p, layers, i, &format!("layer{i}"), &geo),
             Layer::Banner { content, action } => cx.notification_card(content, Some(*action), &geo, &mut banner_y),
             Layer::NotificationPermission { content } => cx.notification_card(content, None, &geo, &mut banner_y),
             Layer::Alert { title, message, actions } => cx.alert(title, message.as_deref(), actions, &geo),
@@ -243,11 +263,11 @@ pub(crate) fn rn_alerts(params: &SceneParams, fonts: &mut Fonts, layers: &[Layer
             Layer::Dialog { title, title_visible, message, actions, dismiss, .. } => {
                 cx.action_sheet(title_visible.then_some(title.as_str()), message.as_deref(), actions, *dismiss, &geo)
             }
-            Layer::Share { items, title, dismiss, copy, activities, image, icon, url, .. } => {
+            Layer::Share { items, title, subtitle, dismiss, copy, activities, image, icon, url, .. } => {
                 let t = title.clone().unwrap_or_else(|| if items.len() == 1 { items[0].clone() } else { format!("{} Items", items.len()) });
                 // A link iOS has no page preview for (the guest does not fetch one) shows its host by a compass tile.
                 let t = if *url && title.is_none() && image.is_none() && icon.is_none() { url_host(&t).unwrap_or(t) } else { t };
-                let sheet = share::ShareSheet { title: &t, titled: title.is_some(), url: *url, preview: icon.as_deref().or(image.as_deref()),
+                let sheet = share::ShareSheet { title: &t, subtitle: subtitle.as_deref(), titled: title.is_some(), url: *url, preview: icon.as_deref().or(image.as_deref()),
                     copy: *copy, activities, dismiss: *dismiss, link_glyph: *url };
                 cx.share_sheet(&format!("layer{i}"), &sheet, &geo)
             }
@@ -343,22 +363,7 @@ fn layout_inner<'a>(root: &ViewNode, params: &'a SceneParams<'a>, fonts: &'a mut
         cx.desat = tints_gray(&layers[i + 1..]);
         cx.sheet_up = layers[i + 1..].iter().any(|l| matches!(l, Layer::Sheet { .. }));
         let lay = match layer {
-            Layer::Sheet { content, detents, drag_indicator, dismiss, background, corner_radius, background_interaction, content_interaction } => {
-                let depth = layers[..i].iter().filter(|l| matches!(l, Layer::Sheet { .. })).count();
-                let large = (h - safe_top - SHEET_TOP_GAP - depth as f64 * SHEET_STACK_STEP).max(1.0);
-                let style = SheetStyle {
-                    background: background.as_deref(),
-                    corner_radius: *corner_radius,
-                    interactive_up_through: match background_interaction {
-                        Some(onesim_protocol::BackgroundInteraction::Enabled { up_through }) => {
-                            Some(up_through.map_or(f64::INFINITY, |d| Ctx::detent_h(&d, h, large)))
-                        }
-                        _ => None,
-                    },
-                    scrolls_first: *content_interaction == Some(onesim_protocol::ContentInteraction::Scrolls),
-                };
-                cx.sheet(&id, content, detents, *drag_indicator, *dismiss, &style, params.sheets.get(&id).copied().unwrap_or_default(), depth, &geo)
-            }
+            Layer::Sheet { .. } => sheet_layer(&mut cx, params, layers, i, &id, &geo),
             Layer::Cover { content } => cx.cover(content, &geo),
             Layer::Banner { content, action } => cx.notification_card(content, Some(*action), &geo, &mut banner_y),
             Layer::NotificationPermission { content } => cx.notification_card(content, None, &geo, &mut banner_y),
@@ -393,10 +398,10 @@ fn layout_inner<'a>(root: &ViewNode, params: &'a SceneParams<'a>, fonts: &'a mut
                 }
                 menu
             }
-            Layer::Share { items, title, dismiss, copy, activities, image, icon, url, .. } => {
+            Layer::Share { items, title, subtitle, dismiss, copy, activities, image, icon, url, .. } => {
                 // The header names the item (or the preview's title, drawn darker); several items are counted.
                 let t = title.clone().unwrap_or_else(|| if items.len() == 1 { items[0].clone() } else { format!("{} Items", items.len()) });
-                let sheet = share::ShareSheet { title: &t, titled: title.is_some(), url: *url, preview: icon.as_deref().or(image.as_deref()),
+                let sheet = share::ShareSheet { title: &t, subtitle: subtitle.as_deref(), titled: title.is_some(), url: *url, preview: icon.as_deref().or(image.as_deref()),
                     copy: *copy, activities, dismiss: *dismiss, link_glyph: false };
                 cx.share_sheet(&id, &sheet, &geo)
             }

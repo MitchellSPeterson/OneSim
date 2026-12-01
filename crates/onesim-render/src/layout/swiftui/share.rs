@@ -5,6 +5,7 @@ use super::*;
 /// What one share layer shows.
 pub(super) struct ShareSheet<'a> {
     pub title: &'a str,
+    pub subtitle: Option<&'a str>,
     /// `title` is a `SharePreview` title (primary, semibold) rather than the item's own text (secondary).
     pub titled: bool,
     pub url: bool,
@@ -51,7 +52,14 @@ impl Ctx<'_> {
         let (tfg, tw, ty) = if s.titled { (primary, 600, m.title.1 + SHARE_TITLED_DY) } else { (secondary, 400, m.title.1) };
         let tl = self.text_lay(&format!("{id}#title"), s.title, FontSpec::new(tsz, self.line_h(tsz), tw, TextAlign::Leading), tfg, None);
         let tl = clip_w(tl, cw - m.title.0 - m.tile.0);
-        kids.push((m.title.0, ty, tl));
+        if let Some(subtitle) = s.subtitle {
+            kids.push((m.title.0, ty - 8.0, tl));
+            let font = FontSpec::new(13.0, self.line_h(13.0), 400, TextAlign::Leading);
+            let detail = self.text_lay(&format!("{id}#subtitle"), subtitle, font, secondary, None);
+            kids.push((m.title.0, ty + 12.0, clip_w(detail, cw - m.title.0 - m.tile.0)));
+        } else {
+            kids.push((m.title.0, ty, tl));
+        }
         for (i, y) in [(0, m.header_h), (1, m.sep.0)] {
             let mut sep = Node::new(format!("{id}#sep{i}"), "separator");
             sep.fill = Some(self.semantic(Semantic::Separator));

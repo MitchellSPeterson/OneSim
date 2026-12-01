@@ -478,6 +478,14 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot scheduled --click Request --click Allow --click Schedule --wait 300
       rrshot category --click Category --wait 300
     }
+    rr_states_web_share() {
+      rrshot home
+      rrshot browser-cancel --click 'Open browser' --click Done
+      rrshot auth-cancel --click 'Sign in' --wait 300 --click Cancel
+      rrshot file-closed --click 'Share file' --click 200,120
+      rrshot message-copied --click 'Share message' --click Copy
+    }
+    rr_group examples/expo-web-share web-share rr_states_web_share rn-web-share-ios
     rr_group examples/expo-notifications notifications rr_states_notifications rn-notifications-ios
     rr_group examples/expo-apis apis rr_states_apis rn-apis-ios
     rr_group examples/expo-default tabs rr_states_tabs
