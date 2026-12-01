@@ -1,13 +1,14 @@
 use crate::rn::{deliver, deliver_coalesced, queue_scroll_events, rn_pointer, with_rn};
 use crate::state::{
-    dispatch, push_environment, send_layout, set_err, submit, sync_guest_clock,
+    dispatch, page_framework, send_layout, set_env, set_err, submit, sync_guest_clock,
     update_animation_frame, update_live_frame, update_scene, with,
 };
 #[cfg(all(target_family = "wasm", not(feature = "js-guest")))]
 use crate::state::__main_argc_argv;
 #[cfg(all(target_family = "wasm", feature = "js-guest"))]
 use crate::state::on_init;
-use onesim_protocol::{DynamicTypeSize, HostMessage, IosVersion, KeyboardEvent, PointerEvent, PointerKind, ScenePhase};
+use onesim_frame::{EnvChange, FrameLoop};
+use onesim_protocol::{Appearance, DynamicTypeSize, HostMessage, IosVersion, KeyboardEvent, PointerEvent, PointerKind, ScenePhase, Viewport};
 use onesim_render::{device, resolve_label, DragPhase, Effect, DEVICES};
 use std::ffi::{c_void, CString};
 
@@ -36,13 +37,11 @@ pub extern "C" fn simcore_web_devices() -> i32 {
 /// viewport and scale come from `simcore_web_init`). Call before init. 0 ok, 1 unknown name.
 #[no_mangle]
 pub extern "C" fn simcore_web_set_device(len: usize) -> i32 {
-    with(|s| match device(&String::from_utf8_lossy(&s.buf[..len.min(s.buf.len())])) {
-        Some(d) => {
-            s.device = d;
-            0
-        }
-        None => 1,
-    })
+    let name = with(|s| String::from_utf8_lossy(&s.buf[..len.min(s.buf.len())]).into_owned());
+    if device(&name).is_none() {
+        return 1;
+    }
+    set_env(EnvChange { device: Some(name), ..Default::default() })
 }
 
 /// Submit a ViewNode JSON tree written into the scratch buffer (`simcore_web_buf`), for JS-hosted guests.
@@ -70,8 +69,8 @@ pub extern "C" fn simcore_web_submit_tree(len: usize, version: f64) -> i32 {
 #[no_mangle]
 pub extern "C" fn simcore_web_measure_text(len: usize) -> *const u8 {
     with(|s| {
-        let result = s.buf.get(..len).and_then(|input| serde_json::from_slice(input).ok())
-            .and_then(|request| onesim_render::layout::compose::measure_text(request, s.fonts.get_or_insert_with(|| onesim_render::Fonts::with_fallback(true))));
+        let request = s.buf.get(..len).and_then(|input| serde_json::from_slice(input).ok());
+        let result = request.and_then(|request| onesim_render::layout::compose::measure_text(request, s.fonts()));
         s.buf = result.unwrap_or_default().into_bytes();
         s.buf.as_ptr()
     })
@@ -84,11 +83,16 @@ pub extern "C" fn simcore_web_init(width: f64, height: f64, scale: f64, dark: i3
     let (w, h, safe_top, safe_bottom) = with(|s| {
         let w = width.max(1.0);
         let h = height.max(1.0);
-        s.viewport = (w, h);
-        s.scale = scale.clamp(1.0, 4.0);
-        s.dark = dark != 0;
+        // The guest starts here: it reads this environment at launch, so nothing is sent for it.
+        let env = onesim_frame::Environment {
+            viewport: Viewport { width: w, height: h },
+            scale: scale.clamp(1.0, 4.0),
+            appearance: if dark != 0 { Appearance::Dark } else { Appearance::Light },
+            ..s.env()
+        };
+        s.frame = FrameLoop::new(page_framework(), env);
         s.initialized = true;
-        (w, h, s.device.safe_top, s.device.safe_bottom)
+        (w, h, env.device.safe_top, env.device.safe_bottom)
     });
     #[cfg(all(target_family = "wasm", feature = "js-guest"))]
     {
@@ -101,26 +105,21 @@ pub extern "C" fn simcore_web_init(width: f64, height: f64, scale: f64, dark: i3
         unsafe {
             __main_argc_argv(0, std::ptr::null());
         }
-        push_environment()
+        // The Swift app registered its callbacks: it hears the screen it starts on.
+        crate::state::deliver_environment()
     }
 }
 
 #[no_mangle]
 pub extern "C" fn simcore_web_set_dark(dark: i32) -> i32 {
-    with(|s| s.dark = dark != 0);
-    push_environment()
+    set_env(EnvChange { appearance: Some(if dark != 0 { Appearance::Dark } else { Appearance::Light }), ..Default::default() })
 }
 
 /// Dynamic Type size as an index into `DynamicTypeSize::ALL` (0 = xSmall, 3 = large, 11 = accessibility5).
 #[no_mangle]
 pub extern "C" fn simcore_web_set_dynamic_type(index: i32) -> i32 {
-    with(|s| s.dynamic_type = DynamicTypeSize::from_index(index.max(0) as usize));
     // Before `init` there is no guest yet; the size is picked up by the first render.
-    if with(|s| s.on_env.is_some() || s.initialized || s.rn.is_some()) {
-        push_environment()
-    } else {
-        0
-    }
+    set_env(EnvChange { dynamic_type: Some(DynamicTypeSize::from_index(index.max(0) as usize)), ..Default::default() })
 }
 
 /// SwiftUI scene phase: 0 active, 1 inactive, 2 background (e.g. the page became hidden or visible). Steps
@@ -131,7 +130,10 @@ pub extern "C" fn simcore_web_set_scene_phase(phase: i32) -> i32 {
     let Some(&to) = usize::try_from(phase).ok().and_then(|i| ScenePhase::ALL.get(i)) else { return -1 };
     if with(|s| s.scene_phase) == ScenePhase::Active && to != ScenePhase::Active {
         // iOS cancels the app's touches as it resigns active.
-        if let Some(e) = with(|s| s.scene.as_ref().map(|sc| s.inter.cancel_touches(sc))) {
+        if let Some(e) = with(|s| {
+            let p = s.frame.parts();
+            p.scene.map(|sc| p.inter.cancel_touches(sc))
+        }) {
             dispatch(e);
         }
     }
@@ -158,35 +160,21 @@ pub extern "C" fn simcore_web_scene_phase() -> i32 {
 /// Simulated iOS release by index into `IosVersion::ALL` (0 = 26.5, 1 = 27.2); out of range = newest.
 #[no_mangle]
 pub extern "C" fn simcore_web_set_ios(index: i32) -> i32 {
-    with(|s| {
-        s.ios = IosVersion::ALL
-            .get(index.max(0) as usize)
-            .copied()
-            .unwrap_or_default();
-        update_scene(s);
-    });
+    let ios = IosVersion::ALL.get(index.max(0) as usize).copied().unwrap_or_default();
+    set_env(EnvChange { ios: Some(ios), ..Default::default() });
     0
 }
 
 #[no_mangle]
 pub extern "C" fn simcore_web_set_viewport(width: f64, height: f64) -> i32 {
-    with(|s| s.viewport = (width.max(1.0), height.max(1.0)));
-    push_environment()
+    set_env(EnvChange { viewport: Some(Viewport { width: width.max(1.0), height: height.max(1.0) }), ..Default::default() })
 }
 
 /// Re-render at another device pixel scale and update SwiftUI's display scale environment.
 #[no_mangle]
 pub extern "C" fn simcore_web_set_scale(scale: f64) {
-    with(|s| {
-        s.scale = scale.clamp(1.0, 4.0);
-        update_scene(s);
-    });
-    #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
-    if with(|s| s.on_env.is_some()) {
-        push_environment();
-        return;
-    }
-    send_layout();
+    with(crate::state::invalidate_frame); // the same scene at another size is a new frame
+    set_env(EnvChange { scale: Some(scale.clamp(1.0, 4.0)), ..Default::default() });
 }
 
 /// kind: 0 down, 1 up, 2 click, 3 hover, 4 cancel. x, y in points. Returns 1 if the interaction changed anything.
@@ -203,7 +191,10 @@ pub extern "C" fn simcore_web_pointer(kind: i32, x: f64, y: f64) -> i32 {
     };
     rn_pointer(PointerEvent::new(kind, x, y)).unwrap_or_else(|| {
         sync_guest_clock();
-        let e = with(|s| s.scene.as_ref().map(|sc| s.inter.pointer(sc, PointerEvent::new(kind, x, y))));
+        let e = with(|s| {
+            let p = s.frame.parts();
+            p.scene.map(|sc| p.inter.pointer(sc, PointerEvent::new(kind, x, y)))
+        });
         e.map_or(0, dispatch)
     })
 }
@@ -215,7 +206,10 @@ pub extern "C" fn simcore_web_scroll(x: f64, y: f64, dx: f64, dy: f64) -> i32 {
     if let Some(r) = rn_pointer(ev) {
         return r;
     }
-    let e = with(|s| s.scene.as_ref().map(|sc| s.inter.pointer(sc, ev)));
+    let e = with(|s| {
+        let p = s.frame.parts();
+        p.scene.map(|sc| p.inter.pointer(sc, ev))
+    });
     e.map_or(0, dispatch)
 }
 
@@ -236,9 +230,10 @@ pub extern "C" fn simcore_web_drag(phase: i32, x: f64, y: f64, t: f64) -> i32 {
         return if coalesced { deliver_coalesced(out) } else { deliver(out) };
     }
     sync_guest_clock();
-    let e = with(|s| s.scene.as_ref().map(|sc| {
-        if cancelled { s.inter.cancel_touches(sc) } else { s.inter.drag(sc, phase, x, y, t) }
-    }));
+    let e = with(|s| {
+        let p = s.frame.parts();
+        p.scene.map(|sc| if cancelled { p.inter.cancel_touches(sc) } else { p.inter.drag(sc, phase, x, y, t) })
+    });
     if coalesced {
         return match e {
             Some(Effect::None) | None => 0,
@@ -255,11 +250,7 @@ pub extern "C" fn simcore_web_drag(phase: i32, x: f64, y: f64, t: f64) -> i32 {
         };
     }
     let rc = e.map_or(0, dispatch);
-    if with(|s| s.scene_dirty) {
-        with(|s| {
-            s.scene_dirty = false;
-            update_scene(s);
-        });
+    if crate::state::flush_deferred() {
         send_layout();
         return 1;
     }
@@ -273,11 +264,13 @@ pub extern "C" fn simcore_web_tick(dt_ms: f64) -> i32 {
     let dt_ms = dt_ms.max(0.0);
     let dt = dt_ms / 1000.0;
     let tick_guest = with(|s| {
-        s.clock_ms += dt_ms;
-        if s.guest_due_ms.is_some_and(|due| s.clock_ms + 1e-6 >= due) {
-            s.guest_due_ms = None;
-            s.guest_clock_ms = s.clock_ms;
-            Some((s.ctx, s.on_layout, s.clock_ms))
+        let clock = s.frame.parts().clock;
+        clock.clock_ms += dt_ms;
+        if clock.guest_due_ms.is_some_and(|due| clock.clock_ms + 1e-6 >= due) {
+            clock.guest_due_ms = None;
+            clock.guest_clock_ms = clock.clock_ms;
+            let time = clock.clock_ms;
+            Some((s.ctx, s.on_layout, time))
         } else {
             None
         }
@@ -288,11 +281,13 @@ pub extern "C" fn simcore_web_tick(dt_ms: f64) -> i32 {
         }
     }
     let redrew = with(|s| {
-        let scroll_moved = s.scene.as_ref().is_some_and(|sc| s.inter.tick(sc, dt));
+        let p = s.frame.parts();
+        let scroll_moved = p.scene.is_some_and(|sc| p.inter.tick(sc, dt));
         queue_scroll_events(s);
-        let anim_moved = dt > 0.0 && s.anim.is_animating();
+        let anim = s.frame.parts().anim;
+        let anim_moved = dt > 0.0 && anim.is_animating();
         if anim_moved {
-            s.anim.tick(dt);
+            anim.tick(dt);
         }
         let live_moved = if scroll_moved {
             update_scene(s);
@@ -309,11 +304,14 @@ pub extern "C" fn simcore_web_tick(dt_ms: f64) -> i32 {
         send_layout();
     }
     // A finger resting on a gesture view keeps reporting (long presses fire while held).
-    let held = with(|s| s.inter.holding());
+    let held = with(|s| s.frame.parts().inter.holding());
     if held {
-        dispatch(with(|s| s.inter.hold(dt)));
+        dispatch(with(|s| s.frame.parts().inter.hold(dt)));
     }
-    let more = with(|s| s.anim.is_animating() || s.guest_due_ms.is_some() || s.live_moving);
+    let more = with(|s| {
+        let v = s.frame.view();
+        v.animating || v.clock.guest_due_ms.is_some()
+    });
     // Return 1 if we redrew (including the final settling frame) so the browser presents it; the next tick returns 0.
     (redrew || held || more || tick_guest.is_some()) as i32
 }
@@ -342,10 +340,11 @@ pub extern "C" fn simcore_web_key(kind: i32, len: usize) -> i32 {
     }
     sync_guest_clock();
     let e = with(|s| {
-        let sc = s.scene.as_ref().ok_or("no scene")?;
-        let r = s.inter.keyboard(sc, ev);
+        let p = s.frame.parts();
+        let sc = p.scene.ok_or("no scene")?;
+        let r = p.inter.keyboard(sc, ev);
         if let (2, Ok(Effect::TextInput { text, .. })) = (kind, &r) {
-            s.inter.shift = onesim_render::autocap(text);
+            p.inter.shift = onesim_render::autocap(text);
         }
         r
     });
@@ -382,13 +381,16 @@ pub extern "C" fn simcore_web_take_pasteboard() -> usize {
 /// 1 while a Compose link is focused.
 #[no_mangle]
 pub extern "C" fn simcore_web_link_focused() -> i32 {
-    i32::from(with(|s| s.scene.as_ref().is_some_and(|scene| s.inter.compose_link_focused(scene))))
+    i32::from(with(|s| {
+        let p = s.frame.parts();
+        p.scene.is_some_and(|scene| p.inter.compose_link_focused(scene))
+    }))
 }
 
 /// 1 while a text field is focused (the software keyboard is showing).
 #[no_mangle]
 pub extern "C" fn simcore_web_focused() -> i32 {
-    with(|s| s.inter.focus.is_some() as i32)
+    with(|s| s.frame.view().focus.is_some() as i32)
 }
 
 /// Scratch buffer shared with JS: resized to `len`, returns its address.
@@ -409,8 +411,8 @@ pub extern "C" fn simcore_web_buf_len() -> usize {
 #[no_mangle]
 pub extern "C" fn simcore_web_inspect() -> i32 {
     with(|s| {
-        let Some(sc) = &s.scene else { return 1 };
-        s.buf = serde_json::to_vec(&sc.ui_tree()).unwrap_or_default();
+        let Some(tree) = s.scene().map(|sc| sc.ui_tree()) else { return 1 };
+        s.buf = serde_json::to_vec(&tree).unwrap_or_default();
         0
     })
 }
@@ -421,7 +423,7 @@ pub extern "C" fn simcore_web_inspect() -> i32 {
 pub extern "C" fn simcore_web_find(len: usize) -> i32 {
     with(|s| {
         let label = String::from_utf8_lossy(&s.buf[..len.min(s.buf.len())]).into_owned();
-        let found = match &s.scene {
+        let found = match s.scene() {
             Some(sc) => resolve_label(&sc.ui_tree(), &label),
             None => Err("no scene".to_string()),
         };
@@ -453,4 +455,15 @@ pub extern "C" fn simcore_web_put_image(len: usize) -> i32 {
         with(update_scene);
     }
     i32::from(ok)
+}
+
+/// Layout notes and symbols with no system image (each once per session) since the last call, as a JSON array of
+/// strings in the scratch buffer. Returns how many.
+#[no_mangle]
+pub extern "C" fn simcore_web_take_diagnostics() -> i32 {
+    with(|s| {
+        let lines: Vec<String> = std::mem::take(&mut s.diagnostics).iter().map(|d| d.message()).collect();
+        s.buf = serde_json::to_vec(&lines).unwrap_or_default();
+        lines.len() as i32
+    })
 }

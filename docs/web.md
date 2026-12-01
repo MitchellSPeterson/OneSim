@@ -145,7 +145,8 @@ version, and an incompatible pair triggers CPU fallback.
   `simcore_web_key(kind,len)` (text / `backspace` / `enter`
   from the scratch buffer; only while a field is focused), `set_viewport`, `set_dark`, `set_ios` (0 = 26.5, 1 = 27.2),
   `set_dynamic_type` (index into the 12 Dynamic Type sizes), `set_scale`, `focused`,
-  `inspect`, `find`, and `fb_ptr/len/width/height`. The browser page and Node harness share the `web/onesim.js` driver.
+  `inspect`, `find`, `take_diagnostics` (layout notes and missing symbols since the last call, each once, as a JSON
+  array of strings), and `fb_ptr/len/width/height`. The browser page and Node harness share the `web/onesim.js` driver.
 - **React Native exports.** `simcore_web_rn_init(w,h,scale,dark,android)` replaces `init`;
   `simcore_web_rn_receive(len)` takes a guest message (JSON, protocol section H) and applies a `tree`;
   `simcore_web_rn_outbox()` hands the page the host messages to post to the guest (touches, scrolls, `layout`,

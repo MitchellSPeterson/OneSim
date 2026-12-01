@@ -361,8 +361,8 @@ impl Entry {
         let s = h.get(&self.id)?;
         let v = json!({
             "sessionId": self.id, "framework": s.params.framework, "platform": s.params.platform,
-            "device": display_name(s.device.name), "osVersion": s.os_version(), "viewport": s.viewport, "scale": s.scale,
-            "appearance": s.appearance, "status": s.state().as_str(), "treeVersion": s.tree_version().unwrap_or(0),
+            "device": display_name(s.env().device.name), "osVersion": s.os_version(), "viewport": s.env().viewport, "scale": s.env().scale,
+            "appearance": s.env().appearance, "status": s.state().as_str(), "treeVersion": s.tree_version().unwrap_or(0),
             "metroUrl": s.params.metro_url, "appPath": (!s.params.app_path.is_empty()).then_some(&s.params.app_path),
             "scenePhase": (s.is_swiftui() || s.is_rn()).then_some(s.scene_phase.as_str()),
         });
@@ -869,7 +869,7 @@ fn session_call(srv: &Server, method: &str, p: &Value) -> R {
                 if visible {
                     let s = h.get(&en.id)?;
                     s.require_running()?;
-                    if s.inter.focus.is_none() {
+                    if s.frame.view().focus.is_none() {
                         return Err(ApiError::new(ErrorCode::InvalidState, "no focused text field to show the keyboard for"));
                     }
                     return Ok(());

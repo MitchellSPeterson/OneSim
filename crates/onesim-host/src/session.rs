@@ -2,13 +2,13 @@
 
 use crate::events::EventLog;
 use crate::process::{build_app, is_prebuilt, onesim_home, signal, SIGCONT, SIGSTOP};
+use onesim_frame::{Diagnostic, Dirty, EnvChange, Environment, FrameLoop, Framework, Input, Step};
 use onesim_protocol::{
-    ApiError, Appearance, CreateSessionParams, DynamicTypeSize, ErrorCode, GeoBox, GuestMessage, HostMessage, IosVersion, ScenePhase, SessionError, Viewport,
-    ViewNode,
+    ApiError, Appearance, CreateSessionParams, ErrorCode, GeoBox, GuestMessage, HostMessage, ScenePhase, SessionError, ViewNode,
 };
-use onesim_render::rn_input::{focus_change, Out, RnInput, Wait};
+use onesim_render::rn_input::{focus_change, Out, Wait};
 pub use onesim_render::{device, Device, DEFAULT_DEVICE, DEVICES};
-use onesim_render::{Animator, Effect, Interaction, Live, Scene, SwiftUiLayoutCache};
+use onesim_render::{Effect, Fonts};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -23,6 +23,9 @@ const SETTLE_TAIL: Duration = Duration::from_millis(800);
 const MAX_ERRORS: usize = 1000;
 /// Guest stderr lines kept (oldest evicted), separate from `errors` so a chatty guest can't starve real errors.
 const MAX_LOG_LINES: usize = 500;
+/// Trees kept for the Frame Loop between API calls. Each reaches the animator; past this many (nobody is looking,
+/// and the guest keeps committing) the oldest are dropped, so an idle session's memory stays bounded.
+const MAX_PENDING_TREES: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -53,7 +56,10 @@ impl State {
 
 /// State shared with the guest reader threads.
 struct Inner {
-    tree: Option<(u64, Arc<ViewNode>)>,
+    /// Trees received but not yet handed to the Frame Loop (oldest first).
+    trees: VecDeque<GuestMessage>,
+    /// Version of the newest tree received.
+    tree_version: Option<u64>,
     /// Number of trees received; lets waiters detect "a new tree arrived".
     generation: u64,
     errors: Vec<SessionError>,
@@ -86,7 +92,8 @@ struct Inner {
 impl Default for Inner {
     fn default() -> Self {
         Self {
-            tree: None,
+            trees: VecDeque::new(),
+            tree_version: None,
             generation: 0,
             errors: Vec::new(),
             reported: HashSet::new(),
@@ -157,45 +164,13 @@ impl Shared {
     }
 }
 
-struct CachedScene {
-    generation: u64,
-    epoch: u64,
-    version: u64,
-    scene: Arc<Scene>,
-    /// React Native: the scene before the live pass, and the clock the live pass last ran at.
-    base: Option<(Arc<Scene>, f64)>,
-}
-
 pub struct Session {
     pub id: String,
     pub params: CreateSessionParams,
-    pub device: Device,
-    pub viewport: Viewport,
-    pub scale: f64,
-    pub appearance: Appearance,
-    pub dynamic_type: DynamicTypeSize,
     /// SwiftUI scene phase (`Host::set_scene_phase`); `active` from launch.
     pub scene_phase: ScenePhase,
-    /// Simulated iOS release (look + reported OS version).
-    pub ios: IosVersion,
-    /// Scroll, focus, shift and press state (shared with the browser backend).
-    pub inter: Interaction,
-    /// SwiftUI animation / transition state machine (section P).
-    pub anim: Animator,
-    /// Monotonic animation clock in milliseconds (starts at 0).
-    pub clock_ms: f64,
-    /// Last `clock_ms` delivered to the SwiftUI guest via `HostMessage::Tick`.
-    pub guest_clock_ms: f64,
-    /// Next `clock_ms` at which the SwiftUI guest needs a `tick` message.
-    pub guest_due_ms: Option<f64>,
-    /// Tree generation last ingested by `anim.update`.
-    pub last_anim_gen: u64,
-    /// Spinners and animated images that run on the session clock.
-    pub live: Live,
-    /// Whether the last live pass left something moving (the session needs ticks).
-    pub live_moving: bool,
-    /// React Native: touch in progress and frames the guest already has (shared with the browser backend).
-    pub rn: RnInput,
+    /// Tree, environment, interaction, animation and the scene caches (`onesim-frame`).
+    pub frame: FrameLoop,
     /// SwiftUI: last `scroll_position` target sent per scroll-node id.
     pub sent_positions: BTreeMap<String, Option<String>>,
     /// SwiftUI: last `geometry` box sent per reader id, so a stable frame is not sent again.
@@ -205,14 +180,6 @@ pub struct Session {
     /// React Native: `false` (live viewers, set per call by the v2 API) skips every wait for the guest:
     /// inputs return once sent and snapshots take one layout pass; later trees come as `render.updated`.
     pub settle: bool,
-    /// Reusable SwiftUI layout cache across frames.
-    pub layout_cache: SwiftUiLayoutCache,
-    /// Tree generation currently bound to `layout_cache`.
-    pub layout_cache_gen: u64,
-    /// Cached laid-out scene for the current `(generation, layout_epoch)`.
-    cached_scene: Option<CachedScene>,
-    /// Bumped whenever interaction, animation, viewport, appearance, or device changes.
-    layout_epoch: u64,
     /// When the host last wrote to the guest: its reaction (new trees) is due within the quiet window.
     last_sent: Instant,
     swift_input_sequence: u64,
@@ -248,32 +215,23 @@ fn err(code: ErrorCode, msg: impl Into<String>) -> ApiError {
 impl Session {
     pub fn new(id: String, p: CreateSessionParams, log: Arc<EventLog>, fonts: Arc<Mutex<Option<onesim_render::Fonts>>>) -> Self {
         let dev = *device(p.device.as_deref().unwrap_or(DEFAULT_DEVICE)).expect("device validated by create_session");
-        Self {
-            id,
+        let env = Environment {
             device: dev,
             viewport: p.viewport.unwrap_or(dev.viewport),
             scale: p.scale.unwrap_or(dev.scale),
             appearance: p.appearance.unwrap_or(Appearance::Light),
             dynamic_type: p.dynamic_type_size.unwrap_or_default(),
-            scene_phase: ScenePhase::Active,
             ios: p.os_version.unwrap_or_default(),
-            inter: Interaction::default(),
-            anim: Animator::new(),
-            clock_ms: 0.0,
-            guest_clock_ms: 0.0,
-            guest_due_ms: None,
-            last_anim_gen: 0,
-            live: Live::new(),
-            live_moving: false,
-            rn: RnInput::default(),
+        };
+        let framework = Framework::from_name(&p.framework).expect("framework validated by create_session");
+        Self {
+            id,
+            scene_phase: ScenePhase::Active,
+            frame: FrameLoop::new(framework, env),
             sent_positions: BTreeMap::new(),
             sent_geometry: BTreeMap::new(),
             sent_text_layouts: Vec::new(),
             settle: true,
-            layout_cache: SwiftUiLayoutCache::default(),
-            layout_cache_gen: 0,
-            cached_scene: None,
-            layout_epoch: 0,
             last_sent: Instant::now(),
             swift_input_sequence: 0,
             params: p,
@@ -284,39 +242,91 @@ impl Session {
         }
     }
 
-    pub fn cached_scene(&mut self, generation: u64) -> Option<(Arc<Scene>, u64)> {
-        let epoch = self.layout_epoch;
-        let c = self.cached_scene.as_mut().filter(|c| c.generation == generation && c.epoch == epoch)?;
-        // Spinners and animated images move on with the clock without a new layout.
-        if let Some((base, clock)) = c.base.as_mut().filter(|(_, at)| self.live_moving && *at != self.clock_ms) {
-            let mut scene = Scene::clone(base);
-            self.live_moving = self.live.apply(&mut scene, self.clock_ms);
-            *clock = self.clock_ms;
-            c.scene = Arc::new(scene);
+    /// What the scene is laid out for.
+    pub fn env(&self) -> &Environment {
+        self.frame.view().env
+    }
+
+    /// Apply `input` to the Frame Loop with the host's fonts (held only for the call).
+    pub fn feed(&mut self, input: Input) -> Result<Step, onesim_frame::Refused> {
+        let mut g = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
+        self.frame.handle(input, g.get_or_insert_with(Fonts::new))
+    }
+
+    /// Hand the trees that arrived since the last call to the Frame Loop, oldest first, and deliver what they released.
+    pub fn drain(&mut self) -> Result<(), ApiError> {
+        let trees = std::mem::take(&mut self.shared.lock().trees);
+        let mut step = Step::default();
+        for message in trees {
+            match self.feed(Input::Guest { message }) {
+                Ok(s) => step.merge(s),
+                Err(e) => self.report_once("host", e.to_string()),
+            }
         }
-        Some((c.scene.clone(), c.version))
+        self.deliver(step)
     }
 
-    pub fn cache_scene(&mut self, generation: u64, version: u64, scene: Arc<Scene>) {
-        if self.live_moving {
-            self.live = Live::new();
-            self.live_moving = false;
-        }
-        self.cached_scene = Some(CachedScene { generation, epoch: self.layout_epoch, version, scene, base: None });
+    /// Bring the presented scene up to date: new trees, then whatever layout or animation frame is due.
+    pub fn refresh(&mut self) -> Result<(), ApiError> {
+        self.drain()?;
+        let diagnostics = {
+            let mut g = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
+            self.frame.refresh(g.get_or_insert_with(Fonts::new));
+            self.frame.take_diagnostics()
+        };
+        self.report(&diagnostics);
+        Ok(())
     }
 
-    /// Cache `base` (the laid-out scene) and what the live pass makes of it at the session clock.
-    pub fn cache_live_scene(&mut self, generation: u64, version: u64, base: Scene) -> Arc<Scene> {
-        let mut scene = base.clone();
-        self.live_moving = self.live.apply(&mut scene, self.clock_ms);
-        let scene = Arc::new(scene);
-        self.cached_scene = Some(CachedScene { generation, epoch: self.layout_epoch, version, scene: scene.clone(), base: Some((Arc::new(base), self.clock_ms)) });
-        scene
-    }
-
+    /// Mark the scene out of date after an interaction change.
     pub fn invalidate_scene(&mut self) {
-        self.layout_epoch = self.layout_epoch.wrapping_add(1);
-        self.cached_scene = None;
+        self.frame.invalidate(Dirty::Layout);
+    }
+
+    /// Change the environment; a running guest hears about it and gets `ACTION_TIMEOUT` to re-render.
+    pub fn set_env(&mut self, change: EnvChange) -> Result<(), ApiError> {
+        self.drain()?;
+        let step = self.feed(Input::Env { change }).map_err(|e| err(ErrorCode::BadRequest, e.to_string()))?;
+        self.deliver(step)
+    }
+
+    /// Send a Frame Loop step's messages and wait for each reply it asks for, giving up after `ACTION_TIMEOUT`. A guest
+    /// that is not running hears nothing (it reads the environment when it launches).
+    pub fn deliver(&mut self, mut step: Step) -> Result<(), ApiError> {
+        loop {
+            self.report(&step.diagnostics);
+            let running = self.state() == State::Running;
+            let before = self.shared.lock().generation;
+            if running {
+                for m in &step.send {
+                    self.send(m)?;
+                }
+            }
+            if step.awaiting.is_none() {
+                return Ok(());
+            }
+            if running {
+                drop(self.shared.wait_generation(self.shared.lock(), before, ACTION_TIMEOUT));
+            }
+            let trees = std::mem::take(&mut self.shared.lock().trees);
+            let mut next = Step::default();
+            for message in trees {
+                match self.feed(Input::Guest { message }) {
+                    Ok(s) => next.merge(s),
+                    Err(e) => self.report_once("host", e.to_string()),
+                }
+            }
+            if self.frame.view().awaiting.is_some() {
+                next.merge(self.feed(Input::NoReply).expect("NoReply is never refused"));
+            }
+            step = next;
+        }
+    }
+
+    fn report(&self, diagnostics: &[Diagnostic]) {
+        for d in diagnostics {
+            self.report_once("host", d.message());
+        }
     }
 
     pub fn is_rn(&self) -> bool {
@@ -328,7 +338,8 @@ impl Session {
     }
 
     pub fn os_version(&self) -> &'static str {
-        if self.device.android { "17" } else { self.ios.name() }
+        let env = self.env();
+        if env.device.android { "17" } else { env.ios.name() }
     }
 
     /// Jetpack Compose on Android (protocol section K).
@@ -345,16 +356,18 @@ impl Session {
         self.shared.log.clone()
     }
 
+    /// Version of the newest tree the guest sent.
     pub fn tree_version(&self) -> Option<u64> {
-        self.shared.lock().tree.as_ref().map(|t| t.0)
+        self.shared.lock().tree_version
     }
 
     pub fn modules(&self) -> Option<Value> {
         self.shared.lock().modules.clone()
     }
 
+    /// The tree the Frame Loop laid out last (call `refresh` first for the newest).
     pub fn tree(&self) -> Option<(u64, Arc<ViewNode>)> {
-        self.shared.lock().tree.clone()
+        self.frame.view().tree.map(|t| (t.version, t.root.clone()))
     }
 
     /// Record a host-side error once per distinct `(origin, message)` atomically.
@@ -439,7 +452,7 @@ impl Session {
         self.spawn(cmd).map_err(|e| self.fail(e))?;
         let deadline = Instant::now() + LAUNCH_TIMEOUT;
         let mut g = self.shared.lock();
-        while g.tree.is_none() && !g.exited {
+        while g.tree_version.is_none() && !g.exited {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 drop(g);
@@ -447,7 +460,7 @@ impl Session {
             }
             g = self.shared.wait(g, left);
         }
-        if g.tree.is_none() {
+        if g.tree_version.is_none() {
             let tail = g.errors.iter().chain(&g.logs).rev().take(5).map(|e| e.message.as_str()).collect::<Vec<_>>().join("\n");
             drop(g);
             return Err(self.fail(err(ErrorCode::RuntimeError, format!("guest exited before first tree\n{tail}"))));
@@ -459,10 +472,11 @@ impl Session {
 
     fn spawn(&mut self, mut cmd: Command) -> Result<(), ApiError> {
         let what = cmd.get_program().to_string_lossy().into_owned();
-        if self.device.android {
+        let env = *self.env();
+        if env.device.android {
             cmd.env_remove("SIMCORE_OS_BUILD");
         } else {
-            cmd.env("SIMCORE_OS_BUILD", self.ios.build());
+            cmd.env("SIMCORE_OS_BUILD", env.ios.build());
         }
         match &self.params.pasteboard {
             Some(pb) => cmd.env("SIMCORE_PASTEBOARD", pb),
@@ -470,14 +484,14 @@ impl Session {
         };
         let mut child = cmd
             .env("SIMCORE_SESSION_ID", &self.id)
-            .env("SIMCORE_VIEWPORT", format!("{}x{}", self.viewport.width, self.viewport.height))
-            .env("SIMCORE_DYNAMIC_TYPE", self.dynamic_type.name())
+            .env("SIMCORE_VIEWPORT", format!("{}x{}", env.viewport.width, env.viewport.height))
+            .env("SIMCORE_DYNAMIC_TYPE", env.dynamic_type.name())
             .env("SIMCORE_OS_VERSION", self.os_version())
-            .env("SIMCORE_DEVICE", self.device.name)
-            .env("SIMCORE_APPEARANCE", if self.appearance == Appearance::Dark { "dark" } else { "light" })
+            .env("SIMCORE_DEVICE", env.device.name)
+            .env("SIMCORE_APPEARANCE", if env.appearance == Appearance::Dark { "dark" } else { "light" })
             .env("SIMCORE_PLATFORM", &self.params.platform)
-            .env("SIMCORE_SCALE", self.scale.to_string())
-            .env("SIMCORE_INSETS", format!("{},{}", self.device.safe_top, self.device.safe_bottom))
+            .env("SIMCORE_SCALE", env.scale.to_string())
+            .env("SIMCORE_INSETS", format!("{},{}", env.device.safe_top, env.device.safe_bottom))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -493,9 +507,13 @@ impl Session {
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 match serde_json::from_str::<GuestMessage>(&line) {
-                    Ok(GuestMessage::Tree { version, root }) => {
+                    Ok(m @ GuestMessage::Tree { version, .. }) => {
                         let mut g = sh.lock();
-                        g.tree = Some((version, Arc::new(*root)));
+                        if g.trees.len() == MAX_PENDING_TREES {
+                            g.trees.pop_front();
+                        }
+                        g.trees.push_back(m);
+                        g.tree_version = Some(version);
                         g.generation += 1;
                         g.last_event = Some(Instant::now());
                         let first = std::mem::replace(&mut g.ready_pending, false);
@@ -570,7 +588,7 @@ impl Session {
             }
             let mut g = sh.lock();
             g.exited = true;
-            let crashed = !g.stopping && g.tree.is_some(); // no tree yet: `start` reports it as failed
+            let crashed = !g.stopping && g.tree_version.is_some(); // no tree yet: `start` reports it as failed
             if crashed && g.state == State::Running {
                 g.state = State::Crashed;
             }
@@ -598,16 +616,16 @@ impl Session {
         write_line(&self.stdin, &line)
     }
 
-    /// React Native: send the frames that changed since the last `layout` message.
-    /// Returns whether a `layout` message went out.
-    pub fn sync_layout(&mut self, scene: &Scene) -> bool {
+    /// React Native: send the frames that changed since the last `layout` message (final frames, never
+    /// mid-animation ones). Returns whether a `layout` message went out.
+    pub fn sync_layout(&mut self) -> bool {
         if self.state() != State::Running {
             return false;
         }
         if std::mem::take(&mut self.shared.lock().restarted) {
-            self.rn = RnInput::default();
+            let _ = self.feed(Input::GuestRestarted);
         }
-        self.rn.layout(scene).is_some_and(|m| self.send(&m).is_ok())
+        self.frame.rn_layout().is_some_and(|m| self.send(&m).is_ok())
     }
 
     pub fn generation(&self) -> u64 {
@@ -622,7 +640,8 @@ impl Session {
     /// Consume any pending `schedule` message from the guest and update `guest_due_ms`.
     pub fn sync_schedule(&mut self) {
         if let Some(after_ms) = self.shared.lock().schedule_update.take() {
-            self.guest_due_ms = after_ms.map(|ms| self.clock_ms + ms.max(0.0));
+            let clock = self.frame.parts().clock;
+            clock.guest_due_ms = after_ms.map(|ms| clock.clock_ms + ms.max(0.0));
         }
     }
 
@@ -632,9 +651,10 @@ impl Session {
             let g = self.shared.lock();
             (g.generation, g.schedule_gen)
         };
-        let msg = HostMessage::Tick { time: self.clock_ms };
+        let clock = *self.frame.view().clock;
+        let msg = HostMessage::Tick { time: clock.clock_ms };
         self.send(&msg)?;
-        self.guest_clock_ms = self.clock_ms;
+        self.frame.parts().clock.guest_clock_ms = clock.clock_ms;
         let g = self
             .shared
             .cv
@@ -679,13 +699,15 @@ impl Session {
 
     /// React Native: tell the guest the focused text input changed from `before` to the current focus.
     pub fn sync_focus(&mut self, before: Option<String>) -> Result<(), ApiError> {
-        let out = focus_change(&self.inter, before, self.keyboard_height());
+        let keyboard = self.keyboard_height();
+        let out = focus_change(self.frame.parts().inter, before, keyboard);
         self.send_out(out)
     }
 
     /// React Native: height of the software keyboard while shown.
     pub fn keyboard_height(&self) -> f64 {
-        onesim_render::look::keyboard_height(&self.device, self.ios)
+        let env = self.env();
+        onesim_render::look::keyboard_height(&env.device, env.ios)
     }
 
     /// React Native: deliver messages from `onesim_render::rn_input` in order, waiting as each says.
