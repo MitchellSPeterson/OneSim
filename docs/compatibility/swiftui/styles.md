@@ -39,7 +39,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `DefaultDatePickerStyle` | 13 | 🟠 | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | iOS 26.5 appearance and native wheel momentum are incomplete. |
 | `DefaultGaugeStyle` | 16 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
 | `DefaultGroupBoxStyle` | 14 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
-| `DefaultLabelStyle` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `DefaultLabelStyle` | 14 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
 | `DefaultListStyle` | 13 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
 | `DefaultMenuStyle` | 14 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
 | `DefaultNavigationViewStyle` | 13 | 🟠 | [#43](https://github.com/MitchellSPeterson/OneSim/issues/43) | Deprecated. Uses the compact stack presentation. Adaptive layout is pending. |
@@ -62,14 +62,14 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `GroupedFormStyle` | 16 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
 | `GroupedListStyle` | 13 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
 | `HierarchicalShapeStyle` | 15 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | All five levels for solid and gradient foreground paints. Symbol palette rendering is a gap. |
-| `IconOnlyLabelStyle` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `IconOnlyLabelStyle` | 14 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
 | `IndexViewStyle` | 14 | 🟠 | [#44](https://github.com/MitchellSPeterson/OneSim/issues/44) | Built-in style only |
 | `InlinePickerStyle` | 14 | 🟠 | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) | No label row in a list |
 | `InsetGroupedListStyle` | 14 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
 | `InsetListStyle` | 14 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
 | `InsetTableStyle` | 16 | ⬜ |  |  |
 | `LabeledContentStyle` | 16 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
-| `LabelStyle` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `LabelStyle` | 14 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Custom styles; built-in `makeBody` works inside them |
 | `LinearCapacityGaugeStyle` | 16 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
 | `LinearProgressViewStyle` | 14 | 🟠 | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) | Without a value it draws the spinner |
 | `LinkShapeStyle` | 17 | ✅ | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Appearance-specific link color. |
@@ -117,8 +117,8 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `TextEditorStyle` | 17 | ✅ | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Evaluates custom style bodies. |
 | `TextFieldStyle` | 13 | ✅ | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Evaluates custom style bodies. |
 | `TintShapeStyle` | 15 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Inherited tint paint and accent fallback. Propagation to native-style controls is a gap. |
-| `TitleAndIconLabelStyle` | 14.5 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
-| `TitleOnlyLabelStyle` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `TitleAndIconLabelStyle` | 14.5 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `TitleOnlyLabelStyle` | 14 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
 | `ToggleStyle` | 13 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
 | `ToolbarLabelStyle` | 18 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | For `windowToolbarLabelStyle` (no effect on iPhone) |
 | `WheelDatePickerStyle` | 13 | 🟠 | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | iOS 26.5 appearance and native wheel momentum are incomplete. |

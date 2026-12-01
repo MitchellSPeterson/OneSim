@@ -1037,6 +1037,25 @@ A run may also carry `kerning`, `tracking`, `baselineOffset` (points), `fontDesi
 - Colored symbols (hierarchical, palette, multicolor, gradient, or a non-automatic variable mode) are an AppKit RGBA bitmap on macOS when the pixels have chroma. Palette is the foreground at full, 0.6 and 0.3 alpha. The Phosphor fallback stays an alpha mask. The default monochrome path is unchanged.
 - `textCase` is folded before measure. Tightening runs before `minimumScaleFactor`, and truncation runs on the scaled text. The probe that decides to scale counts wrapped lines against the line cap, so a one-line limit scales a sentence that would otherwise wrap. Shaping uses the visual width divided by the font-width scale, and truncation keeps each surviving run's original index.
 
+### Control, label and text styling
+
+These modifiers are inherited by the subtree, like the text modifiers above. The guest resolves the SwiftUI environment and sends the result.
+
+| Modifier | Meaning |
+|---|---|
+| `{"labelStyle": "automatic"\|"titleAndIcon"\|"iconOnly"\|"titleOnly"}` | Built-in `.labelStyle(_:)`. `iconOnly` and `titleOnly` lay out one part of each `label` below, still named by the title. A toolbar button shows a label's icon unless the style is `titleOnly` (title) or `titleAndIcon` (both). The guest evaluates a custom `LabelStyle`'s `makeBody` itself and sends `automatic` on its result. |
+| `{"controlSize": "mini"\|"small"\|"regular"\|"large"\|"extraLarge"}` | `.controlSize(_:)` and `\.controlSize`. Bordered, bordered-prominent and glass buttons: mini and small are 28 pt tall with the subheadline size (10 pt side padding), regular 34.33 (12), large and extraLarge 50.33 (20). |
+| `{"buttonBorderShape": {"shape": "automatic"\|"capsule"\|"roundedRectangle"\|"circle", "radius"?: points}}` | `.buttonBorderShape(_:)` for bordered and glass buttons. Automatic is a capsule. A rounded rectangle without a radius uses 6 pt (mini, small), 7 (regular) or 8.5 (large). A circle is as tall as it is wide (`look.rs` `circle_button`). |
+| `{"menuIndicator": "automatic"\|"visible"\|"hidden"}` | `.menuIndicator(_:)` and `\.menuIndicatorVisibility`. `hidden` drops a menu picker's chevrons. |
+| `{"redacted": "placeholder"\|"privacy" or null}` | The resolved redaction: `.redacted(reason:)` with `.placeholder`, `.privacySensitive()` under `.privacy` (`privacy`), `.unredacted()` (`null`). Text lines become rounded bars of the content color at 16% (0.7 × the point size tall, wrapped lines as wide as the offered width, the last line 4 pt shorter than its text; privacy bars are inset 8 pt leading and 6.33 trailing). Symbols become a point-size square. |
+| `{"symbolVariant": ["slash"\|"circle"\|"square"\|"rectangle"\|"fill", ...]}` | The resolved `\.symbolVariants` (`.symbolVariant(_:)` adds to the inherited set; `[]` is none). Symbol names gain `.slash`, the shape, then `.fill`. When that symbol does not exist the host drops the slash, then the shape, then the fill. |
+| `{"symbolEffect": {"effect", "direction"?, "active"}}` | `.symbolEffect(_:options:isActive:)` and `(_:options:value:)`. The symbol draws at rest: an active `scale` `up` is 1.28 times and `down` 0.53 times its size around its centre in an unchanged frame, and an active `disappear` hides it. Animated effects are not played. |
+| `{"preferredColorScheme": "light"\|"dark"}` | Root node only. The guest puts the first `.preferredColorScheme(_:)` of the evaluation on the root (and evaluates again so `\.colorScheme` reads it). The host lays out the whole scene, status bar included, in that appearance. |
+
+- `.sensoryFeedback` sends `{"type":"event","name":"module.called","detail":{"module":"SensoryFeedback","method":"perform","args":[{"type", "weight"?, "flexibility"?, "intensity"?}]}}` when its trigger changes and its condition or closure allows it. `type` is the feedback name (`success`, `impact`, ...).
+- `.help(_:)` sets the accessibility hint (section U).
+- `.textSelection(.enabled)` adds a long press with a context menu (section W) holding Copy. Copy puts the text of the region on the pasteboard.
+
 ## P. v1 additions: SwiftUI animation and transitions (additive, protocol version stays 1)
 
 Existing view trees parse unchanged. New modifiers are omitted when absent.

@@ -43,7 +43,8 @@ public struct Label<Title: View, Icon: View>: View, _Primitive {
     let title: Title, icon: Icon
     public init(@ViewBuilder title: () -> Title, @ViewBuilder icon: () -> Icon) { self.title = title(); self.icon = icon() }
     func _emit(_ path: String) -> Node {
-        ["kind": "label", "id": path, "title": _eval(title, path + "/t"), "icon": _eval(icon, path + "/i")]
+        if let custom = _customLabel(title, icon, path) { return custom }
+        return ["kind": "label", "id": path, "title": _eval(title, path + "/t"), "icon": _eval(icon, path + "/i")]
     }
 }
 extension Label where Title == Text, Icon == Image {

@@ -86,6 +86,24 @@ pub(super) const PRESENT_GLASS_27_DARK: (f32, f32) = (0.49, 0.125);
 /// Space above the sheet content (a list starts this far below the sheet's top edge).
 pub(super) const SHEET_CONTENT_TOP: f64 = 35.0;
 
+// Control styling (iOS 27.2, measured on tests/fixtures/ios27/swiftui-control-styling-ios).
+/// Resting `.symbolEffect(.scale.up/.down, isActive: true)` scale.
+pub(super) const SYMBOL_SCALE_UP: f32 = 1.28;
+pub(super) const SYMBOL_SCALE_DOWN: f32 = 0.53;
+/// Placeholder redaction: bar alpha over the content color, bar height per point of type, bar corner radius.
+pub(super) const REDACTION_ALPHA: f32 = 0.16;
+pub(super) const REDACTION_BAR: f64 = 0.7;
+pub(super) const REDACTION_RADIUS: f64 = 2.5;
+/// Last-line bar: this much shorter than the text; a privacy-sensitive bar is also inset (leading, trailing).
+pub(super) const REDACTION_TRIM: f64 = 4.0;
+pub(super) const REDACTION_PRIVACY_INSET: (f64, f64) = (8.0, 6.33);
+/// A redacted symbol: a point-size square with this inset on each side of its frame.
+pub(super) const REDACTION_IMAGE_INSET: f64 = 1.33;
+/// Bordered buttons by control size: (font pt, horizontal pad, vertical pad, rounded-rectangle radius).
+pub(super) const BUTTON_SMALL: (f32, f64, f64, f64) = (15.0, 10.0, 5.0, 6.0);
+pub(super) const BUTTON_REGULAR: (f32, f64, f64, f64) = (17.0, 12.0, 7.0, 7.0);
+pub(super) const BUTTON_LARGE: (f32, f64, f64, f64) = (17.0, 20.0, 15.0, 8.5);
+
 // Form controls (iOS 26.5, measured on `form*.png` in tests/fixtures/showcase-ios).
 /// Menu picker: chevron.up.chevron.down (pt, weight), gap after the value, trailing inset.
 pub(super) const PICKER_CHEVRON: (f64, u16) = (13.0, 600);
@@ -404,6 +422,18 @@ pub(super) struct Env {
     pub(super) sym_original: bool,
     /// 0 nearest, 1 bilinear, 2 bicubic.
     pub(super) img_filter: u8,
+    /// Built-in `.labelStyle` in effect.
+    pub(super) label_style: onesim_protocol::LabelStyleKind,
+    pub(super) control_size: onesim_protocol::ControlSize,
+    pub(super) border_shape: onesim_protocol::ButtonBorderShape,
+    pub(super) menu_indicator_hidden: bool,
+    /// `.redacted`: 0 none, 1 placeholder, 2 privacy.
+    pub(super) redacted: u8,
+    /// `\.symbolVariants` bits: 1 circle, 2 square, 4 rectangle, 8 fill, 16 slash.
+    pub(super) sym_variants: u8,
+    /// Resting symbol effect: scale and visibility.
+    pub(super) sym_scale: f32,
+    pub(super) sym_hidden: bool,
 }
 
 
@@ -810,6 +840,14 @@ impl Env {
             sym_grad: false,
             sym_original: false,
             img_filter: 2,
+            label_style: onesim_protocol::LabelStyleKind::Automatic,
+            control_size: onesim_protocol::ControlSize::Regular,
+            border_shape: onesim_protocol::ButtonBorderShape { shape: onesim_protocol::BorderShapeKind::Automatic, radius: None },
+            menu_indicator_hidden: false,
+            redacted: 0,
+            sym_variants: 0,
+            sym_scale: 1.0,
+            sym_hidden: false,
         }
     }
 }

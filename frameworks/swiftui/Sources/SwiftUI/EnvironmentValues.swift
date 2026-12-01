@@ -27,6 +27,7 @@ public struct SymbolVariants: Hashable, Sendable {
     public var fill: Self { Self(bits | Self.fill.bits) }
     public var slash: Self { Self(bits | Self.slash.bits) }
     public func contains(_ other: Self) -> Bool { bits & other.bits == other.bits }
+    func union(_ other: Self) -> Self { Self(bits | other.bits) }
 }
 
 public struct PresentationMode {
@@ -40,16 +41,6 @@ extension Image { public typealias Scale = ImageScale }
 
 extension View {
     public func lineSpacing(_ spacing: CGFloat) -> some View { environment(\.lineSpacing, spacing) }
-    public func redacted(reason: RedactionReasons) -> some View {
-        _CtxView(content: self) { rt in
-            var env = EnvironmentValues()
-            env.redactionReasons.formUnion(reason)
-            rt.envObjects = env.values
-            rt.envLocal.formUnion(env.setKeys)
-        }
-    }
-    public func unredacted() -> some View { _settingEnvironment(\.redactionReasons, []) }
-    public func symbolVariant(_ variant: SymbolVariants) -> some View { _settingEnvironment(\.symbolVariants, variant) }
 }
 
 private struct _FontKey: EnvironmentKey { static let defaultValue: Font? = nil }

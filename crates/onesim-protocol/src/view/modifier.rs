@@ -163,6 +163,89 @@ pub enum ContentMode {
     Fill,
 }
 
+/// Built-in `LabelStyle`s (`.labelStyle(_:)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LabelStyleKind {
+    #[default]
+    Automatic,
+    TitleAndIcon,
+    IconOnly,
+    TitleOnly,
+}
+
+/// `ControlSize`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ControlSize {
+    Mini,
+    Small,
+    #[default]
+    Regular,
+    Large,
+    ExtraLarge,
+}
+
+/// `ButtonBorderShape`: `radius` is set for `roundedRectangle(radius:)`.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct ButtonBorderShape {
+    pub shape: BorderShapeKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BorderShapeKind {
+    #[default]
+    Automatic,
+    Capsule,
+    RoundedRectangle,
+    Circle,
+}
+
+/// SwiftUI `Visibility` for indicators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IndicatorVisibility {
+    #[default]
+    Automatic,
+    Visible,
+    Hidden,
+}
+
+/// How a redacted subtree draws: `placeholder` bars, or `privacy` (a `.privacySensitive()` view under the
+/// `.privacy` reason).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RedactionStyle {
+    Placeholder,
+    Privacy,
+}
+
+/// One `SymbolVariants` component. The host appends them to symbol names as `.slash`, the shape, then `.fill`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SymbolVariantPart {
+    Circle,
+    Square,
+    Rectangle,
+    Fill,
+    Slash,
+}
+
+/// A symbol effect: `effect` is the effect's name (`bounce`, `pulse`, `variableColor`, `scale`, `appear`,
+/// `disappear`, `replace`, `wiggle`, `rotate`, `breathe`, `drawOn`, `drawOff`), `direction` its variant (`up`,
+/// `down`, ...), `active` whether an indefinite effect is on. `scale` and `disappear` change the resting symbol.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SymbolEffectMod {
+    pub effect: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+    #[serde(default)]
+    pub active: bool,
+}
+
 /// `SymbolRenderingMode` (section O).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -328,6 +411,24 @@ pub enum Modifier {
     MinimumScaleFactor(f64),
     /// Additional spacing between text lines, in points.
     LineSpacing(f64),
+    /// `.labelStyle(_:)` with a built-in style, inherited by `label` descendants. Custom styles are evaluated by the guest.
+    LabelStyle(LabelStyleKind),
+    /// `.controlSize(_:)` / `\.controlSize`, inherited by controls below.
+    ControlSize(ControlSize),
+    /// `.buttonBorderShape(_:)`, inherited by bordered buttons below.
+    ButtonBorderShape(ButtonBorderShape),
+    /// `.menuIndicator(_:)` / `\.menuIndicatorVisibility`, inherited by menu pickers below.
+    MenuIndicator(IndicatorVisibility),
+    /// The resolved redaction of this subtree: `.redacted(reason:)`, `.privacySensitive()` under `.privacy`, and
+    /// `.unredacted()` (`null`).
+    Redacted(Option<RedactionStyle>),
+    /// The resolved `\.symbolVariants` (`.symbolVariant(_:)` adds to the inherited set). Empty means none.
+    SymbolVariant(Vec<SymbolVariantPart>),
+    /// `.symbolEffect(_:options:isActive:)` / `(_:options:value:)`: the effect's resting state.
+    SymbolEffect(SymbolEffectMod),
+    /// `.preferredColorScheme(_:)`. The guest puts the resolved preference on the root node; the host renders the
+    /// whole window in it.
+    PreferredColorScheme(crate::Appearance),
     /// `.symbolRenderingMode(_:)`.
     SymbolRenderingMode(Option<SymbolMode>),
     /// `.symbolVariableValueMode(_:)`.

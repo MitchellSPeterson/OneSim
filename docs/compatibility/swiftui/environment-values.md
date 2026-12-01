@@ -35,7 +35,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.colorSchemeContrast` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Defaults to standard; host contrast is not supplied. |
 | `\.contentTransition` | 16 | ✅ | [#105](https://github.com/MitchellSPeterson/OneSim/issues/105) | The nearest environment write or `.contentTransition(_:)` controls the subtree. |
 | `\.contentTransitionAddsDrawingGroup` | 16 | ✅ | [#105](https://github.com/MitchellSPeterson/OneSim/issues/105) | Readable and writable per subtree. The host uses the same compositing path for both values. |
-| `\.controlSize` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `\.controlSize` | 15 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Readable and writable; an override restyles controls like `.controlSize` |
 | `\.defaultMinListHeaderHeight` | 13 | ⬜ |  |  |
 | `\.defaultMinListRowHeight` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
 | `\.description` | 13 | ⬜ |  |  |
@@ -70,16 +70,16 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.keyboardShortcut` | 15 | ⬜ |  |  |
 | `\.labelIconToTitleSpacing` | 26 | ⬜ |  |  |
 | `\.labelReservedIconWidth` | 26 | ⬜ |  |  |
-| `\.labelsVisibility` | 18 | ⬜ |  |  |
+| `\.labelsVisibility` | 18 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Readable and writable; an override hides labels like `.labelsVisibility` |
 | `\.layoutDirection` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Overrides affect guest shape mirroring and sliders; general layout does not mirror. |
 | `\.legibilityWeight` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Defaults to nil; host setting is not supplied. |
 | `\.lineHeight` | 26 | ⬜ |  |  |
 | `\.lineLimit` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides use the existing line limit renderer. |
-| `\.lineSpacing` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides add spacing between text lines. The renderer keeps line pitch positive for extreme negative spacing. |
+| `\.lineSpacing` | 13 | ✅ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides add spacing between text lines. Negative spacing removes only the leading, as on device. |
 | `\.locale` | 13 | 🟠 | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Native picker labels use Foundation formatting. WASI uses US English. |
 | `\.managedObjectContext` | 13 | ⬜ |  |  |
 | `\.materialActiveAppearance` | 18 | ⬜ |  |  |
-| `\.menuIndicatorVisibility` | 15 | ⬜ |  |  |
+| `\.menuIndicatorVisibility` | 15 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Readable and writable; an override acts like `.menuIndicator` |
 | `\.menuOrder` | 16 | ⬜ |  |  |
 | `\.minimumScaleFactor` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides use the existing text scaling renderer. |
 | `\.multilineTextAlignment` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides use the existing text alignment renderer. |
@@ -91,7 +91,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.preferredPencilDoubleTapAction` | 17.5 | ⬜ |  |  |
 | `\.preferredPencilSqueezeAction` | 17.5 | ⬜ |  |  |
 | `\.presentationMode` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Deprecated; reports and dismisses sheet and navigation presentations. |
-| `\.redactionReasons` | 14 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and modifier work; redaction does not affect rendering. |
+| `\.redactionReasons` | 14 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and modifiers; an override redacts like `.redacted` (see that row). |
 | `\.refresh` | 15 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Optional async `RefreshAction` scoped to the subtree of `.refreshable` in the native guest. |
 | `\.rename` | 16 | ⬜ |  |  |
 | `\.scenePhase` | 14 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | Follows the host scene phase (`app.setScenePhase`, `open_url`, a hidden web page) |
@@ -106,7 +106,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.symbolColorRenderingMode` | 26 | ⬜ |  |  |
 | `\.symbolRenderingMode` | 15 | ⬜ |  |  |
 | `\.symbolVariableValueMode` | 26 | ⬜ |  |  |
-| `\.symbolVariants` | 15 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and modifier work; variants do not affect rendering. |
+| `\.symbolVariants` | 15 | ✅ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads; `.symbolVariant` adds to the set and an override replaces it. Symbols draw the variant. |
 | `\.systemPrefersReducedResourceUsage` | 13 | ⬜ |  |  |
 | `\.tabBarPlacement` | 18 | ⬜ |  |  |
 | `\.tabViewBottomAccessoryPlacement` | 26 | ⬜ |  |  |

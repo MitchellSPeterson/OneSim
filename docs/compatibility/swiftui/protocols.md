@@ -64,7 +64,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `TableRowContent` | 16 | ⬜ |  |  |
 | `TextAttribute` | 17 | ⬜ |  |  |
 | `TextRenderer` | 17 | ⬜ |  |  |
-| `TextSelectability` | 15 | ⬜ |  |  |
+| `TextSelectability` | 15 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | See `.textSelection` |
 | `TextVariantPreference` | 18 | ⬜ |  |  |
 | `TimelineSchedule` | 15 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `ToolbarContent` | 14 | 🟠 | [#43](https://github.com/MitchellSPeterson/OneSim/issues/43) | Supports compositions of renderer-backed toolbar items. Platform customization is pending. |

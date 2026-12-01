@@ -474,6 +474,8 @@ final class _Runtime {
         touched.removeAll(keepingCapacity: true)
         // Any `@Observable` property read while evaluating dirties the tree when it next changes (one-shot; re-armed each pass).
         var tree = withObservationTracking(render) { _Runtime.shared.markDirty() }
+        // A `.preferredColorScheme` met during the pass changes `\.colorScheme`: evaluate again with it.
+        if _PreferredScheme.settle() { return _evaluate() }
         emittedNavigationStates.removeAll(keepingCapacity: true)
         if !layers.isEmpty { tree = ["kind": "presentation", "id": "presentation", "content": tree, "layers": layers] }
         slots = slots.filter { touched.contains($0.key) }
@@ -537,6 +539,9 @@ final class _Runtime {
         // Include pending animation completion timers in the requested schedule.
         for c in completions {
             requestSchedule(max(0.0, c.dueMs - clockMs))
+        }
+        if let preferred = _PreferredScheme.modifier {
+            tree["modifiers"] = ((tree["modifiers"] as? [Node]) ?? []) + [preferred]
         }
         // Emit schedule before tree on normal renders so host `send_and_wait_tree` sees both together.
         if emitSchedule { _sendSchedule(force: false) }

@@ -14,7 +14,7 @@ use crate::scene::{Color, CustomShapeEval, Glyph, Node, Pager, Rect, Role, Scene
 use crate::symbols::{self, SymbolSpec};
 use crate::text::{FontSpec, Fonts, Span, TextAlign};
 use onesim_protocol::{
-    Alignment, AnimationSpec, Appearance, Axis, ButtonStyle, ConcentricCorners, ContainerShapeSpec, ContentMode, ContentTransitionKind, CornerStyleSpec, Detent, DisplayMode, DynamicTypeSize, Edges, FitAxes, Font, GaugeStyle, GlassShapeKind, GlassVariant, GridTrack, ImageScale, IosVersion, Layer, LineCap, LineJoin, ListStyle, MatchedGeometryMod, MatchedProps, Modifier, PageIndexBackground, PageIndexDisplay, PickerOption, PickerStyle, RoundedCornerStyle, ScrollSnap, Section, Semantic, ShapeKind, ShapeSizeHint, TabPage, TrackSize, TransitionSpec, UniformCorners, ViewKind, ViewNode,
+    Alignment, AnimationSpec, Appearance, Axis, ButtonStyle, ConcentricCorners, ContainerShapeSpec, ContentMode, ContentTransitionKind, CornerStyleSpec, Detent, DisplayMode, DynamicTypeSize, Edges, FitAxes, Font, GaugeStyle, GlassShapeKind, GlassVariant, GridTrack, ImageScale, LabelStyleKind, IosVersion, Layer, LineCap, LineJoin, ListStyle, MatchedGeometryMod, MatchedProps, Modifier, PageIndexBackground, PageIndexDisplay, PickerOption, PickerStyle, RoundedCornerStyle, ScrollSnap, Section, Semantic, ShapeKind, ShapeSizeHint, TabPage, TrackSize, TransitionSpec, UniformCorners, ViewKind, ViewNode,
 };
 
 use std::borrow::Cow;
@@ -33,6 +33,8 @@ mod presentation;
 mod share;
 use presentation::{lifted_copy, SheetStyle};
 mod shapes;
+#[cfg(test)]
+mod styling_tests;
 
 pub use crate::layout::common::SceneParams;
 use crate::layout::common::{
@@ -1048,8 +1050,10 @@ mod tests {
         let single_spaced = scene_for("one", 8.0);
         let delta = by_id(&spaced, "t").bounds.h - by_id(&plain, "t").bounds.h;
         assert!((delta - 16.0).abs() < 1.0, "three lines gain two gaps, got {delta}");
-        assert!((by_id(&plain, "t").bounds.h - by_id(&tight, "t").bounds.h - 16.0).abs() < 1.0);
-        assert!(by_id(&overlapping, "t").bounds.h > 0.0);
+        // Negative spacing only takes the leading away (iOS 27.2): -8 and -10000 both stop at the line height.
+        let lost = by_id(&plain, "t").bounds.h - by_id(&tight, "t").bounds.h;
+        assert!(lost > 0.0 && lost < 4.0, "two gaps lose their leading only, got {lost}");
+        assert_eq!(by_id(&overlapping, "t").bounds.h, by_id(&tight, "t").bounds.h);
         assert!((by_id(&single, "t").bounds.h - by_id(&single_spaced, "t").bounds.h).abs() < 1.0);
     }
 

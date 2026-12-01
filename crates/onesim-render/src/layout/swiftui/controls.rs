@@ -2,6 +2,19 @@ use super::*;
 
 impl Ctx<'_> {
     pub(super) fn label(&mut self, v: &ViewNode, title: &ViewNode, icon: &ViewNode, p: Prop, env: Env) -> Lay {
+        // `.iconOnly` / `.titleOnly`: one part, still named by the title for accessibility.
+        if matches!(env.label_style, LabelStyleKind::IconOnly | LabelStyleKind::TitleOnly) {
+            let part = if env.label_style == LabelStyleKind::IconOnly {
+                let icon_fg = env.fg.or_else(|| env.in_row.then(|| self.semantic(Semantic::Accent)));
+                let img = if env.in_row { ImageScale::Large } else { env.img };
+                self.view(icon, Prop { w: None, h: None }, Env { fg: icon_fg, img, ..env })
+            } else {
+                self.view(title, p, env)
+            };
+            let mut n = Node::new(&v.id, "label");
+            n.label = first_text(title);
+            return Lay::new(part.size, Some(n), vec![(0.0, 0.0, part)]);
+        }
         let icon_fg = env.fg.or_else(|| env.in_row.then(|| self.semantic(Semantic::Accent)));
         // ponytail: list rows force imageScale large on the icon, an explicit imageScale on the Label is ignored there.
         let img = if env.in_row { ImageScale::Large } else { env.img };
@@ -33,8 +46,10 @@ impl Ctx<'_> {
         n.action = (!disabled).then_some(action);
         n.disabled = disabled;
         n.label = first_text(label);
-        let label = match (&label.kind, env.in_toolbar, style) {
-            (ViewKind::Label { icon, .. }, true, ButtonStyle::Automatic) => icon.as_ref(),
+        // A toolbar button shows a `Label`'s icon unless a label style asks for its title.
+        let label = match (&label.kind, env.in_toolbar, style, env.label_style) {
+            (ViewKind::Label { title, .. }, true, ButtonStyle::Automatic, LabelStyleKind::TitleOnly) => title.as_ref(),
+            (ViewKind::Label { icon, .. }, true, ButtonStyle::Automatic, LabelStyleKind::Automatic | LabelStyleKind::IconOnly) => icon.as_ref(),
             _ => label,
         };
         match style {
@@ -63,13 +78,11 @@ impl Ctx<'_> {
                     (true, _) => (rgba(255, 255, 255, 1.0), if self.desat { let g = if self.dark { ALERT_DESAT.1 } else { ALERT_DESAT.0 }; rgba(g, g, g, 1.0) } else { accent }),
                     (false, _) => (accent, bordered_bg),
                 };
-                let (hp, vp) = (12.0, 7.0);
+                let (label_env, hp, vp, rounded) = self.bordered_metrics(child_env);
                 let inner_p = Prop { w: p.w.map(|w| (w - 2.0 * hp).max(0.0)), h: None };
-                let l = self.view(label, inner_p, Env { fg: Some(fg), tint: None, ..child_env });
-                let size = Size { w: l.size.w + 2.0 * hp, h: l.size.h + 2.0 * vp };
+                let l = self.view(label, inner_p, Env { fg: Some(fg), tint: None, ..label_env });
                 n.fill = Some(bg);
-                n.radius = PILL;
-                Lay::new(size, Some(n), vec![(hp, vp, l)])
+                bordered_shape(n, l, hp, vp, rounded, env.border_shape, self.ios)
             }
             ButtonStyle::PasteButton => {
                 // UIPasteControl: white label on an accent rounded rect (gray under a presented layer), 34.67 tall.
@@ -89,13 +102,11 @@ impl Ctx<'_> {
                     (true, _) => rgba(255, 255, 255, 1.0),
                     (false, _) => self.semantic(Semantic::Primary),
                 };
-                let (hp, vp) = (12.0, 7.0);
+                let (label_env, hp, vp, rounded) = self.bordered_metrics(child_env);
                 let inner_p = Prop { w: p.w.map(|w| (w - 2.0 * hp).max(0.0)), h: None };
-                let l = self.view(label, inner_p, Env { fg: Some(fg), tint: None, ..child_env });
-                let size = Size { w: l.size.w + 2.0 * hp, h: l.size.h + 2.0 * vp };
+                let l = self.view(label, inner_p, Env { fg: Some(fg), tint: None, ..label_env });
                 n.glass = Some(self.glass_spec(GlassVariant::Regular, prominent.then_some(onesim_protocol::Color::Semantic { semantic: Semantic::Accent, a: None }).as_ref(), true));
-                n.radius = PILL;
-                Lay::new(size, Some(n), vec![(hp, vp, l)])
+                bordered_shape(n, l, hp, vp, rounded, env.border_shape, self.ios)
             }
             ButtonStyle::NavigationLink => {
                 let fg = if disabled { dim } else { env.fg.unwrap_or_else(|| self.semantic(Semantic::Primary)) };
@@ -321,15 +332,39 @@ impl Ctx<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn menu_picker(&mut self, v: &ViewNode, label: &ViewNode, options: &[PickerOption], selected: Option<usize>, open: Option<u64>, disabled: bool, p: Prop, env: Env) -> Lay {
         let fin = p.w.filter(|w| w.is_finite());
-        let tint = if disabled { self.semantic(Semantic::Tertiary) } else { self.semantic(Semantic::Secondary) };
+        // Outside a list row the picker is a compact accent button: no label, the value and the chevrons.
+        let standalone = !env.in_row;
+        let tint = match (disabled, standalone) {
+            (true, _) => self.semantic(Semantic::Tertiary),
+            (false, true) => self.tint_color(env).unwrap_or_else(|| self.semantic(Semantic::Accent)),
+            (false, false) => self.semantic(Semantic::Secondary),
+        };
         let text = selected.and_then(|i| options.get(i)).map_or("", |o| o.text.as_str());
         let spec = self.spec(&Env { align: TextAlign::Leading, ..env });
         let mut vl = self.text_lay(&format!("{}#value", v.id), text, spec, tint, None);
         if let Some(n) = vl.node.as_mut() {
             n.inspect = false;
         }
-        let cl = self.symbol_lay(format!("{}#chevron", v.id), "chevron.up.chevron.down", PICKER_CHEVRON.0, PICKER_CHEVRON.1, tint);
-        let trail = vl.size.w + PICKER_CHEVRON_GAP + cl.size.w;
+        // `.menuIndicator(.hidden)` drops the chevrons; the value then ends at the trailing inset.
+        let cl = (!env.menu_indicator_hidden)
+            .then(|| self.symbol_lay(format!("{}#chevron", v.id), "chevron.up.chevron.down", PICKER_CHEVRON.0, PICKER_CHEVRON.1, tint));
+        let trail = vl.size.w + cl.as_ref().map_or(0.0, |c| PICKER_CHEVRON_GAP + c.size.w);
+        if standalone {
+            let h = vl.size.h.max(cl.as_ref().map_or(0.0, |c| c.size.h));
+            let mut n = Node::new(&v.id, "picker");
+            n.role = Role::Button;
+            n.action = open.filter(|_| !disabled);
+            n.disabled = disabled;
+            n.label = first_text(label);
+            n.value = Some(text.to_string());
+            let vh = vl.size.h;
+            let mut kids = vec![(0.0, (h - vh) / 2.0, vl)];
+            if let Some(cl) = cl {
+                let (cw, ch) = (cl.size.w, cl.size.h);
+                kids.push((trail - cw, (h - ch) / 2.0, cl));
+            }
+            return Lay::new(Size { w: trail, h }, Some(n), kids);
+        }
         let l = self.view(label, Prop { w: fin.map(|w| (w - trail - 8.0).max(0.0)), h: None }, env);
         let w = fin.unwrap_or(l.size.w + 8.0 + trail);
         let h = l.size.h.max(vl.size.h);
@@ -339,8 +374,13 @@ impl Ctx<'_> {
         n.disabled = disabled;
         n.label = first_text(label);
         n.value = Some(text.to_string());
-        let (lh, vh, ch) = (l.size.h, vl.size.h, cl.size.h);
-        Lay::new(Size { w, h }, Some(n), vec![(0.0, (h - lh) / 2.0, l), (w - trail - PICKER_TRAIL_INSET, (h - vh) / 2.0, vl), (w - cl.size.w - PICKER_TRAIL_INSET, (h - ch) / 2.0, cl)])
+        let (lh, vh) = (l.size.h, vl.size.h);
+        let mut kids = vec![(0.0, (h - lh) / 2.0, l), (w - trail - PICKER_TRAIL_INSET, (h - vh) / 2.0, vl)];
+        if let Some(cl) = cl {
+            let (cw, ch) = (cl.size.w, cl.size.h);
+            kids.push((w - cw - PICKER_TRAIL_INSET, (h - ch) / 2.0, cl));
+        }
+        Lay::new(Size { w, h }, Some(n), kids)
     }
 
     /// Segmented `Picker`: a capsule track, the selected segment a raised white capsule.
@@ -857,4 +897,41 @@ impl Ctx<'_> {
         Lay::new(Size { w, h }, Some(root), kids)
     }
 
+    /// Label environment, padding and rounded-rectangle radius of a bordered button at the control size in effect.
+    /// Mini and small use the subheadline size when the label has the default body font.
+    pub(super) fn bordered_metrics(&self, env: Env) -> (Env, f64, f64, f64) {
+        use onesim_protocol::{ControlSize, TextStyle};
+        let (_, hp, vp, r) = match env.control_size {
+            ControlSize::Mini | ControlSize::Small => BUTTON_SMALL,
+            ControlSize::Regular => BUTTON_REGULAR,
+            ControlSize::Large | ControlSize::ExtraLarge => BUTTON_LARGE,
+        };
+        let body = TextStyle::Body.size_at(self.dts) as f32;
+        let small = matches!(env.control_size, ControlSize::Mini | ControlSize::Small);
+        let size = if small && (env.size - body).abs() < 0.01 { TextStyle::Subheadline.size_at(self.dts) as f32 } else { env.size };
+        (Env { size, ..env }, hp, vp, r)
+    }
+}
+
+/// A bordered (or glass) button's frame around its label `l`, in the `.buttonBorderShape` in effect: a capsule by
+/// default, a rounded rectangle (the control size's radius unless given), or a circle as wide as it is tall.
+pub(super) fn bordered_shape(mut n: Node, l: Lay, hp: f64, vp: f64, rounded: f64, shape: onesim_protocol::ButtonBorderShape, ios: IosVersion) -> Lay {
+    use onesim_protocol::BorderShapeKind;
+    let size = Size { w: l.size.w + 2.0 * hp, h: l.size.h + 2.0 * vp };
+    match shape.shape {
+        BorderShapeKind::Automatic | BorderShapeKind::Capsule => n.radius = PILL,
+        BorderShapeKind::RoundedRectangle => n.radius = shape.radius.filter(|r| r.is_finite()).unwrap_or(rounded).max(0.0),
+        BorderShapeKind::Circle => {
+            let (trim, margin) = crate::look::look(ios).circle_button;
+            let d = (l.size.w.max(l.size.h) + 2.0 * vp - trim).max(0.0);
+            n.radius = PILL;
+            let (lw, lh) = (l.size.w, l.size.h);
+            let circle = Lay::new(Size { w: d, h: d }, Some(n), vec![((d - lw) / 2.0, (d - lh) / 2.0, l)]);
+            if margin <= 0.0 {
+                return circle;
+            }
+            return Lay::new(Size { w: d + 2.0 * margin, h: d }, None, vec![(margin, 0.0, circle)]);
+        }
+    }
+    Lay::new(size, Some(n), vec![(hp, vp, l)])
 }

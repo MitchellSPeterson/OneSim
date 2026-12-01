@@ -2481,6 +2481,30 @@ mod tests {
     }
 
     #[test]
+    fn control_styling_modifiers_parse() {
+        let n: ViewNode = serde_json::from_value(json!({"kind": "empty", "id": "e", "modifiers": [
+            {"labelStyle": "iconOnly"}, {"controlSize": "extraLarge"},
+            {"buttonBorderShape": {"shape": "roundedRectangle", "radius": 4.0}}, {"buttonBorderShape": {"shape": "circle"}},
+            {"menuIndicator": "hidden"}, {"redacted": "placeholder"}, {"redacted": null},
+            {"symbolVariant": ["slash", "circle", "fill"]}, {"symbolVariant": []},
+            {"symbolEffect": {"effect": "scale", "direction": "up", "active": true}}, {"preferredColorScheme": "dark"}
+        ]})).unwrap();
+        assert_eq!(n.modifiers[0], Modifier::LabelStyle(LabelStyleKind::IconOnly));
+        assert_eq!(n.modifiers[1], Modifier::ControlSize(ControlSize::ExtraLarge));
+        assert_eq!(n.modifiers[2], Modifier::ButtonBorderShape(ButtonBorderShape { shape: BorderShapeKind::RoundedRectangle, radius: Some(4.0) }));
+        assert_eq!(n.modifiers[3], Modifier::ButtonBorderShape(ButtonBorderShape { shape: BorderShapeKind::Circle, radius: None }));
+        assert_eq!(n.modifiers[4], Modifier::MenuIndicator(IndicatorVisibility::Hidden));
+        assert_eq!(n.modifiers[5], Modifier::Redacted(Some(RedactionStyle::Placeholder)));
+        assert_eq!(n.modifiers[6], Modifier::Redacted(None));
+        assert_eq!(n.modifiers[7], Modifier::SymbolVariant(vec![SymbolVariantPart::Slash, SymbolVariantPart::Circle, SymbolVariantPart::Fill]));
+        assert_eq!(n.modifiers[8], Modifier::SymbolVariant(vec![]));
+        assert_eq!(n.modifiers[9], Modifier::SymbolEffect(SymbolEffectMod { effect: "scale".into(), direction: Some("up".into()), active: true }));
+        assert_eq!(n.modifiers[10], Modifier::PreferredColorScheme(crate::Appearance::Dark));
+        let again: ViewNode = serde_json::from_value(serde_json::to_value(&n).unwrap()).unwrap();
+        assert_eq!(n, again);
+    }
+
+    #[test]
     fn section_o_text_and_image_parse() {
         let j = json!({
             "kind": "text", "id": "t", "text": "Ab",

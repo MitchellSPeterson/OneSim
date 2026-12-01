@@ -80,7 +80,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `ContentTransition` | 16 | 🟠 | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) | `identity`, `interpolate`, `opacity`, `numericText`, `symbolEffect`; no per-glyph morphing |
 | `ContextMenu` | 13 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) | Deprecated. `contextMenu(_:)` |
 | `ControlGroupStyleConfiguration` | 15 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
-| `ControlSize` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `ControlSize` | 15 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | All cases; `CaseIterable` |
 | `ControlWidgetConfigurationBuilder` | 18 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
 | `ControlWidgetTemplateBuilder` | 18 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
 | `CoordinateSpace` | 13 | 🟠 | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) | `.named` is the screen (no `.coordinateSpace(name:)`) |
@@ -93,7 +93,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `DeviceHinge` | 13 | ⬜ |  |  |
 | `DeviceHingeContext` | 13 | ⬜ |  |  |
 | `DialogSeverity` | 17 | ⬜ |  |  |
-| `DisabledTextSelectability` | 15 | ⬜ |  |  |
+| `DisabledTextSelectability` | 15 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
 | `DisclosureGroupStyleConfiguration` | 16 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
 | `DisclosureTableRow` | 17 | ⬜ |  |  |
 | `DismissAction` | 15 | ✅ |  |  |
@@ -128,7 +128,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `EmptyTableRowContent` | 16 | ⬜ |  |  |
 | `EmptyVisualEffect` | 17 | ✅ | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Identity value for visualEffect closures. |
 | `EmptyWidgetConfiguration` | 14 | ⬜ |  |  |
-| `EnabledTextSelectability` | 15 | ⬜ |  |  |
+| `EnabledTextSelectability` | 15 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | See `.textSelection` |
 | `EnvironmentValues` | 13 | 🟠 | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) | `colorScheme`, `dismiss`, `dynamicTypeSize`, size classes, `isEnabled`, `openURL`, `scenePhase`, `EnvironmentKey` subscripts, `contentTransition`, `contentTransitionAddsDrawingGroup` |
 | `EventModifiers` | 13 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Spatial events currently report no modifiers |
 | `EveryMinuteTimelineSchedule` | 15 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
@@ -188,7 +188,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `KeyframeTrackContentBuilder` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `KeyPress` | 17 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
 | `LabeledContentStyleConfiguration` | 16 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
-| `LabelStyleConfiguration` | 14 | ⬜ |  |  |
+| `LabelStyleConfiguration` | 14 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | `title` and `icon` |
 | `LayoutDirection` | 13 | ✅ | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) |  |
 | `LayoutDirectionBehavior` | 17 | ✅ | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) |  |
 | `LayoutProperties` | 16 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
@@ -252,7 +252,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `PushTransition` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `RectangleCornerInsets` | 26 | ⬜ |  |  |
 | `RectangleCornerRadii` | 16 | ✅ | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) |  |
-| `RedactionReasons` | 14 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Readable and writable; redaction does not affect rendering. |
+| `RedactionReasons` | 14 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | `placeholder`, `privacy`, `invalidated`; see `.redacted` |
 | `ReferenceFileDocumentConfiguration` | 14 | ⬜ |  | Deprecated |
 | `RefreshAction` | 15 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Await `callAsFunction()` to run the scoped refresh handler in the native guest. |
 | `RenameAction` | 16 | ⬜ |  |  |
@@ -293,7 +293,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `SectionCollection` | 18 | ⬜ |  |  |
 | `SectionConfiguration` | 18 | ⬜ |  |  |
 | `SectionedFetchResults` | 15 | ⬜ |  |  |
-| `SensoryFeedback` | 17 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `SensoryFeedback` | 17 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Every case, `impact(weight:intensity:)` and `impact(flexibility:intensity:)` |
 | `Shader` | 17 | ⬜ | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) |  |
 | `ShaderFunction` | 17 | ⬜ |  |  |
 | `ShaderLibrary` | 17 | ⬜ | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) |  |
@@ -319,7 +319,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `SymbolEffectTransition` | 17 | ⬜ |  |  |
 | `SymbolRenderingMode` | 15 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Palette is one foreground at full, 0.6, and 0.3 alpha. The fallback stays a mask |
 | `SymbolVariableValueMode` | 26 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | No variable value is sent |
-| `SymbolVariants` | 15 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Readable and writable; symbol variants do not affect rendering. |
+| `SymbolVariants` | 15 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | `none`, `circle`, `square`, `rectangle`, `fill`, `slash` and their combinations |
 | `Tab` | 18 | 🟠 | [#44](https://github.com/MitchellSPeterson/OneSim/issues/44) | Title, symbol, value and badge. Search role and custom `TabContent` builders are unsupported. |
 | `TabBarMinimizeBehavior` | 26 | ⬜ |  |  |
 | `TabBarPlacement` | 18 | ⬜ |  |  |

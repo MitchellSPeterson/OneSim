@@ -38,6 +38,7 @@ shp="$guests/shapes"
 layout="$guests/layout"
 typeapp="$guests/type"
 linespacing="$guests/line-spacing"
+controlstyling="$guests/control-styling"
 anim="$guests/animation"
 blurreplace="$guests/blur-replace"
 controls="$guests/controls"
@@ -61,6 +62,7 @@ if want swiftui && [ -z "$smoke" ]; then
   scripts/build-swift-app.sh examples/swiftui-layout "$layout"
   scripts/build-swift-app.sh examples/swiftui-type "$typeapp"
   scripts/build-swift-app.sh examples/swiftui-line-spacing "$linespacing"
+  scripts/build-swift-app.sh examples/swiftui-control-styling "$controlstyling"
   scripts/build-swift-app.sh examples/swiftui-animation "$anim"
   scripts/build-swift-app.sh examples/swiftui-blur-replace "$blurreplace"
   scripts/build-swift-app.sh examples/swiftui-controls "$controls"
@@ -194,6 +196,15 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     lsshot line-spacing
     echo "== SwiftUI line spacing (iOS $ios)"
     python3 scripts/compare_ios.py "$fx/swiftui-line-spacing-ios" "$lsout/onesim" "$lsout" || rc=1
+    # SwiftUI control styling: tests/fixtures/swiftui-control-styling-ios (see its README). One page per state.
+    csout=$out/swiftui-control-styling; mkdir -p "$csout/onesim"
+    csshot() { local name=$1; shift; ./target/debug/onesim run "$controlstyling" "${base[@]}" "$@" --screenshot "$csout/onesim/$name.png" >/dev/null; }
+    csshot labels
+    csshot sizes  --click Sizes
+    csshot redact --click Redact
+    csshot dark   --click Dark
+    echo "== SwiftUI control styling (iOS $ios)"
+    python3 scripts/compare_ios.py "$fx/swiftui-control-styling-ios" "$csout/onesim" "$csout" || rc=1
     # SwiftUI animation: tests/fixtures/swiftui-animation-ios (see its README). --wait 600 settles all spring/ease animations.
     aout=$out/swiftui-animation; mkdir -p "$aout/onesim"
     ashot() { local name=$1; shift; ./target/debug/onesim run "$anim" "${base[@]}" "$@" --screenshot "$aout/onesim/$name.png" >/dev/null; }
