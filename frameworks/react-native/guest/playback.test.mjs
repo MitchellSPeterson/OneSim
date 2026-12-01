@@ -20,7 +20,7 @@ function setup(t, probe = async () => info) {
   const timers = new Map();
   const later = (fn, delay, repeat) => { const id = {}; timers.set(id, { fn, at: clock + delay, repeat }); return id; };
   const h = { cfg: { dataDir: dir }, log() {}, unsupported: (_, method) => Error(method), expo: { SharedObject, SharedRef: SharedObject },
-    node: { randomUUID, performance: { now: () => clock }, setTimeout: (f, d) => later(f, d, 0), clearTimeout: id => timers.delete(id),
+    node: { AbortController, randomUUID, performance: { now: () => clock }, setTimeout: (f, d) => later(f, d, 0), clearTimeout: id => timers.delete(id),
       setInterval: (f, d) => later(f, d, d), clearInterval: id => timers.delete(id) } };
   const files = filesystem(h, null);
   const api = playback({ scheduleEmit() {} }, h, { ImageRef: SharedObject }, {
@@ -43,12 +43,13 @@ function setup(t, probe = async () => info) {
 
 test('pending source replacement, null, corrupt input, duplicate preload and release', async t => {
   const loads = new Map();
-  const { audio, video } = setup(t, src => new Promise((res, rej) => loads.set(src.uri, { res, rej })));
+  const { audio, video } = setup(t, (src, signal) => new Promise((res, rej) => loads.set(src.uri, { res, rej, signal })));
   const p = new video.VideoPlayer(null);
   const states = [];
   p.on('statusChange', e => states.push(e.status));
   const stale = p.replaceAsync({ uri: 'old' });
   const fresh = p.replaceAsync({ uri: '最新 RTL سلام' });
+  assert.ok(loads.get('old').signal.aborted);
   p.play();
   loads.get('最新 RTL سلام').res(info); await fresh;
   assert.equal(p.playing, true);
@@ -63,7 +64,34 @@ test('pending source replacement, null, corrupt input, duplicate preload and rel
   await audio.clearPreloadedSource({ uri: 'tone' });
   assert.deepEqual(await audio.getPreloadedSources(), []);
   const late = p.replaceAsync({ uri: 'removed' }); p.release(); loads.get('removed').res(info); await late;
+  assert.ok(loads.get('removed').signal.aborted);
   assert.equal(states.at(-1), 'loading');
+});
+
+test('aborting a streaming probe stops transport and removes the partial file', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'playback-interrupted-'));
+  const partials = join(dir, '.transfers', 'worker-3', 'playback');
+  let started, aborts = 0;
+  const firstChunk = new Promise(resolve => { started = resolve; });
+  const backend = backendFactory({ cfg: { dataDir: dir, generation: 3 }, nfetch(_url, { onHead, onChunk }) {
+    let fail;
+    const done = new Promise((_, reject) => { fail = reject; });
+    done.catch(() => {});
+    onHead({ status: 200 });
+    onChunk(Buffer.from('partial content'));
+    started();
+    return Object.assign(Promise.resolve({ done }), { abort() { aborts++; fail(new Error('aborted')); } });
+  } });
+  t.after(() => { backend.dispose(); rmSync(dir, { recursive: true, force: true }); });
+  const controller = new AbortController();
+  const probe = backend.probe({ uri: 'https://example.invalid/unfinished.mp4', useCaching: true }, controller.signal);
+  await firstChunk;
+  assert.equal(readdirSync(partials).length, 1);
+  controller.abort();
+  await assert.rejects(probe, /aborted/);
+  assert.equal(aborts, 1);
+  assert.deepEqual(readdirSync(partials), []);
+  assert.equal(backend.cacheSize(), 0);
 });
 
 test('anchored clock, clamps, rapid changes, end and loop, background and audio session', async t => {

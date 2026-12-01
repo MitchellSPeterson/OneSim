@@ -14,10 +14,16 @@ module.exports = function playback(rt, h, images, permissions, backend = require
   const controls = require('./playback-views.js')(rt, players);
   let nextId = 0, active = true;
 
+  function load(source) {
+    const controller = new node.AbortController();
+    return { controller, promise: backend.probe(source, controller.signal) };
+  }
+
   function clearPreload(sourceKey) {
     const loading = preload.get(sourceKey);
     preload.delete(sourceKey);
-    loading?.then(info => backend.retire(info), () => {});
+    loading?.controller.abort();
+    loading?.promise.then(info => backend.retire(info), () => {});
   }
 
   class Player extends SharedObject {
@@ -93,11 +99,13 @@ module.exports = function playback(rt, h, images, permissions, backend = require
       try {
         const cached = this.kind === 'audio' && preload.get(key(source));
         if (cached) preload.delete(key(source));
-        const info = await (cached || backend.probe(source));
+        this.loading = cached || load(source);
+        const info = await this.loading.promise;
         if (generation !== this.generation) {
           backend.retire(info);
           return;
         }
+        this.loading = null;
         this.info = info;
         this.duration = info.duration;
         this.position = clamp(this.pendingTime, 0, this.duration);
@@ -114,6 +122,7 @@ module.exports = function playback(rt, h, images, permissions, backend = require
         if (this.pendingPlay) this.play();
       } catch (e) {
         if (generation !== this.generation) return;
+        this.loading = null;
         this.pendingPlay = false;
         h.log('OneSim playback: ' + e.message);
         this.state('error', e.message);
@@ -228,6 +237,8 @@ module.exports = function playback(rt, h, images, permissions, backend = require
     clearLockScreenControls() { this.lockScreen = null; }
     remove() { this.release(); }
     releaseMedia() {
+      this.loading?.controller.abort();
+      this.loading = null;
       backend.retire(this.info);
       backend.releaseFrame(this.frame);
       backend.releaseFrame(this.previousFrame);
@@ -394,8 +405,8 @@ module.exports = function playback(rt, h, images, permissions, backend = require
         }
       },
       getRecordingPermissionsAsync: async () => permissions.get(), requestRecordingPermissionsAsync: async () => permissions.ask(),
-      preload: async source => { const k = key(source); if (!k) return; if (preload.has(k)) return preload.get(k); const loading = backend.probe(source); preload.set(k, loading);
-        try { await loading; } catch (e) { if (preload.get(k) === loading) preload.delete(k); throw e; } },
+      preload: async source => { const k = key(source); if (!k) return; if (preload.has(k)) return preload.get(k).promise; const loading = load(source); preload.set(k, loading);
+        try { await loading.promise; } catch (e) { if (preload.get(k) === loading) preload.delete(k); throw e; } },
       getPreloadedSources: async () => [...preload.keys()], clearPreloadedSource: async source => clearPreload(key(source)),
       clearAllPreloadedSources: async () => { for (const sourceKey of preload.keys()) clearPreload(sourceKey); },
     } },

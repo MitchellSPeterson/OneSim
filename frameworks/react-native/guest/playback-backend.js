@@ -91,16 +91,20 @@ module.exports = function backend(h, files) {
     }
   }
 
-  async function download(uri, headers, output) {
+  async function download(uri, headers, output, signal) {
+    signal?.throwIfAborted();
     if (!h.nfetch || !/^https?:/i.test(uri)) {
       const bytes = await h.readUri(uri, headers);
+      signal?.throwIfAborted();
       if (disposed) throw new Error('Playback worker closed');
       fs.writeFileSync(output, bytes);
       return;
     }
     const fd = fs.openSync(output, 'wx');
+    let request;
+    const abort = () => request.abort();
     try {
-      const response = await h.nfetch(uri, { headers,
+      request = h.nfetch(uri, { headers,
         onHead(res) {
           if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status} for ${uri}`);
         },
@@ -109,11 +113,17 @@ module.exports = function backend(h, files) {
           for (let offset = 0; offset < bytes.length;) offset += fs.writeSync(fd, bytes, offset, bytes.length - offset);
         },
       });
+      signal?.addEventListener('abort', abort, { once: true });
+      const response = await request;
       await response.done;
-    } finally { fs.closeSync(fd); }
+    } finally {
+      signal?.removeEventListener('abort', abort);
+      fs.closeSync(fd);
+    }
   }
 
-  async function probe(source) {
+  async function probe(source, signal) {
+    signal?.throwIfAborted();
     if (disposed) throw new Error('Playback worker closed');
     if (source.drm) throw new Error('Encrypted media needs a system DRM session');
     const uri = typeof source === 'string' ? source : source.uri;
@@ -130,7 +140,8 @@ module.exports = function backend(h, files) {
       if (hit) {
         fs.copyFileSync(cached, incoming, fs.constants.COPYFILE_FICLONE);
         fs.utimesSync(cached, new Date(), new Date());
-      } else await download(uri, source.headers, incoming);
+      } else await download(uri, source.headers, incoming, signal);
+      signal?.throwIfAborted();
       if (disposed) throw new Error('Playback worker closed');
       // Metro's /assets endpoint can carry the filename in a query parameter.
       const signature = Buffer.alloc(12);
@@ -146,6 +157,7 @@ module.exports = function backend(h, files) {
       local = incoming + (extension && !extension.startsWith('.') ? '.' : '') + extension;
       if (local !== incoming) fs.renameSync(incoming, local);
       const info = await inspect(local);
+      signal?.throwIfAborted();
       if (disposed) throw new Error('Playback worker closed');
       if (!hit && source.useCaching && limit >= fs.statSync(local).size) {
         fs.mkdirSync(cache, { recursive: true });
