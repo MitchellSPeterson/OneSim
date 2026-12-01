@@ -237,6 +237,7 @@ pub(crate) fn rn_tab_bar(params: &SceneParams, fonts: &mut Fonts, t: &TabBar, ho
 pub(crate) fn rn_alerts(params: &SceneParams, fonts: &mut Fonts, layers: &[Layer], out: &mut Vec<Node>) {
     let (w, h) = params.viewport;
     let geo = Geo { w, h, safe_top: params.device.safe_top, safe_bottom: params.device.safe_bottom, dev_bottom: params.device.safe_bottom, body: 17.0 };
+    let mut banner_y = geo.safe_top + 4.0;
     for (i, layer) in layers.iter().enumerate() {
         let own = match layer {
             Layer::Dialog { appearance, .. } | Layer::Share { appearance, .. } => *appearance,
@@ -246,6 +247,8 @@ pub(crate) fn rn_alerts(params: &SceneParams, fonts: &mut Fonts, layers: &[Layer
         let p = SceneParams { appearance: own.unwrap_or(params.appearance), ..params.reborrow() };
         let mut cx = ctx(&p, fonts);
         let lay = match layer {
+            Layer::Banner { content, action } => cx.notification_card(content, Some(*action), &geo, &mut banner_y),
+            Layer::NotificationPermission { content } => cx.notification_card(content, None, &geo, &mut banner_y),
             Layer::Alert { title, message, actions } => cx.alert(title, message.as_deref(), actions, &geo),
             // iPhone draws the centred card whatever the `anchor` (an iPad would point a popover at it).
             Layer::Dialog { title, title_visible, message, actions, dismiss, .. } => {
@@ -325,7 +328,7 @@ fn layout_inner<'a>(root: &ViewNode, params: &'a SceneParams<'a>, fonts: &'a mut
         cx.list_cache = cache;
     }
     // Prominent tints under a presented layer turn gray; a context menu leaves them alone.
-    let tints_gray = |ls: &[Layer]| ls.iter().any(|l| !matches!(l, Layer::ContextMenu { .. }));
+    let tints_gray = |ls: &[Layer]| ls.iter().any(|l| !matches!(l, Layer::ContextMenu { .. } | Layer::Banner { .. }));
     cx.desat = tints_gray(layers);
     cx.sheet_up = layers.iter().any(|l| matches!(l, Layer::Sheet { .. }));
     // A right status column (iPhone Duo) narrows the content; full-width backgrounds still reach the edge.
@@ -345,6 +348,7 @@ fn layout_inner<'a>(root: &ViewNode, params: &'a SceneParams<'a>, fonts: &'a mut
             }
         }
     }
+    let mut banner_y = geo.safe_top + 4.0;
     for (i, layer) in layers.iter().enumerate() {
         let id = format!("layer{i}");
         // Whatever lies under a higher layer is desaturated; a layer's own content is not.
@@ -368,6 +372,8 @@ fn layout_inner<'a>(root: &ViewNode, params: &'a SceneParams<'a>, fonts: &'a mut
                 cx.sheet(&id, content, detents, *drag_indicator, *dismiss, &style, params.sheets.get(&id).copied().unwrap_or_default(), depth, &geo)
             }
             Layer::Cover { content } => cx.cover(content, &geo),
+            Layer::Banner { content, action } => cx.notification_card(content, Some(*action), &geo, &mut banner_y),
+            Layer::NotificationPermission { content } => cx.notification_card(content, None, &geo, &mut banner_y),
             Layer::Alert { title, message, actions } => cx.alert(title, message.as_deref(), actions, &geo),
             Layer::Popover { anchor, content, dismiss, arrow, attachment, arrow_edge, background } => {
                 let rect = anchor.as_ref().and_then(|a| nodes.iter().find(|n| &n.id == a)).map(|n| n.bounds);

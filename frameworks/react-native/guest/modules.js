@@ -75,7 +75,9 @@ module.exports = function createRegistry(rt, h) {
   const hash = (alg, buf) => crypto.createHash(String(alg).replace('-', '').toLowerCase()).update(buf), granted = { status: 'granted', expires: 'never', granted: true, canAskAgain: true };
   const PORTRAIT_LOCKS = [0, 2, 3], ZERO_UUID = '00000000-0000-0000-0000-000000000000'; // OrientationLock DEFAULT, PORTRAIT, PORTRAIT_UP
 
+  const notifications = !android && require('./notifications.js')(rt, h, name => instance(byName.get(name)), () => ++alertSeq * 1000, files);
   const simulators = {
+    ...notifications.simulators,
     // replay = state the supervisor re-sends to a new worker: the store already holds it (and the app may have changed it since).
     securestore: (s, replay) => { if (!replay) for (const [k, v] of Object.entries(s)) { if (v == null) { const o = store.read(); delete o[storeKey(k)]; store.write(o); } else storeSet(v, k); } },
     clipboard: (s) => { setClip(s.text ?? ''); if (sim.clipEm) rt.guard(() => sim.clipEm.emit('onClipboardChanged', { contentTypes: ['plain-text'] }))(); },
@@ -88,9 +90,16 @@ module.exports = function createRegistry(rt, h) {
       for (const [k, [e, f]] of Object.entries(ev)) if (s[k] !== undefined && s[k] !== b[k]) { b[k] = s[k]; emitOn('ExpoBattery', e, { [f]: b[k] }); }
     },
     localauth: (s) => { sim.localauth = { success: s.success !== false, error: s.error }; }, // next authenticateAsync result
-    permissions: (s) => {
+    permissions: (s, replay) => {
       for (const [k, v] of Object.entries(s)) {
-        if (['granted', 'denied', 'undetermined'].includes(v)) sim.perms[k] = v; else log(`OneSim: simulate permissions: bad status ${JSON.stringify(v)} for ${k}`);
+        const status = ['undetermined', 'denied', 'granted'].indexOf(v);
+        if (status < 0) {
+          log(`OneSim: simulate permissions: bad status ${JSON.stringify(v)} for ${k}`);
+          continue;
+        }
+        if (!android && k === 'notifications') {
+          notifications.simulators.notifications({ authorization: ['notDetermined', 'denied', 'authorized'][status] }, replay);
+        } else sim.perms[k] = v;
       }
     },
   };
@@ -489,6 +498,7 @@ module.exports = function createRegistry(rt, h) {
       methods: {
         hasHardwareAsync: async () => true, isEnrolledAsync: async () => true, supportedAuthenticationTypesAsync: async () => [2], getEnrolledLevelAsync: async () => 3, cancelAuthenticate: noop,
         ...called('ExpoLocalAuthentication', { authenticateAsync: async () => (sim.localauth.success ? { success: true } : { success: false, error: sim.localauth.error || 'user_cancel' }) }) } },
+    ...(notifications.entries || []),
     ...asyncStorage,
     { name: 'ExpoCamera', package: 'expo-camera', kind: 'expo', status: 'unsupported', permissions: ['camera', 'microphone'],
       methods: all(['getCameraPermissionsAsync', 'requestCameraPermissionsAsync', 'getMicrophonePermissionsAsync', 'requestMicrophonePermissionsAsync', 'isAvailableAsync', 'getAvailableVideoCodecsAsync', 'scanFromURLAsync']) },
@@ -550,6 +560,8 @@ module.exports = function createRegistry(rt, h) {
       events: e.events || [], permissions: e.permissions || [],
     })),
     images,
+    notificationGesture: notifications.gesture,
+    notificationInput: notifications.input,
     // Host `open_url`: the system opens `url` in the app.
     openURL(url) { if (!android) receiveURL(String(url)); else log('OneSim: open_url is iOS-only for React Native'); },
     simulate(module, state, replay) {

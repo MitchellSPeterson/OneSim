@@ -460,6 +460,33 @@ impl Ctx<'_> {
         Lay::new(Size { w: card_w, h: y }, Some(card), kids)
     }
 
+    pub(super) fn notification_card(&mut self, content: &ViewNode, action: Option<u64>, g: &Geo, y: &mut f64) -> Lay {
+        let width = (g.w - 28.0).max(1.0);
+        let env = Env { fg: Some(rgba(246, 250, 247, 1.0)), ..Env::new() };
+        let text = self.view(content, Prop { w: Some((width - 32.0).max(1.0)), h: None }, env);
+        let height = text.size.h + 24.0;
+        let mut card = Node::new("notification-permission", "dialog");
+        if let Some(action) = action {
+            let key = format!("notification#{action}");
+            card = Node::new(&key, "button");
+            card.gesture = Some(Box::new(onesim_protocol::GestureMod { key, pans: true, axis: None }));
+            card.label = first_text(content);
+            card.role = Role::Button;
+            card.action = Some(action);
+        }
+        card.fill = Some(rgba(32, 71, 66, 1.0));
+        card.radius = 8.0;
+        let card = Lay::new(Size { w: width, h: height }, Some(card), vec![(16.0, 12.0, text)]);
+        if action.is_none() {
+            let size = Size { w: g.w, h: g.h };
+            let scrim = Lay::new(size, Some(self.scrim("notification-permission#scrim", (g.w, g.h), 0.25, None)), vec![]);
+            return Lay::new(size, None, vec![(0.0, 0.0, scrim), (14.0, (g.h - height) / 2.0, card)]);
+        }
+        let top = *y;
+        *y += height + 4.0;
+        Lay::new(Size { w: g.w, h: g.h }, None, vec![(14.0, top, card)])
+    }
+
     /// `.alert`: dimmed screen, a centered Liquid Glass card.
     pub(super) fn alert(&mut self, title: &str, message: Option<&ViewNode>, actions: &[ViewNode], g: &Geo) -> Lay {
         let (w, h) = (g.w, g.h);
