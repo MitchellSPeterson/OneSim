@@ -14,6 +14,12 @@ module.exports = function playback(rt, h, images, permissions, backend = require
   const controls = require('./playback-views.js')(rt, players);
   let nextId = 0, active = true;
 
+  function clearPreload(sourceKey) {
+    const loading = preload.get(sourceKey);
+    preload.delete(sourceKey);
+    loading?.then(info => backend.retire(info), () => {});
+  }
+
   class Player extends SharedObject {
     constructor(kind, source, interval) {
       super();
@@ -79,8 +85,7 @@ module.exports = function playback(rt, h, images, permissions, backend = require
       this.source = source;
       this.pendingTime = 0;
       this.position = this.duration = 0;
-      this.info = null;
-      this.frame = null;
+      this.releaseMedia();
       Object.assign(this, emptyTracks(), { videoTrack: null, _audioTrack: null, _subtitleTrack: null });
       if (this.kind === 'video') this.emit('sourceChange', { source, oldSource });
       this.state(source == null ? 'idle' : 'loading');
@@ -89,7 +94,10 @@ module.exports = function playback(rt, h, images, permissions, backend = require
         const cached = this.kind === 'audio' && preload.get(key(source));
         if (cached) preload.delete(key(source));
         const info = await (cached || backend.probe(source));
-        if (generation !== this.generation) return;
+        if (generation !== this.generation) {
+          backend.retire(info);
+          return;
+        }
         this.info = info;
         this.duration = info.duration;
         this.position = clamp(this.pendingTime, 0, this.duration);
@@ -114,7 +122,10 @@ module.exports = function playback(rt, h, images, permissions, backend = require
     }
     output() {
       if (!backend.audible || !this.info) return;
-      backend.native(this.playing ? 'output' : 'stop', { path: this.info.path, player: this.__expo_shared_object_id__, time: this.currentTime, volume: this.muted ? 0 : this.volume, rate: this.playbackRate }).catch(e => h.log(e.message));
+      const info = this.info;
+      const method = this.playing ? 'output' : 'stop';
+      const args = { path: info.path, player: this.__expo_shared_object_id__, time: this.currentTime, volume: this.muted ? 0 : this.volume, rate: this.playbackRate };
+      backend.useSource(info, () => backend.native(method, args)).catch(e => h.log(e.message));
     }
     play() {
       if (this.released || this.playing || (!active && this.kind !== 'video')) return;
@@ -195,10 +206,11 @@ module.exports = function playback(rt, h, images, permissions, backend = require
     }
     async sample() {
       const generation = this.generation, timestamp = this.currentTime;
+      const info = this.info;
       this.samplePending = true;
       let delay = 0;
       try {
-        const { channels, sampleRate } = await backend.native('sample', { path: this.info.path, time: timestamp });
+        const { channels, sampleRate } = await backend.useSource(info, () => backend.native('sample', { path: info.path, time: timestamp }));
         if (generation === this.generation && this.sampling && this.playing) {
           this.emit('audioSampleUpdate', { channels, timestamp });
           delay = Math.max(1, ((channels[0]?.frames.length || 1024) / sampleRate / this.playbackRate - (this.currentTime - timestamp) / this.playbackRate) * 1000);
@@ -215,11 +227,19 @@ module.exports = function playback(rt, h, images, permissions, backend = require
     updateLockScreenMetadata(metadata) { if (this.lockScreen) this.lockScreen.metadata = metadata; }
     clearLockScreenControls() { this.lockScreen = null; }
     remove() { this.release(); }
+    releaseMedia() {
+      backend.retire(this.info);
+      backend.releaseFrame(this.frame);
+      backend.releaseFrame(this.previousFrame);
+      this.info = this.frame = this.previousFrame = this.frameInfo = null;
+    }
     release() {
+      if (this.released) return;
       this.pause();
       node.clearTimeout(this.redraw);
       this.generation++;
       this.released = true;
+      this.releaseMedia();
       players.delete(this.__expo_shared_object_id__);
       super.release();
     }
@@ -285,6 +305,12 @@ module.exports = function playback(rt, h, images, permissions, backend = require
       super(pathToFileURL(frame.path).href, frame, frame);
       this.requestedTime = requestedTime;
       this.actualTime = frame.actualTime;
+      this.frame = frame;
+    }
+    release() {
+      backend.releaseFrame(this.frame);
+      this.frame = null;
+      super.release();
     }
   }
   class VideoPlayer extends Player {
@@ -304,8 +330,15 @@ module.exports = function playback(rt, h, images, permissions, backend = require
     seekBy(seconds) { this.currentTime += seconds; }
     replay() { this.currentTime = 0; this.play(); }
     async generateThumbnailsAsync(times, options) {
-      if (!this.info || times == null) return [];
-      return Promise.all([].concat(times).map(async time => new VideoThumbnail(await backend.frame(this.info, time, options), time)));
+      const info = this.info;
+      if (!info || times == null) return [];
+      const results = await Promise.allSettled([].concat(times).map(async time => new VideoThumbnail(await backend.frame(info, time, options), time)));
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure) {
+        for (const result of results) if (result.status === 'fulfilled') result.value.release();
+        throw failure.reason;
+      }
+      return results.map(result => result.value);
     }
   }
 
@@ -329,9 +362,11 @@ module.exports = function playback(rt, h, images, permissions, backend = require
         player.framePending = true;
         backend.frame(info, time).then(frame => {
           if (player.info === info && !player.released) {
+            backend.releaseFrame(player.previousFrame);
+            player.previousFrame = player.frame;
             player.frameTime = time; player.frameInfo = info; player.frame = frame;
-          }
-        }, e => { if (player.info === info) { player.pause(); player.info = null; player.state('error', e.message); } })
+          } else backend.releaseFrame(frame);
+        }, e => { if (player.info === info) { player.pause(); player.releaseMedia(); player.state('error', e.message); } })
           .finally(() => { player.framePending = false; if (!player.released) rt.scheduleEmit(); });
       }
     } else if (player.playing && !player.redraw) {
@@ -351,12 +386,18 @@ module.exports = function playback(rt, h, images, permissions, backend = require
     { name: 'ExpoAudio', package: 'expo-audio', kind: 'expo', status: 'implemented', permissions: ['microphone'], methods: {
       AudioPlayer, AudioPlaylist, AudioRecorder: records.AudioRecorder, AudioStream: records.AudioStream,
       setAudioModeAsync: async options => { Object.assign(mode, options); },
-      setIsAudioActiveAsync: async value => { active = value; if (!active) for (const p of players.values()) if (p.kind !== 'video') p.pause(); },
+      setIsAudioActiveAsync: async value => {
+        active = value;
+        if (!active) for (const p of players.values()) if (p.kind !== 'video') {
+          if (p.playing) p.backgroundPaused = true;
+          p.pause();
+        }
+      },
       getRecordingPermissionsAsync: async () => permissions.get(), requestRecordingPermissionsAsync: async () => permissions.ask(),
       preload: async source => { const k = key(source); if (!k) return; if (preload.has(k)) return preload.get(k); const loading = backend.probe(source); preload.set(k, loading);
         try { await loading; } catch (e) { if (preload.get(k) === loading) preload.delete(k); throw e; } },
-      getPreloadedSources: async () => [...preload.keys()], clearPreloadedSource: async source => { preload.delete(key(source)); },
-      clearAllPreloadedSources: async () => preload.clear(),
+      getPreloadedSources: async () => [...preload.keys()], clearPreloadedSource: async source => clearPreload(key(source)),
+      clearAllPreloadedSources: async () => { for (const sourceKey of preload.keys()) clearPreload(sourceKey); },
     } },
     { name: 'ExpoVideo', package: 'expo-video', kind: 'expo', status: 'implemented', methods: {
       VideoPlayer, VideoThumbnail, isPictureInPictureSupported: () => false, getCurrentVideoCacheSize: () => backend.cacheSize(),
@@ -365,9 +406,14 @@ module.exports = function playback(rt, h, images, permissions, backend = require
   ], scene(state) {
     for (const p of players.values()) {
       if (state === 'background' && !(p.kind === 'video' ? p.staysActiveInBackground : mode.shouldPlayInBackground) && (p.playing || p.pendingPlay)) {
-        p.backgroundPaused = true; p.pause();
-      } else if (state === 'active' && p.backgroundPaused) { p.backgroundPaused = false; p.play(); }
+        if (p.kind !== 'video') p.backgroundPaused = true;
+        p.pause();
+      } else if (state === 'active' && active && p.backgroundPaused) { p.backgroundPaused = false; p.play(); }
     }
     records.scene(state);
-  }, dispose() { for (const p of players.values()) p.release(); records.dispose(); backend.dispose(); } };
+  }, dispose() {
+    for (const p of players.values()) p.release();
+    for (const sourceKey of preload.keys()) clearPreload(sourceKey);
+    records.dispose(); backend.dispose();
+  } };
 };

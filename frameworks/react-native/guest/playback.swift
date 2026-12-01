@@ -61,8 +61,8 @@ func handle(_ request: Object) throws -> Object {
         else { player = try AVAudioPlayer(contentsOf: url); outputs[id] = player }
         player.enableRate = true
         player.currentTime = request["time"] as? Double ?? 0
-        player.volume = request["volume"] as? Float ?? 1
-        player.rate = request["rate"] as? Float ?? 1
+        player.volume = (request["volume"] as? NSNumber)?.floatValue ?? 1
+        player.rate = (request["rate"] as? NSNumber)?.floatValue ?? 1
         guard player.play() else { throw MediaError("Audio output unavailable") }
         return [:]
     case "sample":

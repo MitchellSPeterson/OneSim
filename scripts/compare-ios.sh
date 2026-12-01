@@ -474,11 +474,19 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     }
     [ -z "$smoke" ] || continue
     rr_states_playback() {
-      rrshot audio-loaded --wait 2500
-      rrshot audio-seeked --wait 2500 --click "Seek 1 s" --wait 200
-      rrshot video-first-frame --click Video --wait 2500
-      rrshot video-seek-2s --click Video --wait 2500 --click "Seek 2 s" --wait 250
-      for state in audio-loaded audio-seeked video-first-frame video-seek-2s; do
+      playback_shot() {
+        local state=$1; shift
+        python3 frameworks/react-native/guest/capture-playback.py "http://localhost:$pt" "$ios" "$dev" \
+          "$o/onesim/$state.png" "$@" || rc=1
+      }
+      playback_shot audio-loaded Audio contain light initial
+      playback_shot audio-seeked Audio contain light seek
+      playback_shot video-first-frame Video contain light initial
+      playback_shot video-seek-2s Video contain light seek
+      playback_shot video-cover Video cover light initial
+      playback_shot video-fill Video fill light initial
+      playback_shot video-dark Video contain dark initial
+      for state in audio-loaded audio-seeked video-first-frame video-seek-2s video-cover video-fill video-dark; do
         if ! [[ -s "$o/onesim/$state.png" && -s "$fx/$fixtures/$state.png" ]]; then echo "missing playback state $state"; rc=1; fi
       done
     }

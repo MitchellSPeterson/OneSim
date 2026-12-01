@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import playback from './playback.js';
@@ -24,7 +25,7 @@ function setup(t, probe = async () => info) {
   const files = filesystem(h, null);
   const api = playback({ scheduleEmit() {} }, h, { ImageRef: SharedObject }, {
     files, get: () => ({ granted: permission === 'granted' }), ask: () => ({ granted: (permission = permission === 'denied' ? permission : 'granted') === 'granted' }),
-  }, { probe, dispose() {}, cacheSize: () => 0, trimCache() {}, setCacheLimit() {} });
+  }, { probe, dispose() {}, retire() {}, releaseFrame() {}, cacheSize: () => 0, trimCache() {}, setCacheLimit() {} });
   t.after(() => { api.dispose(); rmSync(dir, { recursive: true, force: true }); });
   function advance(ms) {
     const end = clock + ms;
@@ -66,7 +67,20 @@ test('pending source replacement, null, corrupt input, duplicate preload and rel
 });
 
 test('anchored clock, clamps, rapid changes, end and loop, background and audio session', async t => {
-  const { audio, advance, api, timers } = setup(t);
+  const { audio, video, advance, api, timers } = setup(t);
+  const v = new video.VideoPlayer('motion');
+  await tick();
+  v.play();
+  api.scene('background');
+  assert.equal(v.playing, false);
+  api.scene('active');
+  assert.equal(v.playing, false);
+  v.staysActiveInBackground = true;
+  v.play();
+  api.scene('background');
+  assert.equal(v.playing, true);
+  api.scene('active');
+  v.release();
   for (const interval of [0, -100, 50, 2 ** 40]) {
     const p = new audio.AudioPlayer('tone', interval); await tick();
     const events = [];
@@ -84,7 +98,11 @@ test('anchored clock, clamps, rapid changes, end and loop, background and audio 
     p.loop = true; await p.seekTo(3.5); advance(1001); assert.ok(p.currentTime < 0.01);
     p.loop = false; await p.seekTo(4); advance(2); assert.equal(p.playing, false); assert.ok(events.at(-1).didJustFinish);
     await p.seekTo(0); p.play(); await audio.setIsAudioActiveAsync(false); assert.equal(p.playing, false);
-    await audio.setIsAudioActiveAsync(true); p.play(); p.release();
+    await audio.setIsAudioActiveAsync(true);
+    assert.equal(p.playing, false);
+    api.scene('background'); api.scene('active');
+    assert.equal(p.playing, true);
+    p.release();
     const count = events.length; advance(5000); assert.equal(events.length, count); assert.equal(timers.size, 0);
   }
 });
@@ -143,7 +161,9 @@ test('recorder preparation, pause/resume, delayed recording, input choice, valid
   }
 });
 
-test('backend probes and decodes real assets; HTTP headers, cache, unicode filename and errors', { skip: process.platform !== 'darwin' }, async t => {
+const hasVideoDecoder = process.platform === 'darwin' || ['ffprobe', 'ffmpeg'].every(tool =>
+  spawnSync(tool, ['-version'], { stdio: 'ignore' }).status === 0);
+test('backend probes and decodes real assets; HTTP headers, cache, unicode filename and errors', { skip: !hasVideoDecoder }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'playback-media-'));
   const asset = name => readFileSync(new URL('../../../examples/expo-playback/assets/' + name, import.meta.url));
   let reads = 0;
@@ -153,15 +173,31 @@ test('backend probes and decodes real assets; HTTP headers, cache, unicode filen
   t.after(() => { backend.dispose(); rmSync(dir, { recursive: true, force: true }); });
   const src = { uri: 'https://example.invalid/asset?key=1', useCaching: true, headers: { Token: 'abc' } };
   const info = await backend.probe(src); assert.equal(info.duration, 4);
-  await backend.probe(src); assert.equal(reads, 1); assert.ok(backend.cacheSize() > 0);
+  const cached = await backend.probe(src); assert.equal(reads, 1); assert.ok(backend.cacheSize() > 0);
+  backend.retire(cached); assert.equal(existsSync(cached.path), false);
   const a = await backend.frame(info, 0), b = await backend.frame(info, 2), c = await backend.frame(info, 1e90, { maxWidth: 48 });
-  assert.equal((await backend.frame(info, 2)).path, b.path);
+  const duplicate = await backend.frame(info, 2); assert.equal(duplicate.path, b.path);
   assert.equal(c.width, 48); assert.ok(c.actualTime < 4); assert.ok(!readFileSync(a.path).equals(readFileSync(b.path)));
+  backend.releaseFrame(a); backend.releaseFrame(b); backend.releaseFrame(duplicate); backend.releaseFrame(c);
+  for (let i = 0; i < 12; i++) {
+    const frame = await backend.frame(info, i / 8);
+    backend.releaseFrame(frame);
+  }
+  assert.equal(readdirSync(dirname(info.path)).filter(file => file.endsWith('.png')).length, 2);
+  assert.equal(existsSync(join(dir, 'Caches', 'Playback')), false);
+  const final = backend.frame(info, 2);
+  backend.retire(info);
+  assert.ok(existsSync(info.path), 'an in-flight decode retains its source');
+  backend.releaseFrame(await final);
+  assert.equal(existsSync(info.path), false);
   backend.setCacheLimit(0); assert.equal(backend.cacheSize(), 0);
   assert.throws(() => backend.setCacheLimit(-1));
   const path = join(dir, 'نغمة 1.wav'); writeFileSync(path, asset('sample-tone.wav'));
   assert.equal((await backend.probe({ uri: pathToFileURL(path).href })).duration, 4);
-  const sample = await backend.native('sample', { path, time: 1 }); assert.ok(sample.channels[0].frames.some(x => x !== 0));
+  if (process.platform === 'darwin') {
+    const sample = await backend.native('sample', { path, time: 1 });
+    assert.ok(sample.channels[0].frames.some(x => x !== 0));
+  }
   writeFileSync(path, 'bad'); await assert.rejects(backend.probe(path)); await assert.rejects(backend.probe(join(dir, 'missing')));
   await assert.rejects(backend.probe('')); await assert.rejects(backend.probe({ drm: {}, uri: path }));
 });
@@ -176,7 +212,13 @@ test('view controls share a player across views, seek, present, exit, and announ
   const controls = viewFactory(rt, new Map([[9, player]]));
   const view = { id: '8', component: n.viewName, props: { player: 9 } };
   controls.decorate(view);
-  assert.equal(view.children[0].children[0].children[0].props.text, 'Play');
+  const [footer] = view.children;
+  assert.equal(footer.props.position, 'absolute');
+  assert.equal(footer.props.bottom, 0);
+  const [toggle, rail, expand] = footer.children;
+  assert.equal(toggle.children[0].props.text, 'Play');
+  assert.equal(rail.children[0].props.width, '50%');
+  assert.equal(expand.children[0].props.text, 'Expand');
   const touch = (lx, ly) => controls.touch(n, { phase: 'end', tag: 8, lx, ly });
   touch(20, 140); assert.ok(player.playing);
   touch(20, 60); assert.ok(player.playing);
@@ -187,8 +229,17 @@ test('view controls share a player across views, seek, present, exit, and announ
   assert.equal(root.children[0].props.width, 400);
   await controls.prototypes.exitFullscreen.call({ nativeTag: 8 });
   assert.deepEqual(events.map(e => e[1]), ['topFullscreenEnter', 'topFullscreenExit']);
+  await controls.prototypes.enterFullscreen.call({ nativeTag: 8 });
+  controls.finish({ children: [] });
+  assert.deepEqual(events.slice(-2).map(e => e[1]), ['topFullscreenEnter', 'topFullscreenExit']);
   n.props.nativeControls = false; assert.equal(touch(20, 140), false);
-  n.viewName = 'ViewManagerAdapter_ExpoVideo_VideoAirPlayButtonView'; touch(20, 140);
+  n.viewName = 'ViewManagerAdapter_ExpoVideo_VideoAirPlayButtonView';
+  const route = { id: '9', component: n.viewName, props: { tint: 0xff123456 } };
+  controls.decorate(route);
+  assert.equal(route.props.accessibilityLabel, 'Playback routes');
+  assert.equal(route.children[0].props.color, 0xff123456);
+  assert.equal(route.children[0].children[0].props.text, '↗');
+  touch(20, 140);
   assert.deepEqual(events.slice(-2).map(e => e[1]), ['topBeginPresentingRoutes', 'topEndPresentingRoutes']);
 });
 

@@ -46,7 +46,11 @@ module.exports = function playbackViews(rt, players) {
   }
   return { decorate, finish(root) {
     if (presented) { root.children = [presented]; presented = null; }
-    else fullscreen = null;
+    else if (fullscreen != null) {
+      const tag = fullscreen;
+      fullscreen = null;
+      rt.ev(tag, 'topFullscreenExit', {});
+    }
   }, prototypes: {
     enterFullscreen: async function () { present(this.nativeTag, true); },
     exitFullscreen: async function () { present(this.nativeTag, false); },

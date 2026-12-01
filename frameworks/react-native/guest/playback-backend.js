@@ -3,15 +3,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 const process = require('node:process');
 const crypto = require('node:crypto');
+const { Buffer } = require('node:buffer');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const { spawn, execFile } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const exec = require('node:util').promisify(execFile);
 
-// Keep AVFoundation and its output devices out of the renderer. This worker owns the subprocess
-// and the session owns the downloaded assets and decoded frames, like the image cache.
+// Keep AVFoundation and its output devices out of the renderer. The supervisor removes this
+// private transfer directory when the worker exits, including on reload.
 module.exports = function backend(h, files) {
-  const dir = path.join(h.cfg.dataDir, 'Caches', 'Playback');
+  const dir = path.join(h.cfg.dataDir, '.transfers', 'worker-' + (h.cfg.generation ?? 0), 'playback');
   const cache = path.join(h.cfg.dataDir, 'Caches', 'ExpoVideo');
   const limitFile = path.join(h.cfg.dataDir, 'video-cache-size');
   let limit = fs.existsSync(limitFile) ? Number(fs.readFileSync(limitFile, 'utf8')) : 1_024_000_000;
@@ -33,8 +34,9 @@ module.exports = function backend(h, files) {
   }
   const mac = process.platform === 'darwin';
   const pending = new Map();
-  let helper, seq = 0;
+  let helper, seq = 0, disposed = false;
   function native(method, args) {
+    if (disposed) return Promise.reject(new Error('Playback worker closed'));
     if (!helper) {
       const child = spawn('swift', ['-suppress-warnings', path.join(__dirname, 'playback.swift')], { stdio: ['pipe', 'pipe', 'pipe'] });
       helper = child;
@@ -50,9 +52,17 @@ module.exports = function backend(h, files) {
       child.stdin.on('error', fail);
       child.once('close', code => fail(new Error(diagnostic || 'AVFoundation helper exited (' + code + ')')));
       createInterface({ input: child.stdout }).on('line', line => {
-        const reply = JSON.parse(line), callback = pending.get(reply.id);
+        let reply;
+        try { reply = JSON.parse(line); }
+        catch {
+          fail(new Error('Invalid reply from AVFoundation helper'));
+          child.kill();
+          return;
+        }
+        const callback = pending.get(reply?.id);
+        if (!callback) return;
         pending.delete(reply.id);
-        if (callback) reply.error ? callback.reject(new Error(reply.error)) : callback.resolve(reply.result);
+        reply.error ? callback.reject(new Error(reply.error)) : callback.resolve(reply.result);
       });
     }
     return new Promise((resolve, reject) => {
@@ -62,35 +72,98 @@ module.exports = function backend(h, files) {
     });
   }
 
+  const remoteSources = new WeakMap();
+  function retire(info) {
+    const source = remoteSources.get(info);
+    if (!source) return;
+    source.retired = true;
+    if (!source.readers) fs.rmSync(info.path, { force: true });
+  }
+  async function useSource(info, work) {
+    const source = remoteSources.get(info);
+    if (!source) return work();
+    if (source.retired) throw new Error('Playback source released');
+    source.readers++;
+    try { return await work(); }
+    finally {
+      source.readers--;
+      if (source.retired && !source.readers) fs.rmSync(info.path, { force: true });
+    }
+  }
+
+  async function download(uri, headers, output) {
+    if (!h.nfetch || !/^https?:/i.test(uri)) {
+      const bytes = await h.readUri(uri, headers);
+      if (disposed) throw new Error('Playback worker closed');
+      fs.writeFileSync(output, bytes);
+      return;
+    }
+    const fd = fs.openSync(output, 'wx');
+    try {
+      const response = await h.nfetch(uri, { headers,
+        onHead(res) {
+          if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status} for ${uri}`);
+        },
+        onChunk(bytes) {
+          if (disposed) throw new Error('Playback worker closed');
+          for (let offset = 0; offset < bytes.length;) offset += fs.writeSync(fd, bytes, offset, bytes.length - offset);
+        },
+      });
+      await response.done;
+    } finally { fs.closeSync(fd); }
+  }
+
   async function probe(source) {
+    if (disposed) throw new Error('Playback worker closed');
     if (source.drm) throw new Error('Encrypted media needs a system DRM session');
     const uri = typeof source === 'string' ? source : source.uri;
     if (!uri) throw new Error('Missing media URI');
+    if (uri.startsWith('file:')) return inspect(files ? files.local(uri) : fileURLToPath(uri));
+    if (path.isAbsolute(uri)) return inspect(files ? files.local(pathToFileURL(uri).href) : uri);
     fs.mkdirSync(dir, { recursive: true });
-    let local;
-    if (uri.startsWith('file:')) local = files ? files.local(uri) : fileURLToPath(uri);
-    else if (path.isAbsolute(uri)) local = files ? files.local(pathToFileURL(uri).href) : uri;
-    else {
-      const cacheKey = crypto.createHash('sha256').update(JSON.stringify([uri, source.headers || {}])).digest('hex');
-      const cached = path.join(cache, cacheKey);
+    const incoming = path.join(dir, crypto.randomUUID());
+    const cacheKey = crypto.createHash('sha256').update(JSON.stringify([uri, source.headers || {}])).digest('hex');
+    const cached = path.join(cache, cacheKey);
+    let local = incoming, ready = false;
+    try {
       const hit = source.useCaching && fs.existsSync(cached);
-      const bytes = hit ? fs.readFileSync(cached) : await h.readUri(uri, source.headers);
-      if (source.useCaching && limit >= bytes.length) {
-        fs.mkdirSync(cache, { recursive: true });
-        if (hit) fs.utimesSync(cached, new Date(), new Date()); else fs.writeFileSync(cached, bytes);
-        trimCache(limit);
-      }
-      const hash = crypto.createHash('sha256').update(bytes).digest('hex');
+      if (hit) {
+        fs.copyFileSync(cached, incoming, fs.constants.COPYFILE_FICLONE);
+        fs.utimesSync(cached, new Date(), new Date());
+      } else await download(uri, source.headers, incoming);
+      if (disposed) throw new Error('Playback worker closed');
       // Metro's /assets endpoint can carry the filename in a query parameter.
-      const magic = bytes.toString('latin1', 0, 12);
+      const signature = Buffer.alloc(12);
+      const fd = fs.openSync(incoming, 'r');
+      try { fs.readSync(fd, signature); }
+      finally { fs.closeSync(fd); }
+      const magic = signature.toString('latin1');
       const extension = magic.startsWith('RIFF') && magic.endsWith('WAVE') ? '.wav'
         : magic.slice(4, 8) === 'ftyp' ? '.mp4' : magic.startsWith('fLaC') ? '.flac'
         : magic.startsWith('caff') ? '.caf' : magic.startsWith('FORM') ? '.aiff'
         : magic.startsWith('ID3') ? '.mp3' : (uri.match(/\.([a-z0-9]{1,8})(?:[&#?]|$)/i)?.[1] || '');
 
-      local = path.join(dir, hash + (extension && !extension.startsWith('.') ? '.' : '') + extension);
-      if (!fs.existsSync(local)) fs.writeFileSync(local, bytes);
+      local = incoming + (extension && !extension.startsWith('.') ? '.' : '') + extension;
+      if (local !== incoming) fs.renameSync(incoming, local);
+      const info = await inspect(local);
+      if (disposed) throw new Error('Playback worker closed');
+      if (!hit && source.useCaching && limit >= fs.statSync(local).size) {
+        fs.mkdirSync(cache, { recursive: true });
+        fs.copyFileSync(local, cached, fs.constants.COPYFILE_FICLONE);
+        trimCache(limit);
+      }
+      remoteSources.set(info, { readers: 0, retired: false });
+      ready = true;
+      return info;
+    } finally {
+      if (!ready) {
+        fs.rmSync(incoming, { force: true });
+        if (local !== incoming) fs.rmSync(local, { force: true });
+      }
     }
+  }
+
+  async function inspect(local) {
     if (mac) return { ...await native('probe', { path: local }), path: local };
     const { stdout } = await exec('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file', '-show_format', '-show_streams', '-of', 'json', local]);
     const { streams, format } = JSON.parse(stdout);
@@ -103,7 +176,7 @@ module.exports = function backend(h, files) {
         return { id: String(s.index), size: { width: s.width, height: s.height }, frameRate: n / d || 0, isSupported: true }; }) };
   }
 
-  const frameCache = new WeakMap();
+  const frameCache = new WeakMap(), frameEntries = new WeakMap(), unusedFrames = new Set();
   async function frame(info, requested, options = {}) {
     const track = info.availableVideoTracks[0];
     if (!track) throw new Error('Source has no video track');
@@ -112,17 +185,55 @@ module.exports = function backend(h, files) {
     const cache = frameCache.get(info) || new Map();
     frameCache.set(info, cache);
     const key = JSON.stringify([time, maxWidth, maxHeight]);
-    if (!cache.has(key)) cache.set(key, decodeFrame(info, track, time, maxWidth, maxHeight).catch(error => { cache.delete(key); throw error; }));
-    return cache.get(key);
+    let entry = cache.get(key);
+    if (!entry) {
+      entry = { refs: 0, cache, key };
+      entry.promise = useSource(info, () => decodeFrame(info, track, time, maxWidth, maxHeight)).then(result => {
+        entry.path = result.path;
+        frameEntries.set(result, entry);
+        return result;
+      }, error => { cache.delete(key); throw error; });
+      cache.set(key, entry);
+    }
+    entry.refs++;
+    unusedFrames.delete(entry);
+    return entry.promise;
+  }
+  function releaseFrame(frame) {
+    const entry = frameEntries.get(frame);
+    if (!entry || entry.refs === 0 || --entry.refs !== 0) return;
+    unusedFrames.add(entry);
+    // Keep the most recent inactive images available while the host renders a queued tree.
+    // Live views and thumbnails retain their own frames, with no cap on what callers can request.
+    if (unusedFrames.size > 2) {
+      const oldest = unusedFrames.values().next().value;
+      unusedFrames.delete(oldest);
+      oldest.cache.delete(oldest.key);
+      fs.rmSync(oldest.path, { force: true });
+    }
   }
   async function decodeFrame(info, track, time, maxWidth, maxHeight) {
+    if (disposed) throw new Error('Playback worker closed');
+    fs.mkdirSync(dir, { recursive: true });
     const output = path.join(dir, crypto.randomUUID() + '.png');
-    if (mac) return native('frame', { path: info.path, time, output, maxWidth, maxHeight });
-    const fit = Math.min(1, maxWidth ? maxWidth / track.size.width : 1, maxHeight ? maxHeight / track.size.height : 1);
-    const width = Math.max(1, Math.round(track.size.width * fit)), height = Math.max(1, Math.round(track.size.height * fit));
-    await exec('ffmpeg', ['-v', 'error', '-protocol_whitelist', 'file', '-ss', String(time), '-i', info.path, '-frames:v', '1', '-vf', 'scale=' + width + ':' + height, output]);
-    if (!fs.existsSync(output)) throw new Error('Cannot decode video frame');
-    return { path: output, width, height, actualTime: time };
+    try {
+      if (mac) return await native('frame', { path: info.path, time, output, maxWidth, maxHeight });
+      const fit = Math.min(1, maxWidth ? maxWidth / track.size.width : 1, maxHeight ? maxHeight / track.size.height : 1);
+      const width = Math.max(1, Math.round(track.size.width * fit)), height = Math.max(1, Math.round(track.size.height * fit));
+      await exec('ffmpeg', ['-v', 'error', '-protocol_whitelist', 'file', '-ss', String(time), '-i', info.path, '-frames:v', '1', '-vf', 'scale=' + width + ':' + height, output]);
+      if (!fs.existsSync(output)) throw new Error('Cannot decode video frame');
+      return { path: output, width, height, actualTime: time };
+    } catch (error) {
+      fs.rmSync(output, { force: true });
+      throw error;
+    }
   }
-  return { probe, frame, native, cacheSize, trimCache, setCacheLimit, sampling: mac, audible: mac && process.env.SIMCORE_AUDIO_OUT === '1', dispose() { helper?.stdin.end(); } };
+  return { probe, frame, releaseFrame, retire, native, useSource, cacheSize, trimCache, setCacheLimit,
+    sampling: mac, audible: mac && process.env.SIMCORE_AUDIO_OUT === '1',
+    dispose() {
+      disposed = true;
+      helper?.stdin.end();
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
 };
