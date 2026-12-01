@@ -16,13 +16,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use onesim_host::{Host, HostEvent};
-use onesim_protocol::{Appearance, KeyboardEvent, PointerEvent, PointerKind};
+use onesim_protocol::{Appearance, KeyPhase, KeyboardEvent, PointerEvent, PointerKind};
 use onesim_render::{BackendPref, DragPhase, RenderError};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::keyboard::{Key, KeyLocation, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 use gesture::{Gesture, Out};
@@ -344,7 +344,7 @@ impl App {
     fn cursor_moved(&mut self, pos: PhysicalPosition<f64>) {
         self.cursor = pos;
         if !self.left_down {
-            if self.cfg.compose {
+            if !self.cfg.rn {
                 let (x, y) = self.points();
                 self.pointer(PointerEvent::new(PointerKind::Hover, x, y));
             }
@@ -378,15 +378,22 @@ impl App {
     }
 
     fn key(&mut self, event: &winit::event::KeyEvent) {
-        if event.state != ElementState::Pressed {
-            return;
-        }
         let cmd = self.mods.super_key();
         match &event.logical_key {
-            Key::Named(NamedKey::F5) => return self.toggle_renderer(),
-            Key::Character(c) if cmd && c.eq_ignore_ascii_case("r") => return self.toggle_renderer(),
-            Key::Character(c) if cmd && c.eq_ignore_ascii_case("d") => return self.toggle_appearance(),
+            Key::Named(NamedKey::F5) => {
+                if event.state == ElementState::Pressed { self.toggle_renderer(); }
+                return;
+            },
+            Key::Character(c) if cmd && c.eq_ignore_ascii_case("r") => {
+                if event.state == ElementState::Pressed { self.toggle_renderer(); }
+                return;
+            },
+            Key::Character(c) if cmd && c.eq_ignore_ascii_case("d") => {
+                if event.state == ElementState::Pressed { self.toggle_appearance(); }
+                return;
+            },
             Key::Character(c) if cmd && c.eq_ignore_ascii_case("s") => {
+                if event.state != ElementState::Pressed { return; }
                 if let Err(e) = self.snapshot(std::path::Path::new("onesim-window.png")) {
                     eprintln!("snapshot: {e:#}");
                 }
@@ -394,6 +401,46 @@ impl App {
             }
             _ => {}
         }
+        if !self.cfg.rn && !self.cfg.compose {
+            let key = match &event.logical_key {
+                Key::Named(NamedKey::ArrowUp) => "\u{f700}",
+                Key::Named(NamedKey::ArrowDown) => "\u{f701}",
+                Key::Named(NamedKey::ArrowLeft) => "\u{f702}",
+                Key::Named(NamedKey::ArrowRight) => "\u{f703}",
+                Key::Named(NamedKey::Escape) => "\u{1b}",
+                Key::Named(NamedKey::Backspace) => "\u{8}",
+                Key::Named(NamedKey::Delete) => "\u{f728}",
+                Key::Named(NamedKey::Home) => "\u{f729}",
+                Key::Named(NamedKey::End) => "\u{f72b}",
+                Key::Named(NamedKey::PageUp) => "\u{f72c}",
+                Key::Named(NamedKey::PageDown) => "\u{f72d}",
+                Key::Named(NamedKey::Clear) => "\u{f739}",
+                Key::Named(NamedKey::Enter) => "\r",
+                Key::Named(NamedKey::Tab) => "\t",
+                Key::Named(NamedKey::Space) => " ",
+                Key::Character(c) => c,
+                _ => return,
+            };
+            let modifiers = (u32::from(self.mods.shift_key()) << 1)
+                | (u32::from(self.mods.control_key()) << 2)
+                | (u32::from(self.mods.alt_key()) << 3)
+                | (u32::from(cmd) << 4)
+                | (u32::from(event.location == KeyLocation::Numpad) << 5);
+            let phase = match (event.state, event.repeat) {
+                (ElementState::Released, _) => KeyPhase::Up,
+                (ElementState::Pressed, true) => KeyPhase::Repeat,
+                (ElementState::Pressed, false) => KeyPhase::Down,
+            };
+            let fallback = if matches!(event.logical_key, Key::Character(_) | Key::Named(NamedKey::Space)) { key } else { "" };
+            self.key_event(KeyboardEvent::Press {
+                key: key.into(),
+                characters: event.text.as_deref().unwrap_or(fallback).into(),
+                modifiers,
+                phase,
+            });
+            return;
+        }
+        if event.state != ElementState::Pressed { return; }
         if cmd || self.mods.control_key() {
             if let Key::Character(letter) = &event.logical_key {
                 let key = match letter.to_ascii_lowercase().as_str() {
@@ -724,7 +771,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::CursorMoved { position, .. } => self.cursor_moved(position),
-            WindowEvent::CursorLeft { .. } if self.cfg.compose => {
+            WindowEvent::CursorLeft { .. } if !self.cfg.rn => {
                 self.pointer(PointerEvent::new(PointerKind::Hover, -1.0, -1.0));
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.mouse(state),

@@ -1443,6 +1443,7 @@ impl Interaction {
         }
         let node = self.focused_field(scene).ok_or("no focused text field (click a text field first)")?;
         match ev {
+            KeyboardEvent::Press { .. } => Ok(Effect::None),
             KeyboardEvent::Text { text } => Ok(self.append(node, &text)),
             KeyboardEvent::Key { key } if key == "backspace" => Ok(self.backspace(node)),
             KeyboardEvent::Key { .. } => Ok(self.enter(node)),

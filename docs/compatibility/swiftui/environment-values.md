@@ -56,9 +56,9 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.horizontalSizeClass` | 13 | ✅ | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) | From the viewport: regular on iPad and landscape Plus/Max widths |
 | `\.imageScale` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and overrides use the existing symbol renderer. |
 | `\.isEnabled` | 13 | ✅ | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) |  |
-| `\.isFocused` | 14 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Follows the scoped FocusState binding; focus without a binding is not supplied. |
-| `\.isFocusEffectEnabled` | 17 | ⬜ |  |  |
-| `\.isHoverEffectEnabled` | 17 | ⬜ |  |  |
+| `\.isFocused` | 14 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Follows bound text inputs and stand-alone focusable views. An unbound text control does not publish guest focus. |
+| `\.isFocusEffectEnabled` | 17 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Follows focusEffectDisabled. Native focus rendering is unavailable. |
+| `\.isHoverEffectEnabled` | 17 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Follows hoverEffectDisabled. Native hover rendering is unavailable. |
 | `\.isLuminanceReduced` | 16 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Defaults to false; host setting is not supplied. |
 | `\.isPresented` | 15 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Reports sheet and navigation presentation. |
 | `\.isSceneCaptured` | 17 | ⬜ |  |  |
@@ -67,7 +67,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.isTabBarShowingSections` | 18 | ⬜ |  |  |
 | `\.isTabViewSidebarAvailable` | 27 | 🟠 | [#44](https://github.com/MitchellSPeterson/OneSim/issues/44) | Always `false` on the supported compact iPhone layouts. |
 | `\.isUserAuthenticationEnabled` | 18 | ⬜ |  |  |
-| `\.keyboardShortcut` | 15 | ⬜ |  |  |
+| `\.keyboardShortcut` | 15 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Reads the shortcut supplied by the modifier. Scene/menu shortcut scope is unavailable. |
 | `\.labelIconToTitleSpacing` | 26 | ⬜ |  |  |
 | `\.labelReservedIconWidth` | 26 | ⬜ |  |  |
 | `\.labelsVisibility` | 18 | ⬜ |  |  |
@@ -88,8 +88,8 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `\.openWindow` | 16 | ⬜ |  |  |
 | `\.overlayArrangementZIndex` | 13 | ⬜ |  |  |
 | `\.pixelLength` | 13 | ✅ | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Reciprocal of `displayScale`, with scoped overrides. |
-| `\.preferredPencilDoubleTapAction` | 17.5 | ⬜ |  |  |
-| `\.preferredPencilSqueezeAction` | 17.5 | ⬜ |  |  |
+| `\.preferredPencilDoubleTapAction` | 17.5 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Defaults to ignore. Hardware settings are unavailable. |
+| `\.preferredPencilSqueezeAction` | 17.5 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Defaults to ignore. Hardware settings are unavailable. |
 | `\.presentationMode` | 13 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Deprecated; reports and dismisses sheet and navigation presentations. |
 | `\.redactionReasons` | 14 | 🟠 | [#145](https://github.com/MitchellSPeterson/OneSim/issues/145) | Scoped reads and modifier work; redaction does not affect rendering. |
 | `\.refresh` | 15 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Optional async `RefreshAction` scoped to the subtree of `.refreshable` in the native guest. |
