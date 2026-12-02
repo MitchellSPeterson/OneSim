@@ -193,6 +193,14 @@ reconnects calls `events.subscribe` with the last `seq` it saw.
 - Guest → host `{"type":"event","name":"navigation.changed"|"module.unsupported"|"module.called",...,"detail":{...}}` (existing event line).
 - Host → guest `{"type":"simulate","module":"...","state":{...}}`.
 
+### Browser, authentication and sharing on iOS
+
+Use `modules.simulate` with module `webbrowser` and state `{"navigate":"webshare://return?code=fixture"}` to navigate an open session. A matching auth callback resolves the pending promise. Simulated HTTP(S) redirects match the configured endpoint to avoid accepting an intermediate login page. Replay after reload ignores navigation. The browser and share activity events carry empty argument arrays so shared content, callback parameters, cookies and authorization headers stay private.
+
+Set `{"follow":true}` before opening a session to follow a loopback OAuth fixture on the Node host. Follow mode handles up to 20 redirects. Headers and cookies are confined to the initial origin and dropped after an origin change. Normal sessions reuse an origin-scoped cookie store. Ephemeral sessions discard it after dismissal. Remote destinations can be driven with `navigate`.
+
+Module `sharing` accepts `{"payloads":[{"shareType":"text","value":"Hello","mimeType":"text/plain"}]}` or `{"payloads":null}`. Apps with the sharing extension enabled can read or clear these simulated incoming items across reloads.
+
 ### Expo notification and task simulation on iOS
 
 Pass these module names and state objects to `modules.simulate`. Each action runs once, including across a guest reload.

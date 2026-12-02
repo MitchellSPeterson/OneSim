@@ -76,7 +76,11 @@ module.exports = function createRegistry(rt, h) {
   const PORTRAIT_LOCKS = [0, 2, 3], ZERO_UUID = '00000000-0000-0000-0000-000000000000'; // OrientationLock DEFAULT, PORTRAIT, PORTRAIT_UP
 
   const notifications = !android && require('./notifications.js')(rt, h, name => instance(byName.get(name)), () => ++alertSeq * 1000, files);
+  const browser = !android && require('./web-browser.js')(rt, h, () => ++alertSeq * 1000, nodeIos,
+    url => actionSheets().showShareActionSheetWithOptions({ url }));
+  const sharing = !android && require('./sharing.js')(rt, cfg, files, h.nfetch, (...args) => actionSheets().showShareActionSheetWithOptions(...args), log);
   const simulators = {
+    ...(!android && { webbrowser: browser.simulate, sharing: sharing.simulate }),
     ...notifications.simulators,
     // replay = state the supervisor re-sends to a new worker: the store already holds it (and the app may have changed it since).
     securestore: (s, replay) => { if (!replay) for (const [k, v] of Object.entries(s)) { if (v == null) { const o = store.read(); delete o[storeKey(k)]; store.write(o); } else storeSet(v, k); } },
@@ -150,6 +154,20 @@ module.exports = function createRegistry(rt, h) {
   // UIActivityType of each share-sheet cell (`look::ShareLook`).
   const ACTIVITY = { Copy: 'com.apple.UIKit.activity.CopyToPasteboard', Reminders: 'com.apple.reminders.sharingextension', Safari: 'com.apple.mobilesafari.activity.openInSafari',
     'Open in Safari': 'com.apple.mobilesafari.activity.openInSafari', 'Add to Reading List': 'com.apple.UIKit.activity.AddToReadingList', 'Save to Files': 'com.apple.CloudDocsUI.AddToiCloudDrive' };
+  function decodeShareData(uri) {
+    const comma = uri.indexOf(',');
+    if (comma < 0) return null;
+    const header = uri.slice(5, comma);
+    const payload = uri.slice(comma + 1);
+    if (/%(?![a-f\d]{2})/i.test(payload)) return null;
+    // Percent escapes can represent arbitrary binary octets, including invalid UTF-8.
+    const raw = Buffer.from(payload, 'utf8').toString('latin1').replace(/%([a-f\d]{2})/gi, (_, v) => String.fromCharCode(parseInt(v, 16)));
+    const base64 = /;base64$/i.test(header);
+    if (base64 && (!/^[a-z\d+/]*={0,2}$/i.test(raw) || raw.replace(/=+$/, '').length % 4 === 1)) return null;
+    const bytes = Buffer.from(raw, base64 ? 'base64' : 'latin1');
+    const type = header.split(';')[0] || 'text/plain';
+    return { title: type + ' · ' + bytes.length + ' bytes', copy: type.startsWith('text/') ? bytes.toString('utf8') : uri };
+  }
   const actionSheets = () => ({
     showActionSheetWithOptions: (o, cb) => {
       o = o || {};
@@ -179,7 +197,13 @@ module.exports = function createRegistry(rt, h) {
     },
     showShareActionSheetWithOptions: (o, failure, success) => {
       o = o || {};
-      const items = [o.message, o.url].filter((x) => typeof x === 'string' && x !== '');
+      let items = [o.message, o.url].filter(x => typeof x === 'string');
+      if (/^data:/i.test(o.url)) {
+        const data = decodeShareData(o.url);
+        if (!data) { failure?.({ message: 'Unable to decode shared data' }); return; }
+        items = [o.message, data.title].filter(x => typeof x === 'string');
+        o = { ...o, url: undefined, copyValue: data.copy };
+      }
       if (!items.length) { if (failure) failure({ message: 'No `url` or `message` to share' }); return; }
       const n = ++alertSeq, run = new Map(), excluded = new Set(o.excludedActivityTypes || []);
       const finish = (completed, type) => () => { if (success) success(completed, type); };
@@ -190,13 +214,26 @@ module.exports = function createRegistry(rt, h) {
         const action = ++next;
         activities[name] = action;
         // Handed to the system (another app or the More list): reported like openURL; More shares nothing yet.
-        run.set(action, () => { sendEvent('module.called', { module: 'ShareSheet', method: name, args: items }); finish(name !== 'More', name === 'More' ? null : ACTIVITY[name])(); });
+        run.set(action, () => {
+          sendEvent('module.called', { module: 'ShareSheet', method: name, args: [] });
+          if (name !== 'More') return finish(true, ACTIVITY[name])();
+          const choices = ['Reminders'].filter(item => !excluded.has(ACTIVITY[item]));
+          actionSheets().showActionSheetWithOptions({ title: 'Apps', options: [...choices, 'Done'], cancelButtonIndex: choices.length }, index => {
+            const selected = choices[index];
+            if (selected) {
+              sendEvent('module.called', { module: 'ShareSheet', method: selected, args: [] });
+              return finish(true, ACTIVITY[selected])();
+            }
+            rt.alerts.push({ layer, run, kind: 'sheet' });
+            rt.scheduleEmit();
+          });
+        });
       }
       const copy = excluded.has(ACTIVITY.Copy) ? undefined : ++next;
-      if (copy) run.set(copy, () => { setClip(o.url || o.message); finish(true, ACTIVITY.Copy)(); });
+      if (copy) run.set(copy, () => { setClip(o.copyValue ?? o.url ?? o.message); finish(true, ACTIVITY.Copy)(); });
       const dismiss = ++next;
       run.set(dismiss, finish(false, null));
-      const layer = { kind: 'share', items, ...(o.subject != null && { subject: String(o.subject) }), ...(o.message != null && { message: String(o.message) }),
+      const layer = { kind: 'share', items, ...(o.filePreview || {}), ...(o.subject != null && { subject: String(o.subject) }), ...(o.message != null && { message: String(o.message) }),
         url: items.length === 1 && typeof o.url === 'string' && /^[a-z][a-z0-9+.-]*:/i.test(o.url), dismiss, ...(copy && { copy }), activities, ...styleOf(o),
         ...(Number.isInteger(o.anchor) && { anchor: String(o.anchor) }) };
       rt.alerts.push({ layer, run, kind: 'sheet' });
@@ -358,7 +395,7 @@ module.exports = function createRegistry(rt, h) {
       rt.alerts.push({ layer, run, kind: 'alert' });
       rt.scheduleEmit();
     } } },
-    { name: 'ShareModule', status: 'unsupported', async: true, methods: all(['share']) },
+    ...(android ? [{ name: 'ShareModule', status: 'unsupported', async: true, methods: all(['share']) }] : []),
     { name: 'PushNotificationManager', status: 'unsupported', async: true },
     { name: 'ImageStoreManager', status: 'unsupported', async: true },
     { name: 'AccessibilityManager', status: 'unsupported' },
@@ -405,7 +442,9 @@ module.exports = function createRegistry(rt, h) {
     // expo-linking (iOS): the launch URL, then the last URL received (see `link` above); Expo Router starts there.
     { name: 'ExpoLinking', package: 'expo-linking', kind: 'expo', status: android ? 'implemented' : 'simulated', events: ['onURLReceived'],
       methods: { getLinkingURL: () => (android ? null : link.latest), clearInitialURL: () => { link.latest = null; } } },
-    { name: 'ExpoWebBrowser', package: 'expo-web-browser', kind: 'expo', status: 'unsupported', methods: all(['openBrowserAsync', 'dismissBrowser', 'openAuthSessionAsync', 'dismissAuthSession', 'warmUpAsync', 'coolDownAsync', 'mayInitWithUrlAsync', 'getCustomTabsSupportingBrowsers']) },
+    { name: 'ExpoWebBrowser', package: 'expo-web-browser', kind: 'expo', status: android ? 'unsupported' : 'implemented',
+      methods: android ? all(['openBrowserAsync', 'dismissBrowser', 'openAuthSessionAsync', 'dismissAuthSession', 'warmUpAsync', 'coolDownAsync', 'mayInitWithUrlAsync', 'getCustomTabsSupportingBrowsers']) : browser.methods },
+    ...(!android ? [{ name: 'ExpoSharing', package: 'expo-sharing', kind: 'expo', status: 'implemented', methods: sharing.methods }] : []),
     // expo-image (images.js): the guest's image cache (shared with ImageLoader), image refs, placeholders, view functions.
     { name: 'ExpoImage', package: 'expo-image', kind: 'expo', status: 'implemented', constants: () => ({ ViewPrototypes: images.viewPrototypes }), events: ['imageLoaded'],
       methods: () => images.methods((event, payload) => emitOn('ExpoImage', event, payload)) },
@@ -468,7 +507,14 @@ module.exports = function createRegistry(rt, h) {
         getCalendars: () => [{ calendar: 'gregory', uses24hourClock: false, firstWeekday: 1, timeZone: process.env.TZ || 'America/Los_Angeles' }] } },
     { name: 'ExpoCrypto', package: 'expo-crypto', kind: 'expo', status: 'implemented', // ExpoCryptoAES (expo-crypto/aes) is not provided
       methods: {
-        digestStringAsync: async (alg, data, o) => hash(alg, Buffer.from(String(data), 'utf8')).digest((o && o.encoding) || 'hex'),
+        digestStringAsync: async (alg, data, o) => {
+          const bytes = Buffer.from(String(data), 'utf8');
+          const encoding = o?.encoding || 'hex';
+          if (process.platform === 'browser' && alg === 'SHA-256') {
+            return Buffer.from(await crypto.webcrypto.subtle.digest(alg, bytes)).toString(encoding);
+          }
+          return hash(alg, bytes).digest(encoding);
+        },
         digestAsync: async (alg, data) => new Uint8Array(hash(alg, ArrayBuffer.isView(data) ? Buffer.from(data.buffer, data.byteOffset, data.byteLength) : Buffer.from(data)).digest()).buffer,
         getRandomValues: (a) => { crypto.randomFillSync(a); return a; }, randomUUID: () => crypto.randomUUID() } },
     { name: 'ExpoCryptoAES', package: 'expo-crypto', kind: 'expo', status: 'unsupported', // expo-crypto/aes: the classes exist so the package imports; every call diagnoses
