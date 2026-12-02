@@ -76,7 +76,12 @@ module.exports = function createRegistry(rt, h) {
   const PORTRAIT_LOCKS = [0, 2, 3], ZERO_UUID = '00000000-0000-0000-0000-000000000000'; // OrientationLock DEFAULT, PORTRAIT, PORTRAIT_UP
 
   const notifications = !android && require('./notifications.js')(rt, h, name => instance(byName.get(name)), () => ++alertSeq * 1000, files);
+  const comm = !android && require('./comm-common.js').createContext(rt, h, files, emitOn, () => ++alertSeq * 1000, coded);
+  const communication = android ? [] : [
+    require('./mail-sms.js'), require('./contacts.js'), require('./calendar.js'), require('./speech.js'), require('./print.js'),
+  ].map((create) => create(rt, h, comm));
   const simulators = {
+    ...Object.assign({}, ...communication.map((module) => module.simulators)),
     ...notifications.simulators,
     // replay = state the supervisor re-sends to a new worker: the store already holds it (and the app may have changed it since).
     securestore: (s, replay) => { if (!replay) for (const [k, v] of Object.entries(s)) { if (v == null) { const o = store.read(); delete o[storeKey(k)]; store.write(o); } else storeSet(v, k); } },
@@ -92,6 +97,11 @@ module.exports = function createRegistry(rt, h) {
     localauth: (s) => { sim.localauth = { success: s.success !== false, error: s.error }; }, // next authenticateAsync result
     permissions: (s, replay) => {
       for (const [k, v] of Object.entries(s)) {
+        if (comm && ['contacts', 'calendar', 'calendarWriteOnly', 'reminders'].includes(k) &&
+            (['undetermined', 'denied', 'granted'].includes(v) || (k === 'contacts' && v === 'limited'))) {
+          if (!replay) comm.setPermission(k, v);
+          continue;
+        }
         const status = ['undetermined', 'denied', 'granted'].indexOf(v);
         if (status < 0) {
           log(`OneSim: simulate permissions: bad status ${JSON.stringify(v)} for ${k}`);
@@ -499,6 +509,7 @@ module.exports = function createRegistry(rt, h) {
         hasHardwareAsync: async () => true, isEnrolledAsync: async () => true, supportedAuthenticationTypesAsync: async () => [2], getEnrolledLevelAsync: async () => 3, cancelAuthenticate: noop,
         ...called('ExpoLocalAuthentication', { authenticateAsync: async () => (sim.localauth.success ? { success: true } : { success: false, error: sim.localauth.error || 'user_cancel' }) }) } },
     ...(notifications.entries || []),
+    ...communication.flatMap((module) => module.entries),
     ...asyncStorage,
     { name: 'ExpoCamera', package: 'expo-camera', kind: 'expo', status: 'unsupported', permissions: ['camera', 'microphone'],
       methods: all(['getCameraPermissionsAsync', 'requestCameraPermissionsAsync', 'getMicrophonePermissionsAsync', 'requestMicrophonePermissionsAsync', 'isAvailableAsync', 'getAvailableVideoCodecsAsync', 'scanFromURLAsync']) },
@@ -561,6 +572,7 @@ module.exports = function createRegistry(rt, h) {
     })),
     images,
     notificationGesture: notifications.gesture,
+    panelInput: comm.input,
     notificationInput: notifications.input,
     // Host `open_url`: the system opens `url` in the app.
     openURL(url) { if (!android) receiveURL(String(url)); else log('OneSim: open_url is iOS-only for React Native'); },

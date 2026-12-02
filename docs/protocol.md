@@ -676,6 +676,17 @@ one request from stdin (guest tests without a host).
   `{png, width, height, scale}` (expo-font `renderToImageAsync`): the string at its size in points, `family` a family name
   among the loaded `fonts`, else the system font; `lineHeight` fixes each line's height.
 
+- `print.pdf` takes `{html, pageSize:{width,height}, printableRect:{x,y,width,height}, useMarkupFormatter?:boolean}`.
+  Geometry uses points. The response contains `{base64, numberOfPages}`. The guest writes the decoded
+  PDF to its session cache and includes base64 in the Expo result when requested.
+
+### Communication modules on iOS (issue #56)
+
+Mail and SMS collect user edits in guest-owned sheets. A simulated Send emits `module.called` with the
+native module, method and final arguments. The guest resolves the same status object as the pinned
+wrapper. Contact and calendar permission decisions and synthetic records live in the session data
+directory across reloads. Their forms, pickers and print options also use guest-owned sheets.
+
 ### expo-image (issue #50)
 
 - A `source` (and `placeholder`) may be an image ref's shared-object id (`Image.loadAsync`, `readFromCacheAsync`), a

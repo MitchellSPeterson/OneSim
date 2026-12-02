@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "Correspondence",
+    "slug": "expo-communication",
+    "plugins": [
+      "expo-calendar",
+      "expo-contacts"
+    ],
+    "ios": {
+      "bundleIdentifier": "org.onesim.correspondence"
+    },
+    "userInterfaceStyle": "automatic"
+  }
+}

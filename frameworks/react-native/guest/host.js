@@ -646,7 +646,7 @@ class Runtime {
       case 'blur': this.blur(m.tag); break;
       case 'keyboard': this.keyboard(m.height); break;
       case 'text_input': { // `version` is ignored: the guest owns the text
-        if (this.registry?.notificationInput?.(m.field, m.text)) break;
+        if (this.registry?.panelInput?.(m.field, m.text) || this.registry?.notificationInput?.(m.field, m.text)) break;
         const n = this.nodes.get(m.field);
         if (n && expoUI.isField(n.viewName)) {
           const max = n.props.maxLength;

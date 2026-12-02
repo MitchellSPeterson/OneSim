@@ -193,6 +193,18 @@ reconnects calls `events.subscribe` with the last `seq` it saw.
 - Guest → host `{"type":"event","name":"navigation.changed"|"module.unsupported"|"module.called",...,"detail":{...}}` (existing event line).
 - Host → guest `{"type":"simulate","module":"...","state":{...}}`.
 
+### Expo communication simulation on iOS
+
+| Module | Example state | Effect |
+|---|---|---|
+| `mail` | `{"available":true,"clients":["message://","ms-outlook://"]}` | Enable the draft editor and set installed client schemes. The default matches simulator availability. Client queries also respect the app's declared schemes. |
+| `sms` | `{"available":true}` | Enable the text message editor. Both composers emit a local `module.called` event when the user chooses Send. Set `result:"failed"` on either service to reject Send or `result:null` to restore success. |
+| `permissions` | `{"contacts":"limited","calendar":"granted"}` | Set `contacts`, `calendar`, `calendarWriteOnly` or `reminders` to `granted`, `denied` or `undetermined`. Contacts additionally accepts `limited`. Calendar access uses the app's Info.plist or config plugin. |
+| `contacts` | `{"add":[{"id":"atlas","givenName":"Atlas"}],"allowed":["atlas"]}` | Change the session address book. Other operations are `update`, `remove` and `reset:true`. Limited access exposes allowed contacts. |
+| `calendar` | `{"add":[{"id":"external-visit","title":"Visit","startDate":"2030-01-02T12:00:00.000Z","endDate":"2030-01-02T13:00:00.000Z","attendees":[{"name":"Example","isCurrentUser":true,"status":"pending"}]}]}` | Apply an atomic batch to the local event store. Use `update` with event record patches, `remove` with event IDs, or `reset:true` to clear events before applying the batch. Add events to the default calendar or supply an existing `calendarId`. Imported IDs are scoped to events. IDs of the form `event-123` are reserved for guest-created events. |
+| `speech` | `{"instant":true}` | Drain the utterance queue with accelerated timing. Supply `voices` to replace the available voice records. |
+| `print` | `{"printers":[{"name":"Office","url":"ipp://office"}],"result":"completed"}` | Configure the simulated printers and job result. Other results are `cancelled`, `failed` and `null` for interactive selection. |
+
 ### Expo notification and task simulation on iOS
 
 Pass these module names and state objects to `modules.simulate`. Each action runs once, including across a guest reload.

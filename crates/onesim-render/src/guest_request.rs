@@ -6,6 +6,8 @@ use crate::scene::{Color, Node, Rect, Scene, TextRun};
 use crate::text::{FontSpec, Fonts, TextAlign};
 use serde_json::{json, Value};
 use tiny_skia::Pixmap;
+#[path = "print.rs"]
+mod print;
 
 /// Answer `method` with `params`; `Err` is the message the guest rejects with.
 pub fn handle(fonts: &mut Fonts, method: &str, params: &Value) -> Result<Value, String> {
@@ -25,6 +27,7 @@ pub fn handle(fonts: &mut Fonts, method: &str, params: &Value) -> Result<Value, 
             Ok(json!(base64(&thumbhash(&pm))))
         }
         "text.render" => render_text(fonts, params),
+        "print.pdf" => print::render(fonts, params),
         "image.decode_hash" => {
             let uri = params.get("uri").and_then(Value::as_str).ok_or("no hash uri")?;
             let pm = decode_hash(uri, params).ok_or_else(|| format!("Unable to generate an image from the given hash {uri:?}"))?;
