@@ -522,6 +522,24 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot category --click Category --wait 300
     }
     rr_group examples/expo-notifications notifications rr_states_notifications rn-notifications-ios
+    rr_states_playback() {
+      playback_shot() {
+        local state=$1; shift
+        python3 frameworks/react-native/guest/capture-playback.py "http://localhost:$pt" "$ios" "$dev" \
+          "$o/onesim/$state.png" "$@" || rc=1
+      }
+      playback_shot audio-loaded Audio contain light initial
+      playback_shot audio-seeked Audio contain light seek
+      playback_shot video-first-frame Video contain light initial
+      playback_shot video-seek-2s Video contain light seek
+      playback_shot video-cover Video cover light initial
+      playback_shot video-fill Video fill light initial
+      playback_shot video-dark Video contain dark initial
+      for state in audio-loaded audio-seeked video-first-frame video-seek-2s video-cover video-fill video-dark; do
+        if ! [[ -s "$o/onesim/$state.png" && -s "$fx/$fixtures/$state.png" ]]; then echo "missing playback state $state"; rc=1; fi
+      done
+    }
+    rr_group examples/expo-playback playback rr_states_playback rn-playback-ios
     rr_group examples/expo-apis apis rr_states_apis rn-apis-ios
     rr_group examples/expo-default tabs rr_states_tabs
     rr_group examples/expo-router-stack stack rr_states_stack
