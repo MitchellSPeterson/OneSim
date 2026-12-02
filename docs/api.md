@@ -194,3 +194,20 @@ reconnects calls `events.subscribe` with the last `seq` it saw.
 - Guest → host `{"type":"modules","modules":[...]}` once after boot (same shape as `modules.list`).
 - Guest → host `{"type":"event","name":"navigation.changed"|"module.unsupported"|"module.called",...,"detail":{...}}` (existing event line).
 - Host → guest `{"type":"simulate","module":"...","state":{...}}`.
+
+### Expo notification and task simulation on iOS
+
+Pass these module names and state objects to `modules.simulate`. Each action runs once, including across a guest reload.
+
+| Module | State | Effect |
+|---|---|---|
+| `permissions` | `{"notifications":"granted"}` | Set the general permission. Also accepts `denied` and `undetermined`. |
+| `notifications` | `{"authorization":"provisional","settings":{"allowsPreviews":2}}` | Set authorization and individual iOS notification settings. Other authorization values are `notDetermined`, `denied`, `authorized` and `ephemeral`. |
+| `notifications` | `{"fire":"next"}` | Deliver the earliest pending notification immediately. An identifier selects that request instead. |
+| `notifications` | `{"respond":{"id":"edition","action":"reply","userText":"Thanks"}}` | Respond to a presented notification. Omit the action for a normal tap. Set `launch:true` inside `respond` to start a fresh guest with that response. |
+| `notifications` | `{"dismiss":"edition"}` | Remove the banner and delivered record. |
+| `notifications` | `{"push":{"aps":{"content-available":1},"body":{"edition":1}},"launch":"background"}` | Inject an APNs-shaped payload. A background launch starts a fresh worker for registered notification tasks. Omit `launch` to use the current app state. |
+| `backgroundtask` | `{"run":"now","launch":"background"}` | Execute registered processing tasks in a fresh background worker. Use `run:"due"` to honor the requested interval. Omit `launch` to use the current worker. |
+| `backgroundtask` | `{"expire":true}` or `{"status":"restricted"}` | Expire an active worker or simulate the restricted iOS Simulator. The default simulated device is available. |
+
+`task.finished` reports the event ID, task name and result (`newData`, `noData` or `failed`). A simulated notification sound produces `notification.presented` with its identifier and sound type.

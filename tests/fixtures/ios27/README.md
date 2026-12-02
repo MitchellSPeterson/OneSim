@@ -14,8 +14,11 @@ lists only what differs. `scripts/compare-ios.sh` renders every state with `--io
 | `swiftui-effects-ios` | `examples/swiftui-effects` | Light and dark effects screen |
 | `swiftui-type-ios` | `examples/swiftui-type` | the 2 states of `../swiftui-type-ios` |
 | `swiftui-animation-ios` | `examples/swiftui-animation` | the 3 states of `../swiftui-animation-ios` |
+| `swiftui-control-styling-ios` | `examples/swiftui-control-styling` | 4 states: label styles and symbols, control sizes and border shapes, redaction, preferred color scheme (see `../swiftui-control-styling-ios`) |
 | `swiftui-popovers-ios` | `examples/swiftui-popovers` | 11 states: popover as sheet and bubble, styled sheet, context menus, share sheet, PasteButton (see its README) |
 | `swiftui-forms-ios` | `examples/swiftui-forms` | 22 states: list and form styles, containers, edit mode, swipes (see its README) |
+| `swiftui-list-rows-ios` | `examples/swiftui-list-rows` | 7 states: list row and section modifiers (see its README) |
+| `swiftui-safe-area-ios` | `examples/swiftui-safe-area` | 6 states: safe area, insets, padding, layout modifiers, coordinate spaces (see `../swiftui-safe-area-ios`) |
 | `rn-showcase-ios` | `examples/expo-showcase` in Expo Go 58.0.7 | the 18 states of `../rn-showcase-ios` |
 | `rn-apis-ios` | `examples/expo-apis` in Expo Go 58.0.7 | the 13 states of `../rn-apis-ios` (LayoutAnimation, ActionSheetIOS and share sheet, GIF / WebP, expo-font) |
 | `rn-media-ios` | `examples/expo-media` in Expo Go 58.0.7 | media and files screen in light and dark, favorite-video query result |

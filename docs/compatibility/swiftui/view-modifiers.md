@@ -45,13 +45,13 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.alert` | 13 | 🟠 | [#154](https://github.com/MitchellSPeterson/OneSim/issues/154) | No text fields, `Text` titles or `dialogSeverity` |
 | `.alignmentGuide` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `.allowedDynamicRange` | 17 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Parsed. Drawing stays standard range |
-| `.allowsHitTesting` | 13 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
+| `.allowsHitTesting` | 13 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | The subtree takes no touches, scrolls or gestures; they reach what lies under it |
 | `.allowsTightening` | 13 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Pulls tracking by up to 5% of the point size before scaling |
 | `.allowsWindowActivationEvents` | 18 | ⬜ |  |  |
 | `.anchorPreference` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `.animation` | 13 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `.arrangementViewStyle` | 13 | ⬜ |  |  |
-| `.aspectRatio` | 13 | 🟠 | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | Applies to images only |
+| `.aspectRatio` | 13 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | Any view; both overloads. A resizable image without a ratio keeps its own |
 | `.assistiveAccessNavigationIcon` | 26 | ⬜ |  |  |
 | `.asyncImageURLSession` | 13 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | The session is used for HTTP. The transaction is ignored |
 | `.attributedTextFormattingDefinition` | 26 | ⬜ |  |  |
@@ -67,9 +67,9 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.blendMode` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Composites an isolated source layer with the backdrop. Per-element blending of compound views can differ. |
 | `.blur` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Transparent and opaque box approximations to the Gaussian blur. |
 | `.bold` | 16 | ✅ |  |  |
-| `.border` | 13 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
+| `.border` | 13 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | Any `ShapeStyle`, drawn inside the frame |
 | `.brightness` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Applies to the isolated layer in device color space. |
-| `.buttonBorderShape` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.buttonBorderShape` | 15 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Automatic (capsule), capsule, rounded rectangle (size-dependent radius or `radius:`) and circle on bordered, bordered-prominent and glass buttons |
 | `.buttonRepeatBehavior` | 17 | ⬜ |  |  |
 | `.buttonSizing` | 26 | ⬜ |  |  |
 | `.buttonStyle` | 13 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
@@ -87,26 +87,26 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.containerShape` | 15 | 🟠 | [#36](https://github.com/MitchellSPeterson/OneSim/issues/36) | Built-in `InsettableShape` / `RoundedRectangularShape` containers only; custom or transformed container shapes fall back to `Rectangle` |
 | `.containerValue` | 18 | ⬜ |  |  |
 | `.contentMargins` | 13 | 🟠 | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) | Length and edges on `ScrollView` only. Placement does not change the insets. No-op elsewhere |
-| `.contentShape` | 13 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
+| `.contentShape` | 13 | 🟠 | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | `.interaction` shapes are the hit region (exact for rounded rects, ellipses and paths, nonzero or even-odd). Other `ContentShapeKinds` (context-menu and drag previews, hover, focus, accessibility) change nothing. Without a content shape, a one-tap `onTapGesture` and a plain `Button` still take taps in their gaps (iOS: only on content; gesture views match iOS) |
 | `.contentToolbar` | 18.4 | ⬜ |  |  |
 | `.contentTransition` | 16 | 🟠 | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) | `identity`, `interpolate`, `opacity`, `numericText`, `symbolEffect`; no per-glyph morphing |
 | `.contextMenu` | 13 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) | Long press lifts the view (or shows `preview:`) over a dimmed screen with the menu under it; buttons (icon, disabled, destructive), toggles, pickers, dividers and sections. `forSelectionType:` gives each `ForEach` row its menu for `[id]` and runs `primaryAction` on a tap. No lift animation |
 | `.contrast` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Contrast around mid-gray in device color space. |
 | `.controlGroupStyle` | 15 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
-| `.controlSize` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
-| `.coordinateSpace` | 13 | ⬜ |  |  |
+| `.controlSize` | 15 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Bordered, bordered-prominent and glass buttons at every size (mini and small share a size, as do large and extraLarge, as on iPhone). Other controls (`ProgressView`, `Slider`, `Toggle`, segmented `Picker`) keep their regular size |
+| `.coordinateSpace` | 13 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | Both overloads. Not in the web build (named spaces are the screen there) |
 | `.copyable` | 27 | ⬜ | [#152](https://github.com/MitchellSPeterson/OneSim/issues/152) |  |
 | `.cornerRadius` | 13 | ✅ |  | Deprecated |
 | `.cuttable` | 27 | ⬜ | [#152](https://github.com/MitchellSPeterson/OneSim/issues/152) |  |
 | `.datePickerStyle` | 13 | 🟠 | [#40](https://github.com/MitchellSPeterson/OneSim/issues/40) | Supports built-in and custom styles. Native wheel momentum is incomplete. |
 | `.defaultAdaptableTabBarPlacement` | 18 | ⬜ |  |  |
 | `.defaultAppStorage` | 14 | ✅ | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) |  |
-| `.defaultFocus` | 17 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `.defaultFocus` | 17 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Applies a matching binding on appearance. User-initiated priority is used when Tab enters a region of stand-alone targets. The native focus engine’s automatic relocation is unavailable. |
 | `.defaultHoverEffect` | 17 | ⬜ |  |  |
 | `.defaultScrollAnchor` | 17 | ⬜ | [#144](https://github.com/MitchellSPeterson/OneSim/issues/144) |  |
 | `.defaultTabBarPlacement` | 13 | ⬜ |  |  |
 | `.defersSystemGestures` | 16 | ⬜ |  |  |
-| `.deleteDisabled` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
+| `.deleteDisabled` | 13 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Removes the row's swipe-to-delete and edit-mode delete control; the innermost modifier wins |
 | `.dialogIcon` | 17 | ⬜ | [#154](https://github.com/MitchellSPeterson/OneSim/issues/154) |  |
 | `.dialogSuppressionToggle` | 17 | ⬜ | [#154](https://github.com/MitchellSPeterson/OneSim/issues/154) |  |
 | `.disableAutocorrection` | 13 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Deprecated. Same behavior as `.autocorrectionDisabled`. |
@@ -125,7 +125,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.dropConfiguration` | 27 | ⬜ |  |  |
 | `.dropDestination` | 16 | ⬜ | [#152](https://github.com/MitchellSPeterson/OneSim/issues/152) |  |
 | `.dynamicTypeSize` | 15 | ⬜ |  |  |
-| `.edgesIgnoringSafeArea` | 13 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | Deprecated |
+| `.edgesIgnoringSafeArea` | 13 | 🟠 | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | Deprecated. Same gaps as `.ignoresSafeArea` |
 | `.environment` | 13 | 🟠 | [#47](https://github.com/MitchellSPeterson/OneSim/issues/47) | Built-in values change what views read; of those only `isEnabled` changes drawing (`colorScheme`, `dynamicTypeSize` overrides do not restyle) |
 | `.environmentObject` | 13 | ✅ |  |  |
 | `.equatable` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
@@ -142,15 +142,15 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.fileMover` | 14 | ⬜ | [#152](https://github.com/MitchellSPeterson/OneSim/issues/152) |  |
 | `.findDisabled` | 16 | ⬜ |  |  |
 | `.findNavigator` | 16 | ⬜ |  |  |
-| `.fixedSize` | 13 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
+| `.fixedSize` | 13 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
 | `.flipsForRightToLeftLayoutDirection` | 13 | ⬜ |  |  |
-| `.focusable` | 17 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
-| `.focused` | 15 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Tracks user and programmatic focus for text controls. Other focusable views are a gap. |
-| `.focusedObject` | 16 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
-| `.focusedSceneObject` | 16 | ⬜ |  |  |
-| `.focusedSceneValue` | 15 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
-| `.focusedValue` | 14 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
-| `.focusEffectDisabled` | 17 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `.focusable` | 17 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Click and Tab focus, Shift-Tab, focus-change callbacks and FocusState bindings. Activation and edit modes share traversal. Native directional and text-field traversal and focus rings are unavailable. |
+| `.focused` | 15 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Tracks user and programmatic focus for text controls and explicit focusable views. Native directional traversal is unavailable. |
+| `.focusedObject` | 16 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | ObservableObject publication and projected bindings. Uses the guest’s active view tree. |
+| `.focusedSceneObject` | 16 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Publishes an ObservableObject to the active guest scene. Multi-window scene arbitration is unavailable. |
+| `.focusedSceneValue` | 15 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Key paths, optional values and Observable objects in the active scene. Multi-window scene arbitration is unavailable. |
+| `.focusedValue` | 14 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Key paths, optional values and Observable objects in the active tree. Full native scene and focus-scope arbitration is unavailable. |
+| `.focusEffectDisabled` | 17 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Scopes isFocusEffectEnabled. The renderer does not draw native focus effects. |
 | `.font` | 13 | ✅ |  | `Font` text styles and `.system(size:weight:)` |
 | `.fontDesign` | 16.1 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Serif, rounded, and monospaced use the installed family. A missing family falls back |
 | `.fontWeight` | 16 | ✅ |  |  |
@@ -175,15 +175,15 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.groupBoxStyle` | 14 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
 | `.handGestureShortcut` | 18 | ⬜ |  |  |
 | `.handlesExternalEvents` | 14 | ⬜ |  |  |
-| `.headerProminence` | 15 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
-| `.help` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
-| `.hidden` | 13 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
+| `.headerProminence` | 15 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | `.increased` draws section headers in bold primary title 3 text |
+| `.help` | 14 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | The text becomes the accessibility hint; iPhone shows no tooltip |
+| `.hidden` | 13 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
 | `.highPriorityGesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Competing multi-taps use a fixed 350 ms interval |
-| `.hoverEffect` | 13.4 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
-| `.hoverEffectDisabled` | 17 | ⬜ |  |  |
+| `.hoverEffect` | 13.4 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Built-in styles are accepted. Native pointer shapes, lift/highlight animation and custom hover effects are unavailable. |
+| `.hoverEffectDisabled` | 17 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Scopes isHoverEffectEnabled. Native hover rendering is unavailable. |
 | `.hueRotation` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Uses a device-space color matrix. |
 | `.id` | 13 | 🟠 | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) | Names the view for `scrollTo`. Does not reset `@State` |
-| `.ignoresSafeArea` | 13 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
+| `.ignoresSafeArea` | 13 | 🟠 | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | Screen, keyboard, navigation bar, `.safeAreaInset` and `.safeAreaPadding` insets. Sheets, popovers and tab bars add no insets to ignore |
 | `.imageScale` | 13 | ✅ |  |  |
 | `.indexViewStyle` | 14 | 🟠 | [#44](https://github.com/MitchellSPeterson/OneSim/issues/44) | Built-in page style. Interactive background is unsupported. |
 | `.inspector` | 17 | ⬜ | [#151](https://github.com/MitchellSPeterson/OneSim/issues/151) |  |
@@ -194,33 +194,33 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.italic` | 16 | ✅ | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) |  |
 | `.itemProvider` | 13 | ⬜ | [#152](https://github.com/MitchellSPeterson/OneSim/issues/152) |  |
 | `.kerning` | 16 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Added to tracking in points |
-| `.keyboardShortcut` | 14 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `.keyboardShortcut` | 14 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | View shortcuts activate actionable controls on physical or injected key presses. Native localization, menu and scene shortcuts, and browser delivery are unavailable. |
 | `.keyboardType` | 13 | 🟠 | [#41](https://github.com/MitchellSPeterson/OneSim/issues/41) | Number, ASCII number, decimal and phone pads. Pad chrome and alternate keys approximate iOS. Other types use the default keyboard. |
 | `.keyframeAnimator` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `.labeledContentStyle` | 16 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
 | `.labelIconToTitleSpacing` | 26 | ⬜ |  |  |
 | `.labelReservedIconWidth` | 26 | ⬜ |  |  |
 | `.labelsHidden` | 13 | 🟠 | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) | Pickers and toggles |
-| `.labelStyle` | 14 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
-| `.labelsVisibility` | 18 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.labelStyle` | 14 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | `automatic`, `titleAndIcon`, `iconOnly`, `titleOnly` and custom styles (`makeBody`, `Label(configuration)`); toolbar buttons honour `titleOnly` and `titleAndIcon` |
+| `.labelsVisibility` | 18 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Hides or shows control labels like `labelsHidden()`; the innermost visibility wins |
 | `.layerEffect` | 17 | ⬜ | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) |  |
 | `.layoutDirectionBehavior` | 17 | ⬜ |  |  |
 | `.layoutPriority` | 13 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
 | `.layoutValue` | 16 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
 | `.lineHeight` | 26 | ⬜ |  |  |
 | `.lineLimit` | 13 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | `max` truncates. `min` reserves line height. `nil` clears the limit |
-| `.lineSpacing` | 13 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Adds spacing between text lines. The renderer keeps line pitch positive for extreme negative spacing. |
+| `.lineSpacing` | 13 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Adds spacing between text lines. Negative spacing removes only the leading, as on device |
 | `.listItemTint` | 14 | ⬜ |  |  |
-| `.listRowBackground` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
-| `.listRowInsets` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
-| `.listRowSeparator` | 15 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
-| `.listRowSeparatorTint` | 15 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
-| `.listRowSpacing` | 15 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
+| `.listRowBackground` | 13 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Replaces the cell fill across the whole row; clipped by the card's corners |
+| `.listRowInsets` | 13 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | `EdgeInsets?` and the iOS 26 `(_ edges:, _ length:)` overload; `nil` restores the style's insets |
+| `.listRowSeparator` | 15 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Per edge; the line between two rows takes the upper row's bottom, else the lower row's top |
+| `.listRowSeparatorTint` | 15 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Per edge, resolved like `.listRowSeparator`; section edge lines keep the default color, as on iOS |
+| `.listRowSpacing` | 15 | 🟠 | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Measured in inset-grouped lists (each row its own card). Plain, inset and grouped styles only add the gap |
 | `.listSectionIndexVisibility` | 26 | ⬜ |  |  |
 | `.listSectionMargins` | 26 | ⬜ |  |  |
-| `.listSectionSeparator` | 15 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
+| `.listSectionSeparator` | 15 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Top and bottom of the section; a first row's top or last row's bottom `.listRowSeparator` wins |
 | `.listSectionSeparatorTint` | 15 | ⬜ |  |  |
-| `.listSectionSpacing` | 17 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
+| `.listSectionSpacing` | 17 | 🟠 | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | `.compact`, custom and the list default: the larger neighbour wins. An explicit `.default` beside a custom or compact section is approximated (iOS gives in-between gaps) |
 | `.listStyle` | 13 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
 | `.luminanceToAlpha` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Converts device-space luminance to alpha. |
 | `.mask` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Both view and builder overloads, alignment and nested alpha masks. Hit testing uses the original layout. |
@@ -228,14 +228,14 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.matchedTransitionSource` | 18 | ⬜ | [#151](https://github.com/MitchellSPeterson/OneSim/issues/151) |  |
 | `.materialActiveAppearance` | 18 | ⬜ |  |  |
 | `.menuActionDismissBehavior` | 16.4 | ⬜ |  |  |
-| `.menuIndicator` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.menuIndicator` | 15 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | `hidden` drops a menu `Picker`'s chevrons. `Menu` draws no indicator on iPhone either way |
 | `.menuOrder` | 16 | ⬜ |  |  |
 | `.menuStyle` | 14 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
 | `.minimumScaleFactor` | 13 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Scales down to the factor before truncation |
 | `.modifier` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `.monospaced` | 16 | ✅ | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) |  |
 | `.monospacedDigit` | 15 | ✅ | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | OpenType `tnum` |
-| `.moveDisabled` | 13 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
+| `.moveDisabled` | 13 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | Removes the row's reorder handle in edit mode; other rows still move past it |
 | `.multilineTextAlignment` | 13 | ✅ |  |  |
 | `.navigationBarBackButtonHidden` | 13 | ⬜ | [#151](https://github.com/MitchellSPeterson/OneSim/issues/151) |  |
 | `.navigationBarHidden` | 13 | ⬜ | [#151](https://github.com/MitchellSPeterson/OneSim/issues/151) | Deprecated |
@@ -255,7 +255,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.onAppear` | 13 | ✅ |  |  |
 | `.onChange` | 13 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | All three overloads. Each modifier forgets its last value when the view leaves the tree. |
 | `.onContinueUserActivity` | 14 | 🟠 | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Darwin guest receives matching activities through `app.continueUserActivity` with JSON user info. OS Handoff, startup restoration and continuation streams need an OS activity provider. |
-| `.onContinuousHover` | 16 | ⬜ |  |  |
+| `.onContinuousHover` | 16 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Native window or pointer RPC with local and global positions and an ended callback. Named spaces fall back to global. Browser delivery is unavailable. |
 | `.onDisappear` | 13 | ✅ |  |  |
 | `.onDrag` | 13.4 | ⬜ | [#152](https://github.com/MitchellSPeterson/OneSim/issues/152) |  |
 | `.onDragSessionUpdated` | 27 | ⬜ |  |  |
@@ -263,13 +263,13 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.onDropSessionUpdated` | 27 | ⬜ |  |  |
 | `.onGeometryChange` | 16 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
 | `.onHingeChange` | 13 | ⬜ |  |  |
-| `.onHover` | 13.4 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `.onHover` | 13.4 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Native window or pointer RPC enter and exit. Browser delivery and native pointer-capture tracking are unavailable. |
 | `.onInteractiveResizeChange` | 26 | ⬜ |  |  |
-| `.onKeyPress` | 17 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `.onKeyPress` | 17 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Focused-view callbacks filter keys, character sets and phases. Ignored presses fall through to other handlers or text editing. Browser delivery and some native key metadata, including caps lock and function in the window, are unavailable. |
 | `.onLongPressGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
 | `.onOpenURL` | 14 | 🟠 | [#49](https://github.com/MitchellSPeterson/OneSim/issues/49) | Every handler in the window runs, in view order; not on the web build (no Foundation `URL`) |
-| `.onPencilDoubleTap` | 17.5 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
-| `.onPencilSqueeze` | 17.5 | ⬜ | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) |  |
+| `.onPencilDoubleTap` | 17.5 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Synthetic Pencil RPC supports the gesture with or without a hover pose. Hardware events and system preferences are unavailable. |
+| `.onPencilSqueeze` | 17.5 | 🟠 | [#150](https://github.com/MitchellSPeterson/OneSim/issues/150) | Synthetic Pencil RPC supports active, ended and failed with optional hover pose. Hardware events and system preferences are unavailable. |
 | `.onPreferenceChange` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
 | `.onReceive` | 13 | 🟠 | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Uses Apple Combine and delivers on the guest's main thread. Reference and Equatable publishers resubscribe when they change. Replacing an opaque publisher with another of the same type requires a new structural view identity, such as a different keyed `ForEach` element. |
 | `.onScrollGeometryChange` | 18 | ⬜ | [#144](https://github.com/MitchellSPeterson/OneSim/issues/144) |  |
@@ -289,9 +289,9 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.phaseAnimator` | 17 | ✅ | [#46](https://github.com/MitchellSPeterson/OneSim/issues/46) |  |
 | `.pickerStyle` | 13 | 🟠 | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) | No `.tabs` |
 | `.popover` | 13 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) | A sheet on iPhone unless the content sets `presentationCompactAdaptation`; then a glass bubble with an arrow at the attachment anchor (`.rect`, `.point`) on the `arrowEdge` side. `isPresented:` and `item:`. Settled states only |
-| `.position` | 13 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
+| `.position` | 13 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
 | `.preference` | 13 | ⬜ | [#139](https://github.com/MitchellSPeterson/OneSim/issues/139) |  |
-| `.preferredColorScheme` | 13 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.preferredColorScheme` | 13 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | The first preference in the tree sets `\.colorScheme` and the whole window's appearance, status bar included. iOS scopes it to the nearest presentation; OneSim applies it to the window even from inside a sheet |
 | `.presentationBackground` | 16.4 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) | `ShapeStyle` and view forms; sheets and popover bubbles |
 | `.presentationBackgroundInteraction` | 16.4 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) | `.enabled` / `.enabled(upThrough:)` drop the dim and keep the screen below live at those detents |
 | `.presentationCompactAdaptation` | 16.4 | ✅ | [#45](https://github.com/MitchellSPeterson/OneSim/issues/45) | `.popover`, `.none`, `.sheet`, `.fullScreenCover`; the two-argument form applies `horizontal` (iPhone portrait) |
@@ -306,10 +306,10 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.previewDisplayName` | 13 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
 | `.previewInterfaceOrientation` | 15 | ⬜ |  |  |
 | `.previewLayout` | 13 | ⬜ | [#155](https://github.com/MitchellSPeterson/OneSim/issues/155) |  |
-| `.privacySensitive` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.privacySensitive` | 15 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Redacted under `.redacted(reason: .privacy)`, as an inset placeholder bar |
 | `.progressViewStyle` | 14 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
 | `.projectionEffect` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Projects the layer with a 3 × 3 matrix. Sampling is nearest neighbor and hit testing uses layout coordinates. |
-| `.redacted` | 14 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Updates environment only; does not affect rendering. |
+| `.redacted` | 14 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | `.placeholder` draws text lines as bars and symbols as blocks (iOS 27.2 metrics). `.privacy` only redacts privacy-sensitive views. `.invalidated` changes the environment only. Controls keep their chrome; bitmaps and shapes draw normally |
 | `.refreshable` | 15 | ✅ | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Native guest. Vertical scrolling containers pull to refresh. Custom views can call `\.refresh`. |
 | `.renameAction` | 16 | ⬜ |  |  |
 | `.reorderContainer` | 27 | ⬜ |  |  |
@@ -317,8 +317,8 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.rotation3DEffect` | 13 | ⬜ | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) |  |
 | `.rotationEffect` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Anchored 2D rotation. Hit testing and transform animation are gaps. |
 | `.safeAreaBar` | 26 | ⬜ |  |  |
-| `.safeAreaInset` | 15 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
-| `.safeAreaPadding` | 17 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
+| `.safeAreaInset` | 15 | 🟠 | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | All four edges. A scroller keeps its frame and insets its content. A `List` ignores leading and trailing insets |
+| `.safeAreaPadding` | 17 | 🟠 | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | A `List` takes only the top and bottom lengths |
 | `.saturation` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Device-space luminance interpolation and oversaturation. |
 | `.scaledToFill` | 13 | ✅ |  |  |
 | `.scaledToFit` | 13 | ✅ |  |  |
@@ -348,10 +348,10 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.searchSelection` | 26 | ⬜ |  |  |
 | `.searchSuggestions` | 16 | ⬜ | [#151](https://github.com/MitchellSPeterson/OneSim/issues/151) |  |
 | `.searchToolbarBehavior` | 26 | ⬜ |  |  |
-| `.sectionActions` | 18 | ⬜ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) |  |
+| `.sectionActions` | 18 | ✅ | [#143](https://github.com/MitchellSPeterson/OneSim/issues/143) | The content is drawn as more rows at the end of the section, as on iPhone; nothing while a section is collapsed |
 | `.sectionIndexLabel` | 26 | ⬜ |  |  |
 | `.selectionDisabled` | 17 | ⬜ |  |  |
-| `.sensoryFeedback` | 17 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.sensoryFeedback` | 17 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | All four overloads. iPhone plays haptics; OneSim reports each one as a `module.called` event (`SensoryFeedback.perform`) |
 | `.shadow` | 13 | ✅ |  |  |
 | `.sheet` | 13 | ✅ |  | Settled states only (no animation) |
 | `.simultaneousGesture` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
@@ -372,11 +372,11 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.swipeActions` | 15 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) | Icons show only as a `Label`'s symbol beside its title. |
 | `.swipeActionsContainer` | 27 | ⬜ |  |  |
 | `.symbolColorRenderingMode` | 26 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Gradient is an AppKit bitmap. The Phosphor fallback stays a mask |
-| `.symbolEffect` | 17 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.symbolEffect` | 17 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Every effect and option is accepted. Symbols draw at rest: active `.scale.up`/`.down` hold their scale and active `.disappear` hides the symbol. Bounce, pulse, variable color, wiggle, rotate, breathe, replace and draw are not animated |
 | `.symbolEffectsRemoved` | 17 | ⬜ |  |  |
 | `.symbolRenderingMode` | 15 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Palette is the foreground at full, 0.6, and 0.3 alpha. The fallback stays a mask |
 | `.symbolVariableValueMode` | 26 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | No variable value is sent |
-| `.symbolVariant` | 15 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Updates environment only; does not affect rendering. |
+| `.symbolVariant` | 15 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Adds to the inherited variants; names gain `.slash`, the enclosure and `.fill`, falling back when a variant does not exist |
 | `.tabBarMinimizeBehavior` | 26 | ⬜ | [#151](https://github.com/MitchellSPeterson/OneSim/issues/151) |  |
 | `.tabItem` | 13 | ✅ |  | Deprecated |
 | `.tableColumnHeaders` | 17 | ⬜ |  |  |
@@ -399,7 +399,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.textInputFormattingControlVisibility` | 26 | ⬜ |  |  |
 | `.textRenderer` | 18 | ⬜ |  |  |
 | `.textScale` | 17 | 🟠 | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Secondary glyphs are 0.86 of the size. The line box stays the body's |
-| `.textSelection` | 15 | ⬜ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) |  |
+| `.textSelection` | 15 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | `.enabled` adds a long-press context menu with Copy, which copies the whole region's text. iOS shows the edit menu over highlighted text; partial selection, Share and Look Up are missing, and a `.disabled` region inside an enabled one is still copied |
 | `.textSelectionAffinity` | 18 | ⬜ |  |  |
 | `.tint` | 15 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Tint style resolves within the subtree. Native-style controls do not all inherit it. |
 | `.toggleStyle` | 13 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
@@ -429,11 +429,11 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.typeSelectEquivalent` | 16 | ⬜ |  |  |
 | `.typesettingLanguage` | 17 | ⬜ | [#147](https://github.com/MitchellSPeterson/OneSim/issues/147) |  |
 | `.underline` | 16 | ✅ | [#38](https://github.com/MitchellSPeterson/OneSim/issues/38) | Pattern and color |
-| `.unredacted` | 14 | 🟠 | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Clears environment reasons; does not affect rendering. |
+| `.unredacted` | 14 | ✅ | [#146](https://github.com/MitchellSPeterson/OneSim/issues/146) | Clears the redaction reasons and draws normally |
 | `.userActivity` | 14 | 🟠 | [#142](https://github.com/MitchellSPeterson/OneSim/issues/142) | Both activation overloads report session-local activity changes on Darwin. JSON-compatible user info is forwarded. OS Handoff and indexing need an OS activity provider. |
 | `.visualEffect` | 17 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Geometry-dependent affine and color effects. Scroll coordinate spaces, safe-area accuracy and additional native effects are gaps. |
 | `.windowToolbarFullScreenVisibility` | 18 | ⬜ |  |  |
 | `.writingDirection` | 26 | ⬜ |  |  |
 | `.writingToolsAffordanceVisibility` | 13 | ⬜ |  |  |
 | `.writingToolsBehavior` | 18 | ⬜ |  |  |
-| `.zIndex` | 13 | ⬜ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
+| `.zIndex` | 13 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) | Paint and hit order among siblings |

@@ -244,7 +244,7 @@ impl Ctx<'_> {
     /// across container boundaries such as `TabView`.
     pub(super) fn place_root_in(&mut self, root: &ViewNode, g: &Geo, base: Env) -> Lay {
         let full_bleed = matches!(root.kind, ViewKind::Navigation { .. } | ViewKind::List { .. } | ViewKind::Scroll { .. } | ViewKind::TabView { .. });
-        if full_bleed {
+        let mut out = if full_bleed {
             let env = Env { safe_top: g.safe_top, bottom_inset: g.safe_bottom, size: g.body, ..base };
             let lay = self.view(root, Prop { w: Some(g.w), h: Some(g.h) }, env);
             Lay::new(Size { w: g.w, h: g.h }, None, vec![(0.0, 0.0, lay)])
@@ -253,7 +253,15 @@ impl Ctx<'_> {
             let lay = self.view(root, Prop { w: Some(g.w), h: Some(sh) }, Env { safe_top: 0.0, bottom_inset: 0.0, size: g.body, ..base });
             let (x, y) = ((g.w - lay.size.w) / 2.0, g.safe_top + (sh - lay.size.h) / 2.0);
             Lay::new(Size { w: g.w, h: g.h }, None, vec![(x, y, lay)])
-        }
+        };
+        // The keyboard's inset replaces the container's at the bottom while it is up (section AA).
+        out.safe = Some(super::safe_area::SafeRegion {
+            top: g.safe_top,
+            bottom: g.dev_bottom.min(g.safe_bottom),
+            keyboard: (g.safe_bottom > g.dev_bottom + 0.5).then_some(g.safe_bottom),
+            ..Default::default()
+        });
+        out
     }
 
     /// `.fullScreenCover`: an opaque screen above everything (status bar aside).
@@ -450,6 +458,33 @@ impl Ctx<'_> {
         };
         card.glass = Some(crate::glass::GlassSpec { blur: Some(PRESENT_BLUR), mix, shadow, ..self.glass_spec(GlassVariant::Regular, None, false) });
         Lay::new(Size { w: card_w, h: y }, Some(card), kids)
+    }
+
+    pub(super) fn notification_card(&mut self, content: &ViewNode, action: Option<u64>, g: &Geo, y: &mut f64) -> Lay {
+        let width = (g.w - 28.0).max(1.0);
+        let env = Env { fg: Some(rgba(246, 250, 247, 1.0)), ..Env::new() };
+        let text = self.view(content, Prop { w: Some((width - 32.0).max(1.0)), h: None }, env);
+        let height = text.size.h + 24.0;
+        let mut card = Node::new("notification-permission", "dialog");
+        if let Some(action) = action {
+            let key = format!("notification#{action}");
+            card = Node::new(&key, "button");
+            card.gesture = Some(Box::new(onesim_protocol::GestureMod { key, pans: true, axis: None }));
+            card.label = first_text(content);
+            card.role = Role::Button;
+            card.action = Some(action);
+        }
+        card.fill = Some(rgba(32, 71, 66, 1.0));
+        card.radius = 8.0;
+        let card = Lay::new(Size { w: width, h: height }, Some(card), vec![(16.0, 12.0, text)]);
+        if action.is_none() {
+            let size = Size { w: g.w, h: g.h };
+            let scrim = Lay::new(size, Some(self.scrim("notification-permission#scrim", (g.w, g.h), 0.25, None)), vec![]);
+            return Lay::new(size, None, vec![(0.0, 0.0, scrim), (14.0, (g.h - height) / 2.0, card)]);
+        }
+        let top = *y;
+        *y += height + 4.0;
+        Lay::new(Size { w: g.w, h: g.h }, None, vec![(14.0, top, card)])
     }
 
     /// `.alert`: dimmed screen, a centered Liquid Glass card.

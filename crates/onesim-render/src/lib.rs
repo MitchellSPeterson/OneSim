@@ -65,10 +65,26 @@ fn build_scene_impl(root: &ViewNode, params: &SceneParams, fonts: &mut Fonts, ca
         onesim_protocol::ViewKind::Compose { .. } => layout::compose::layout(root, params, fonts),
         // A React Native alert (`Alert.alert`): RN content under SwiftUI alert layers.
         onesim_protocol::ViewKind::Presentation { ref content, .. } if matches!(content.kind, onesim_protocol::ViewKind::Rn { .. }) => layout::rn::layout(root, params, fonts),
-        _ => match cache {
-            Some(cache) => layout::swiftui::layout_with_cache(root, params, fonts, cache),
-            None => layout::swiftui::layout(root, params, fonts),
-        },
+        _ => {
+            // SwiftUI `.preferredColorScheme`: the guest puts the resolved preference on the root, and the whole
+            // window (status bar and chrome included) takes it.
+            let preferred = root.modifiers.iter().rev().find_map(|m| match m {
+                onesim_protocol::Modifier::PreferredColorScheme(a) => Some(*a),
+                _ => None,
+            });
+            let adjusted;
+            let params = match preferred {
+                Some(appearance) if appearance != params.appearance => {
+                    adjusted = SceneParams { appearance, ..*params };
+                    &adjusted
+                }
+                _ => params,
+            };
+            match cache {
+                Some(cache) => layout::swiftui::layout_with_cache(root, params, fonts, cache),
+                None => layout::swiftui::layout(root, params, fonts),
+            }
+        }
     }
 }
 

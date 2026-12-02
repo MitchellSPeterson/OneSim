@@ -72,7 +72,10 @@ impl Ctx<'_> {
         if let Some(l) = self.memo.get(&key) {
             return (**l).clone();
         }
-        let l = self.mods(v, &v.modifiers, p, env);
+        let mut l = self.mods(v, &v.modifiers, p, env);
+        if let Some(z) = v.modifiers.iter().rev().find_map(|m| if let Modifier::ZIndex(z) = m { Some(*z) } else { None }) {
+            l.z = z;
+        }
         self.memo.insert(key, Arc::new(l.clone()));
         l
     }
@@ -103,6 +106,12 @@ impl Ctx<'_> {
             let mut out = self.base(v, p, env);
             if let Some(n) = out.node.as_deref_mut() {
                 self.stamp_node(n, env);
+                // Visible content takes touches for its interactive ancestors and hides what lies under it (section AA).
+                n.hit_block = match v.kind {
+                    ViewKind::Color { .. } => n.fill.is_some_and(|c| c.a > 0.0),
+                    ViewKind::Text { .. } | ViewKind::Rectangle | ViewKind::Shape { .. } | ViewKind::Image { .. } | ViewKind::Canvas { .. } => true,
+                    _ => false,
+                };
             }
             return out;
         };
@@ -293,6 +302,13 @@ impl Ctx<'_> {
                 let inner = self.mods(v, rest, p, env);
                 Lay::new(inner.size, None, vec![(o.x, o.y, inner)])
             }
+            Modifier::SwiftInput(target) => {
+                let inner = self.mods(v, rest, p, env);
+                let mut node = Node::new(format!("{}#input{}", v.id, rest.len()), "swift_input");
+                node.inspect = false;
+                node.swift_input = Some(Box::new(target.clone()));
+                Lay::new(inner.size, Some(node), vec![(0.0, 0.0, inner)])
+            }
             Modifier::Gesture(g) => {
                 let inner = self.mods(v, rest, p, env);
                 gesture_layer(format!("{}#gesture{}", v.id, rest.len()), g, inner)
@@ -331,6 +347,7 @@ impl Ctx<'_> {
             Modifier::GridCellColumns(_)
             | Modifier::RowMinHeight(_)
             | Modifier::ListRow(_)
+            | Modifier::ListLayout(_)
             | Modifier::ContentMargins(_)
             | Modifier::ScrollIndicators(_)
             | Modifier::ScrollRefresh(_)
@@ -382,6 +399,36 @@ impl Ctx<'_> {
             Modifier::AllowsTightening(on) => self.mods(v, rest, p, Env { tighten: *on, ..env }),
             Modifier::MinimumScaleFactor(k) => self.mods(v, rest, p, Env { min_scale: (*k as f32).clamp(0.01, 1.0), ..env }),
             Modifier::LineSpacing(spacing) => self.mods(v, rest, p, Env { line_spacing: *spacing as f32, ..env }),
+            Modifier::LabelStyle(s) => self.mods(v, rest, p, Env { label_style: *s, ..env }),
+            Modifier::ControlSize(s) => self.mods(v, rest, p, Env { control_size: *s, ..env }),
+            Modifier::ButtonBorderShape(s) => self.mods(v, rest, p, Env { border_shape: *s, ..env }),
+            Modifier::MenuIndicator(m) => {
+                self.mods(v, rest, p, Env { menu_indicator_hidden: *m == onesim_protocol::IndicatorVisibility::Hidden, ..env })
+            }
+            Modifier::Redacted(r) => {
+                let redacted = match r {
+                    None => 0,
+                    Some(onesim_protocol::RedactionStyle::Placeholder) => 1,
+                    Some(onesim_protocol::RedactionStyle::Privacy) => 2,
+                };
+                self.mods(v, rest, p, Env { redacted, ..env })
+            }
+            Modifier::SymbolVariant(parts) => {
+                let sym_variants = parts.iter().fold(0u8, |bits, part| bits | match part {
+                    onesim_protocol::SymbolVariantPart::Circle => 1,
+                    onesim_protocol::SymbolVariantPart::Square => 2,
+                    onesim_protocol::SymbolVariantPart::Rectangle => 4,
+                    onesim_protocol::SymbolVariantPart::Fill => 8,
+                    onesim_protocol::SymbolVariantPart::Slash => 16,
+                });
+                self.mods(v, rest, p, Env { sym_variants, ..env })
+            }
+            Modifier::SymbolEffect(e) => {
+                let (scale, hidden) = symbol_effect_rest(e);
+                self.mods(v, rest, p, Env { sym_scale: env.sym_scale * scale, sym_hidden: env.sym_hidden || hidden, ..env })
+            }
+            // Read from the root by `layout`: the whole window takes the preferred appearance.
+            Modifier::PreferredColorScheme(_) => self.mods(v, rest, p, env),
             Modifier::SymbolRenderingMode(m) => self.mods(v, rest, p, Env { sym_mode: m.map(symbol_mode_code).unwrap_or(0), ..env }),
             Modifier::SymbolVariableValueMode(m) => self.mods(v, rest, p, Env { sym_var: m.map(|v| if v == onesim_protocol::SymbolVariable::Draw { 2 } else { 1 }).unwrap_or(0), ..env }),
             Modifier::SymbolColorRenderingMode(m) => self.mods(v, rest, p, Env { sym_grad: m == &Some(onesim_protocol::SymbolColorMode::Gradient), ..env }),
@@ -397,6 +444,18 @@ impl Ctx<'_> {
                 super::accessibility::stamp_on(&mut inner, ax);
                 inner
             }
+            Modifier::FixedSize(f) => self.fixed_size(v, rest, *f, p, env),
+            Modifier::Hidden => self.hidden(v, rest, p, env),
+            // Read by `view` (the outermost one wins).
+            Modifier::ZIndex(_) => self.mods(v, rest, p, env),
+            Modifier::Position(o) => self.position(v, rest, o.x, o.y, p, env),
+            Modifier::IgnoresSafeArea(ig) => self.ignores_safe_area(v, rest, *ig, p, env),
+            Modifier::SafeAreaInset(s) => self.safe_area_inset(v, rest, s, p, env),
+            Modifier::SafeAreaPadding(e) => self.safe_area_padding(v, rest, *e, p, env),
+            Modifier::ContentShape(cs) => self.content_shape(v, rest, cs, p, env),
+            Modifier::AllowsHitTesting(on) => self.allows_hit_testing(v, rest, *on, p, env),
+            Modifier::AspectRatio(a) => self.aspect_ratio(v, rest, *a, p, env),
+            Modifier::CoordinateSpace(name) => self.coordinate_space(v, rest, name, p, env),
         }
     }
 
@@ -441,11 +500,15 @@ impl Ctx<'_> {
                     spec.width = big.width;
                 }
                 let pitch = spec.pitch + env.line_spacing;
-                if pitch.is_finite() {
-                    // cosmic-text requires a positive line height, even when adjacent lines overlap.
-                    spec.pitch = pitch.max(f32::EPSILON);
+                if pitch.is_finite() && env.line_spacing != 0.0 {
+                    // Negative spacing removes the leading only: lines never come closer than the font's line
+                    // height (iOS 27.2: -8 and -100 both give a 20.33 pt pitch at 17 pt).
+                    spec.pitch = pitch.max(spec.pitch.min(spec.line_height));
                 }
                 let mut l = self.text_lay_runs(&v.id, text, spec, fg, wrap, spans);
+                if env.redacted != 0 {
+                    return self.redact_text(l, wrap, fg, env.redacted == 2);
+                }
                 if let Some(n) = l.node.as_mut() {
                     if let Some(t) = n.text.as_mut() { t.strike = env.strike; }
                     n.content_paint = self.foreground_paint(env).gradient();
@@ -791,11 +854,47 @@ impl Ctx<'_> {
         Lay::new(size, Some(n), vec![])
     }
 
+    /// A redacted text keeps its frame; each line becomes a rounded bar centred in the line box (iOS 27.2).
+    pub(super) fn redact_text(&mut self, mut l: Lay, wrap: Option<f32>, fg: Color, privacy: bool) -> Lay {
+        let Some(mut n) = l.node.take() else { return l };
+        let Some(t) = n.text.take() else { l.node = Some(n); return l };
+        let spec = t.font;
+        let widths = self.fonts.line_widths(&t.text, &spec, wrap, &t.spans);
+        let bar_h = (f64::from(spec.pt) * REDACTION_BAR * self.scale).round() / self.scale;
+        let (line_h, pitch) = (f64::from(spec.line_height), f64::from(spec.pitch));
+        let color = redaction_color(fg);
+        let frame_w = l.size.w;
+        let last = widths.len().saturating_sub(1);
+        let mut kids = Vec::with_capacity(widths.len());
+        for (i, w) in widths.into_iter().enumerate() {
+            // Wrapped lines fill the width the text was offered; the last line is its own width, a little shorter.
+            let w = if i < last { wrap.map_or(frame_w, f64::from).max(frame_w) } else { (w - REDACTION_TRIM).max(0.0) };
+            let x = match spec.align {
+                TextAlign::Center => (frame_w - w) / 2.0,
+                TextAlign::Trailing | TextAlign::End => frame_w - w,
+                _ => 0.0,
+            };
+            let (x, w) = if privacy { (x + REDACTION_PRIVACY_INSET.0, (w - REDACTION_PRIVACY_INSET.0 - REDACTION_PRIVACY_INSET.1).max(0.0)) } else { (x, w) };
+            let mut bar = Node::new(format!("{}#redacted{i}", n.id), "redaction");
+            bar.fill = Some(color);
+            bar.radius = REDACTION_RADIUS;
+            bar.inspect = false;
+            kids.push((x, i as f64 * pitch + (line_h - bar_h) / 2.0, Lay::new(Size { w, h: bar_h }, Some(bar), vec![])));
+        }
+        l.node = Some(n);
+        l.kids = kids;
+        l
+    }
+
     /// SF Symbol. Non-resizable images are glyph-sized from the font; resizable ones stretch to
     /// the proposal (or fit / fill it keeping the symbol's aspect ratio).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn image(&mut self, v: &ViewNode, name: &str, resizable: bool, mode: Option<ContentMode>, scale: ImageScale, p: Prop, env: Env, fg: Color) -> Lay {
         let sym_mode = if env.sym_original && env.sym_mode == 0 { 3 } else { env.sym_mode };
+        let resolved = variant_symbol_name(name, env.sym_variants, |n| {
+            symbols::metrics(&SymbolSpec { name: n.to_string(), point_size: 17.0, ..SymbolSpec::default() }).is_some()
+        });
+        let name = resolved.as_str();
         let spec = SymbolSpec {
             name: name.to_string(),
             point_size: env.size as f64,
@@ -840,7 +939,30 @@ impl Ctx<'_> {
         let mut n = Node::new(&v.id, "image");
         n.role = Role::Image;
         n.label = Some(name.to_string());
+        if env.redacted != 0 {
+            // Redacted: a square block the font's point size, centred in a frame that much plus a small inset wide.
+            let side = f64::from(env.size);
+            let frame = Size { w: side + 2.0 * REDACTION_IMAGE_INSET, h: size.h.max(side) };
+            let mut block = Node::new(format!("{}#redacted", v.id), "redaction");
+            block.fill = Some(redaction_color(fg));
+            block.inspect = false;
+            let kid = Lay::new(Size { w: side, h: side }, Some(block), vec![]);
+            return Lay::new(frame, Some(n), vec![(REDACTION_IMAGE_INSET, (frame.h - side) / 2.0, kid)]);
+        }
+        if env.sym_hidden {
+            return Lay::new(size, Some(n), vec![]);
+        }
         if nat.is_some() {
+            let k = f64::from(env.sym_scale);
+            if (k - 1.0).abs() > 1e-6 && k.is_finite() && k > 0.0 {
+                // A resting scale effect draws the symbol around its centre; the frame keeps its size.
+                let (gw, gh) = (glyph.0 * k, glyph.1 * k);
+                let mut g = Node::new(format!("{}#effect", v.id), "image");
+                g.symbol = Some(SymbolRun { spec: SymbolSpec { point_size: spec.point_size * k, ..spec }, color: fg, size: (gw, gh) });
+                g.inspect = false;
+                let kid = Lay::new(Size { w: gw, h: gh }, Some(g), vec![]);
+                return Lay::new(size, Some(n), vec![((size.w - gw) / 2.0, (size.h - gh) / 2.0, kid)]);
+            }
             n.symbol = Some(SymbolRun { spec, color: fg, size: glyph });
         } else {
             // Placeholder: rounded-square outline, reported as `unsupported_symbol`.
@@ -851,4 +973,47 @@ impl Ctx<'_> {
         Lay::new(size, Some(n), vec![])
     }
 
+}
+
+/// Placeholder redaction fill: the content's color at 16% (iOS 27.2: black text gives 214 gray on white).
+pub(super) fn redaction_color(fg: Color) -> Color {
+    Color { a: fg.a * REDACTION_ALPHA, ..fg }
+}
+
+/// Resting scale and visibility of a symbol effect (iOS 27.2, swiftui-control-styling): an active `.scale.up` draws
+/// the symbol larger and `.scale.down` smaller in the same frame; an active `.disappear` hides it. `appear` and the
+/// animated effects (bounce, pulse, variableColor, wiggle, rotate, breathe, replace, drawOn/Off) rest unchanged.
+pub(super) fn symbol_effect_rest(e: &onesim_protocol::SymbolEffectMod) -> (f32, bool) {
+    match (e.effect.as_str(), e.direction.as_deref(), e.active) {
+        ("scale", Some("down"), true) => (SYMBOL_SCALE_DOWN, false),
+        ("scale", _, true) => (SYMBOL_SCALE_UP, false),
+        ("disappear", _, true) => (1.0, true),
+        _ => (1.0, false),
+    }
+}
+
+/// SF Symbol name with `\.symbolVariants` applied, falling back as SwiftUI does when a variant does not exist:
+/// `.slash`, then the enclosure shape, then `.fill` are dropped until a known symbol remains.
+pub(super) fn variant_symbol_name(name: &str, bits: u8, known: impl Fn(&str) -> bool) -> String {
+    if bits == 0 || name.is_empty() {
+        return name.to_string();
+    }
+    let shape = [(1, "circle"), (2, "square"), (4, "rectangle")].into_iter().find(|(b, _)| bits & b != 0).map(|(_, s)| s);
+    let (slash, fill) = (bits & 16 != 0, bits & 8 != 0);
+    let compose = |slash: bool, shape: Option<&str>, fill: bool| {
+        let mut n = name.to_string();
+        if slash && !n.split('.').any(|p| p == "slash") {
+            n.push_str(".slash");
+        }
+        if let Some(s) = shape.filter(|s| !n.split('.').any(|p| p == *s)) {
+            n.push('.');
+            n.push_str(s);
+        }
+        if fill && !n.ends_with(".fill") {
+            n.push_str(".fill");
+        }
+        n
+    };
+    let tries = [(slash, shape, fill), (false, shape, fill), (slash, None, fill), (slash, shape, false), (false, None, fill), (false, shape, false), (slash, None, false)];
+    tries.into_iter().map(|(sl, sh, fi)| compose(sl, sh, fi)).find(|n| known(n)).unwrap_or_else(|| name.to_string())
 }

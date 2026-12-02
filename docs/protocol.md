@@ -43,7 +43,8 @@ Mismatched major version → `protocol_version` error.
 | `continue_user_activity` | `{"session_id","activityType","attributes"?:{...}}` | `{"scene_phase"}` (SwiftUI, section Y) |
 | `send_pointer_event` | `{"session_id","event":{"kind":"down"\|"up"\|"click","x","y"}}` | `{"hit": <node id or null>, "action": <bool>}` |
 | `send_drag_phase` | `{"session_id","phase":"begin"\|"move"\|"end","x","y","time_ms"?:f64}` | `{"changed": <bool>}` (incremental finger drag; `time_ms` defaults to `clock_ms`) |
-| `send_keyboard_event` | `{"session_id","event":{...}}` | `unsupported` error in v1 |
+| `send_keyboard_event` | `{"session_id","event":{...}}` | `{}` (text editing in section D and SwiftUI physical keys in section Z) |
+| `send_pencil_event` | `{"session_id","x","y","phase","pose"?}` | `{"handled":bool}` (SwiftUI, section Z) |
 | `tick` | `{"session_id","dt_ms":f64}` | `{"clock_ms":f64,"animating":bool}` (advance deterministic clock by one step) |
 | `wait` | `{"session_id","ms":f64}` | `{"clock_ms":f64,"animating":bool}` (advance clock in 16 ms frames) |
 | `capture_screenshot` | `{"session_id","path":"out.png"?}` | `{"width","height","path"}` or `{"width","height","png_base64"}` |
@@ -343,6 +344,8 @@ System chrome uses the same effect:
 | layer | fields |
 |---|---|
 | `sheet` | `"content"`, `"detents"?: [Detent]`, `"dragIndicator"?: bool`, `"dismiss"?: u64` |
+| `notificationPermission` | `"content": ViewNode`. A modal OneSim panel with guest-owned permission decision buttons. |
+| `banner` | `"content": ViewNode`, `"action": u64`. A non-modal notification card below the safe area. The card uses section L gestures keyed by `notification#<action>` for tap, expansion and swipe dismissal. |
 | `cover` | `"content"` (`.fullScreenCover`) |
 | `alert` | `"title"`, `"message"?: ViewNode`, `"actions": [button ViewNode]` |
 | `dialog` | `"title"`, `"titleVisible"`, `"message"?`, `"actions"`, `"anchor"?: node id`, `"dismiss"?: u64`, `"appearance"?: "light"\|"dark"` (`.confirmationDialog`; React Native `ActionSheetIOS`, section H) |
@@ -639,6 +642,10 @@ JS-driven push/pop needs no message. The guest spaces appear events by 350 ms
   → opacity 0, `scaleXY` → scale 0, `scaleX` / `scaleY` → that axis 0; nothing configured → immediate). Curves: `linear`,
   `easeIn`, `easeOut`, `easeInEaseOut`, `keyboard` (UIKit's keyboard curve), `spring` (Fabric's spring interpolation,
   `springDamping`, sampled). A removal in a later, unconfigured commit is immediate.
+
+### Notifications and task delivery (iOS, issue #54)
+
+The React Native guest accepts `simulate` for `notifications`, `backgroundtask` and the `notifications` permission. App-owned requests, delivered notifications, badge, categories and task registrations live in the session sandbox. Delivery uses wall-clock timers. Explicit launch commands restart the guest and dispatch the pending notification response or task to the new bundle. The guest mounts a background-launched app when it enters the foreground. The host forwards `notification.presented` and `task.finished` through its event stream. [Simulation state objects](api.md#expo-notification-and-task-simulation-on-ios)
 
 ### Linking (iOS, issue #50)
 
@@ -1041,6 +1048,25 @@ A run may also carry `kerning`, `tracking`, `baselineOffset` (points), `fontDesi
 - Colored symbols (hierarchical, palette, multicolor, gradient, or a non-automatic variable mode) are an AppKit RGBA bitmap on macOS when the pixels have chroma. Palette is the foreground at full, 0.6 and 0.3 alpha. The Phosphor fallback stays an alpha mask. The default monochrome path is unchanged.
 - `textCase` is folded before measure. Tightening runs before `minimumScaleFactor`, and truncation runs on the scaled text. The probe that decides to scale counts wrapped lines against the line cap, so a one-line limit scales a sentence that would otherwise wrap. Shaping uses the visual width divided by the font-width scale, and truncation keeps each surviving run's original index.
 
+### Control, label and text styling
+
+These modifiers are inherited by the subtree, like the text modifiers above. The guest resolves the SwiftUI environment and sends the result.
+
+| Modifier | Meaning |
+|---|---|
+| `{"labelStyle": "automatic"\|"titleAndIcon"\|"iconOnly"\|"titleOnly"}` | Built-in `.labelStyle(_:)`. `iconOnly` and `titleOnly` lay out one part of each `label` below, still named by the title. A toolbar button shows a label's icon unless the style is `titleOnly` (title) or `titleAndIcon` (both). The guest evaluates a custom `LabelStyle`'s `makeBody` itself and sends `automatic` on its result. |
+| `{"controlSize": "mini"\|"small"\|"regular"\|"large"\|"extraLarge"}` | `.controlSize(_:)` and `\.controlSize`. Bordered, bordered-prominent and glass buttons: mini and small are 28 pt tall with the subheadline size (10 pt side padding), regular 34.33 (12), large and extraLarge 50.33 (20). |
+| `{"buttonBorderShape": {"shape": "automatic"\|"capsule"\|"roundedRectangle"\|"circle", "radius"?: points}}` | `.buttonBorderShape(_:)` for bordered and glass buttons. Automatic is a capsule. A rounded rectangle without a radius uses 6 pt (mini, small), 7 (regular) or 8.5 (large). A circle is as tall as it is wide (`look.rs` `circle_button`). |
+| `{"menuIndicator": "automatic"\|"visible"\|"hidden"}` | `.menuIndicator(_:)` and `\.menuIndicatorVisibility`. `hidden` drops a menu picker's chevrons. |
+| `{"redacted": "placeholder"\|"privacy" or null}` | The resolved redaction: `.redacted(reason:)` with `.placeholder`, `.privacySensitive()` under `.privacy` (`privacy`), `.unredacted()` (`null`). Text lines become rounded bars of the content color at 16% (0.7 × the point size tall, wrapped lines as wide as the offered width, the last line 4 pt shorter than its text; privacy bars are inset 8 pt leading and 6.33 trailing). Symbols become a point-size square. |
+| `{"symbolVariant": ["slash"\|"circle"\|"square"\|"rectangle"\|"fill", ...]}` | The resolved `\.symbolVariants` (`.symbolVariant(_:)` adds to the inherited set; `[]` is none). Symbol names gain `.slash`, the shape, then `.fill`. When that symbol does not exist the host drops the slash, then the shape, then the fill. |
+| `{"symbolEffect": {"effect", "direction"?, "active"}}` | `.symbolEffect(_:options:isActive:)` and `(_:options:value:)`. The symbol draws at rest: an active `scale` `up` is 1.28 times and `down` 0.53 times its size around its centre in an unchanged frame, and an active `disappear` hides it. Animated effects are not played. |
+| `{"preferredColorScheme": "light"\|"dark"}` | Root node only. The guest puts the first `.preferredColorScheme(_:)` of the evaluation on the root (and evaluates again so `\.colorScheme` reads it). The host lays out the whole scene, status bar included, in that appearance. |
+
+- `.sensoryFeedback` sends `{"type":"event","name":"module.called","detail":{"module":"SensoryFeedback","method":"perform","args":[{"type", "weight"?, "flexibility"?, "intensity"?}]}}` when its trigger changes and its condition or closure allows it. `type` is the feedback name (`success`, `impact`, ...).
+- `.help(_:)` sets the accessibility hint (section U).
+- `.textSelection(.enabled)` adds a long press with a context menu (section W) holding Copy. Copy puts the text of the region on the pasteboard.
+
 ## P. v1 additions: SwiftUI animation and transitions (additive, protocol version stays 1)
 
 Existing view trees parse unchanged. New modifiers are omitted when absent.
@@ -1195,6 +1221,24 @@ disclosure state. This section extends `list`, its sections and rows.
   - `gesture`: a gesture (section L) on the whole row, the swipe pan.
   - `reorder`: a gesture on a strip at the row's trailing edge, as tall as the row (edit mode's reorder handle).
   - `lift`: points a row being reordered is drawn below its place, above the other rows.
+  - `background`: a `ViewNode` drawn across the whole row in place of the cell's fill (`.listRowBackground`); the
+    list background shows around a smaller view, and a card clips it to its corners.
+  - `insets`: `{top?, leading?, bottom?, trailing?}` content insets in points (`.listRowInsets`); a missing edge keeps
+    the style's. The row is at least the minimum row height and at least its content plus the top and bottom insets;
+    content inset by hand fills that height (a `Color`).
+  - `separator`: `{top?, bottom?}`, each `"visible"` or `"hidden"` (missing: automatic). The line between two rows
+    takes the upper row's `bottom`, else the lower row's `top`.
+  - `separatorTint`: `{top?, bottom?}` colors, resolved the same way. A section's edge lines keep the default color.
+- A section may carry `separator` (`{top?, bottom?}`, as above: the line above its first row and below its last; the
+  first row's `top` and the last row's `bottom` take precedence), `spacing` (`"default"`, `"compact"` or points: the
+  gap to a neighbouring section is the larger of the two, compact 6, default 17.7) and `prominence` (`"increased"`:
+  the header in bold primary title text).
+- A `listLayout` modifier on the `list` holds `rowSpacing` (points between rows; grouped styles then draw each row
+  as its own card, without separators) and `minRowHeight` (`\.defaultMinListRowHeight` when it is not the default:
+  the least row height; below the default, rows show their natural 15 pt vertical padding).
+- The guest resolves the rest: row traits apply to every row a `ForEach`, `Group` or `Section` flattens to and the
+  innermost modifier wins; `.deleteDisabled` and `.moveDisabled` drop the row's delete control, swipe-to-delete and
+  reorder handle; `.sectionActions` content is sent as more rows at the end of the section.
 - A gesture's optional `axis` (`"horizontal"` / `"vertical"`) locks its pan to that axis: a finger that first leaves
   the touch slop mostly along the other axis is handed to the scroller under it (the gesture sees `cancel`).
 
@@ -1345,3 +1389,76 @@ the rest close up. A tap outside and a swipe down run `dismiss`. `subject` and `
 - `continue_user_activity` (v2 `app.continueUserActivity` with `sessionId`) brings a SwiftUI session forward the same way as `open_url`. The host sends it to the guest between `inactive` and `active` when foregrounding. The activity type must be a nonempty string. The guest passes the message through its layout callback to every currently visible matching handler in view order.
 - The native Darwin guest constructs a Foundation `NSUserActivity` from `attributes`. Recognized fields are `title`, `userInfo` (JSON object), `webpageURL`, `referrerURL`, `targetContentIdentifier`, `persistentIdentifier`, `requiredUserInfoKeys` (array of strings), `eligibleForHandoff`, `eligibleForSearch`, `eligibleForPublicIndexing`, and `needsSave` (Booleans).
 - The guest reports changes to advertised activities as `{"type":"event","name":"user_activity.changed","detail":{"id","activityType","active","attributes"?}}`. The host forwards them on the v2 event stream. `id` identifies the visible modifier within the session. `attributes` is present when active. Handoff, Spotlight indexing, and continuation streams need an OS activity provider.
+
+## Z. SwiftUI focus, hover, physical keys and Pencil
+
+SwiftUI views register input targets with a `swiftInput` modifier in the view tree.
+The modifier contains a structural `id` and boolean `hover`, `focus`, `keyboard`,
+`pencil_tap` and `pencil_squeeze` flags (omitted flags default to false).
+The renderer positions the target around the modified view, respecting clipping and
+presentation layers. It does not add an inspection node.
+
+The native host sends `{"type":"swift_input","sequence":1,"event":{...}}` over
+the guest wire. Event kinds are:
+
+- `hover` with screen `x`, `y` and `targets` (innermost first), each with `id`
+  and local `x`, `y`. An empty array exits the previous targets.
+- `focus` with `target`, a focusable ID or null to clear stand-alone view focus.
+- `key` with a grapheme `key`, the typed `characters` (which may be empty),
+  `modifiers` bit mask, `phase` (`down`, `repeat`, or `up`), `text_focus`
+  (focused field ID or null), `targets` (keyboard marker IDs in tree order)
+  and `focusable` (available stand-alone focusable IDs in tree order).
+- `pencil` with `target`, `phase` (`double_tap`, `active`, `ended`, or
+  `failed`), and optional `pose`. A pose contains `location` and `anchor` pairs,
+  `z_distance`, and `altitude`, `azimuth` and `roll` in radians.
+
+The guest sends any updated tree first, then responds with
+`{"type":"swift_input_answer","sequence":1,"handled":true}`. This lets ignored
+physical-key events fall through to text editing even if the guest also changed
+state. Key press release events never edit text.
+
+The `send_keyboard_event` RPC accepts `{"kind":"press","key":"q","phase":"down",
+"characters":"q","modifiers":16}` for a SwiftUI session. `characters` defaults
+to empty and `modifiers` to zero. The seven low bits represent caps lock, shift,
+control, option, command, numeric pad and function, in that order. Use
+`send_pointer_event` with kind `hover` for pointer motion, and coordinates outside
+the viewport to leave. `send_pencil_event` accepts `session_id`, `x`, `y`, `phase`
+and optional `pose`. It hit-tests the screen coordinates for that phase and
+returns `{"handled":true}` when a callback ran. Pose locations are local to
+the target. This RPC provides synthetic Pencil events for clients and tests.
+
+## AA. v1 additions: SwiftUI layout, safe-area and hit-testing modifiers (additive, protocol version stays 1)
+
+### Modifiers
+
+| JSON | SwiftUI |
+|---|---|
+| `{"fixedSize": {"horizontal": bool, "vertical": bool}}` | `.fixedSize()`, `.fixedSize(horizontal:vertical:)`. A fixed axis is proposed nothing, so the view takes its ideal size there (a greedy view 10 pt). Both default to `true`. |
+| `{"hidden": null}` | `.hidden()`. Laid out as usual; not drawn, hit-tested or inspected. |
+| `{"zIndex": f64}` | `.zIndex(_:)`. Siblings paint and hit-test in ascending order, equal values in declaration order. The outermost `zIndex` of a view wins. |
+| `{"position": {"x", "y"}}` | `.position(_:)`, `.position(x:y:)`. The view's frame fills the proposal (10 pt on an unspecified axis); the content is centered at (x, y) in it. |
+| `{"aspectRatio": {"ratio"?: f64, "contentMode": "fit"\|"fill"}}` | `.aspectRatio(_:contentMode:)` (both overloads), `.scaledToFit()`, `.scaledToFill()` on any view. Proposes the largest (`fit`) or smallest (`fill`) size of that ratio for the proposal; an unspecified axis follows the other one. A missing or non-positive ratio uses the view's ideal size. A resizable `image` without a ratio keeps the image node's `contentMode` instead. |
+| `{"ignoresSafeArea": {"regions": u8, "edges": u8}}` | `.ignoresSafeArea(_:edges:)`, `.edgesIgnoringSafeArea(_:)`. `regions` are `SafeAreaRegions` bits (container 1, keyboard 2), `edges` are `Edge.Set` bits (top 1, leading 2, bottom 4, trailing 8). Both default to all. |
+| `{"safeAreaInset": {"edge": "top"\|"bottom"\|"leading"\|"trailing", "alignment", "spacing"?: f64, "view": ViewNode}}` | `.safeAreaInset(edge:alignment:spacing:content:)` for `VerticalEdge` and `HorizontalEdge`. `alignment` is the cross-axis alignment; a missing `spacing` is 8 (measured on iOS 26.5 and 27.2). |
+| `{"safeAreaPadding": Edges}` | `.safeAreaPadding(_:)` (all overloads); lengths resolved onto each edge (the default length is 16). |
+| `{"contentShape": {"view": ViewNode, "eoFill"?: bool, "interaction"?: bool}}` | `.contentShape(_:eoFill:)`, `.contentShape(_:_:eoFill:)`. `view` is the shape, laid out in the view's frame. `interaction` is false when the `ContentShapeKinds` leave out `.interaction`; such a shape changes nothing. |
+| `{"allowsHitTesting": bool}` | `.allowsHitTesting(_:)`. With `false` the view and its subtree take no touches, scrolls or gestures; touches reach what lies under it. |
+| `{"coordinateSpace": String}` | `.coordinateSpace(_:)`, `.coordinateSpace(name:)`. The host reports the view's frame in `geometry` under `"<view id>#space:<name>"`, once and whenever it changes. A `scroll` carries `{"coordinateSpace": "#scroll:vertical"\|"#scroll:horizontal"}` after something reads `CoordinateSpace.scrollView`. |
+
+`.border(_:width:)` is an `overlay` of a rectangle stroked inside its bounds (`strokeBorder`); it adds no modifier.
+
+### Safe area
+
+The safe area is a set of nested regions, each a frame with insets: the screen (the status bar and home indicator; while the keyboard is up, its height replaces the bottom inset), navigation content (the bars), a `.safeAreaInset` view (the inset view plus spacing) and a `.safeAreaPadding` view. A view that ignores the safe area is laid out as usual. After placement, on each ignored edge whose frame lies on a region's safe boundary, it grows to that region's edge, then on through each enclosing region whose boundary it now touches, and is laid out again at the grown size, centered. The container region covers every inset except the keyboard's. The keyboard region covers the keyboard's inset only, so a view that ignores just the keyboard reaches the home-indicator inset and stops. Scrolled content has no safe area of its own. A scroller that ignores a container edge gets no content inset there.
+
+`.safeAreaInset` and `.safeAreaPadding` on a `scroll` or `list` (with no layout modifier in between) keep its frame and add to its content insets (`scroll` also on the leading and trailing edges). The inset view sits on the scroller's safe edge, drawn above the content. On any other view, `.safeAreaPadding` pads it, and `.safeAreaInset` lays the view out in what remains and puts the inset view on that edge of the whole frame.
+
+### Hit testing
+
+- A touch goes to the topmost node under it that takes touches by its own bounds (a control) or is visible SwiftUI content (`color` with alpha above 0, `rectangle`, `shape`, `text`, `image`, `canvas`) or a content shape. Content hands the touch to its nearest ancestor that takes it (a `button` around a label) and hides whatever lies under it, so an opaque overlay blocks a button underneath.
+- A gesture view (section L) is hit only through its content or a content shape, never by its own frame: a gap between a stack's children does not start its gesture. Built-in guest controls that attach gestures add a rectangular content shape.
+- A content shape is the hit region of its subtree: nothing in it is hit outside the shape. Rounded rectangles, circles, capsules and ellipses are exact; paths are flattened and tested with nonzero or even-odd winding.
+
+### Guest coordinate spaces
+
+`GeometryProxy.frame(in:)` and gesture locations in `.named(name)` are relative to the nearest enclosing view (or the view itself) that declares `name`, else to the screen. `bounds(of:)` returns that view's frame in local coordinates, or `nil`. `CoordinateSpace.scrollView` and `NamedCoordinateSpace.scrollView(axis:)` are the nearest enclosing `ScrollView` (of that axis). Names are compared as strings (`String(describing:)` for non-strings). The web build does not send geometry, so named spaces there are the screen.

@@ -80,6 +80,7 @@ struct Inner {
     schedule_update: Option<Option<f64>>,
     /// Bumped on every `schedule` message so `send_tick_and_wait` unblocks even when no tree changes.
     schedule_gen: u64,
+    swift_input_answer: Option<(u64, bool)>,
 }
 
 impl Default for Inner {
@@ -101,6 +102,7 @@ impl Default for Inner {
             stopped_emitted: false,
             schedule_update: None,
             schedule_gen: 0,
+            swift_input_answer: None,
         }
     }
 }
@@ -213,6 +215,7 @@ pub struct Session {
     layout_epoch: u64,
     /// When the host last wrote to the guest: its reaction (new trees) is due within the quiet window.
     last_sent: Instant,
+    swift_input_sequence: u64,
     child: Option<Child>,
     /// Shared with the stdout reader, which answers the guest's `request`s.
     stdin: Arc<Mutex<Option<ChildStdin>>>,
@@ -272,6 +275,7 @@ impl Session {
             cached_scene: None,
             layout_epoch: 0,
             last_sent: Instant::now(),
+            swift_input_sequence: 0,
             params: p,
             child: None,
             stdin: Arc::new(Mutex::new(None)),
@@ -508,6 +512,10 @@ impl Session {
                         g.last_event = Some(Instant::now());
                         sh.cv.notify_all();
                     }
+                    Ok(GuestMessage::SwiftInputAnswer { sequence, handled }) => {
+                        sh.lock().swift_input_answer = Some((sequence, handled));
+                        sh.cv.notify_all();
+                    }
                     Ok(GuestMessage::Schedule { after_ms }) => {
                         let mut g = sh.lock();
                         g.schedule_update = Some(after_ms);
@@ -637,6 +645,19 @@ impl Session {
         drop(g);
         self.sync_schedule();
         Ok(tree_arrived)
+    }
+
+    pub fn send_swift_input(&mut self, event: onesim_protocol::SwiftInputEvent) -> Result<bool, ApiError> {
+        self.swift_input_sequence += 1;
+        let sequence = self.swift_input_sequence;
+        self.send(&HostMessage::SwiftInput { sequence, event })?;
+        let g = self.shared.cv.wait_timeout_while(self.shared.lock(), ACTION_TIMEOUT, |i| {
+            !i.exited && !i.swift_input_answer.is_some_and(|(answer, _)| answer == sequence)
+        }).unwrap_or_else(|e| e.into_inner()).0;
+        match g.swift_input_answer {
+            Some((answer, handled)) if answer == sequence => Ok(handled),
+            _ => Err(err(ErrorCode::RuntimeError, "SwiftUI guest did not acknowledge input")),
+        }
     }
 
     /// Block until nothing has arrived from (or been sent to) the guest for `quiet`, at most `max`.

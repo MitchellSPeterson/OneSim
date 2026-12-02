@@ -53,7 +53,8 @@ public struct UnitPoint: Equatable, Hashable, Sendable {
     public static let bottomTrailing = UnitPoint(x: 1, y: 1)
 }
 
-/// Gesture locations: `.local` (the view's own frame) or `.global` (the screen). A named space is the screen too.
+/// Gesture and geometry locations: `.local` (the view's own frame), `.global` (the screen) or a named space (the
+/// nearest enclosing view with `.coordinateSpace`, else the screen; section AA).
 public enum CoordinateSpace: Equatable, Hashable {
     case global, local
     case named(AnyHashable)
@@ -69,7 +70,7 @@ public struct GestureMask: OptionSet {
     public static let all = GestureMask(rawValue: 3)
 }
 
-public struct EventModifiers: OptionSet, Hashable {
+public struct EventModifiers: OptionSet, Hashable, Sendable {
     public let rawValue: Int
     public init(rawValue: Int) { self.rawValue = rawValue }
     public static let capsLock = EventModifiers(rawValue: 1 << 0)
@@ -150,9 +151,17 @@ struct _Touch {
     var points: [CGPoint]
     var origin: CGPoint
     var size: CGSize
+    /// The gesture key (`<view path>#g<n>`): named coordinate spaces resolve from that view (section AA).
+    var key = ""
 
     func local(_ p: CGPoint, _ space: CoordinateSpace) -> CGPoint {
-        space == .local ? CGPoint(x: p.x - origin.x, y: p.y - origin.y) : p
+        switch space {
+        case .local: return CGPoint(x: p.x - origin.x, y: p.y - origin.y)
+        case .global: return p
+        case .named(let name):
+            guard let f = _Spaces.shared.frame(_spaceName(name), for: key) else { return p }
+            return CGPoint(x: p.x - f.minX, y: p.y - f.minY)
+        }
     }
 }
 
@@ -227,13 +236,16 @@ let _multiTapInterval: Double = 350
 var _tapMemory: [String: (count: Int, time: Double, at: CGPoint)] = [:]
 
 final class _TapR<V>: _GestureRecognizer<V> {
-    let id: String, count: Int, space: CoordinateSpace, make: (CGPoint) -> V
+    let id: String, count: Int, make: (_Touch, CGPoint) -> V
     var start = CGPoint()
     var waiting = false
     override var waitingForTap: Bool { waiting }
     override var tapCount: Int? { count }
-    init(_ id: String, count: Int, space: CoordinateSpace, make: @escaping (CGPoint) -> V) {
-        self.id = id; self.count = max(1, count); self.space = space; self.make = make
+    convenience init(_ id: String, count: Int, space: CoordinateSpace, make: @escaping (CGPoint) -> V) {
+        self.init(id, count: count) { touch, point in make(touch.local(point, space)) }
+    }
+    init(_ id: String, count: Int, make: @escaping (_Touch, CGPoint) -> V) {
+        self.id = id; self.count = max(1, count); self.make = make
     }
     private func failTap() { _tapMemory[id] = nil; waiting = false; fail() }
     override func _cancel(_ q: _Queue) { _tapMemory[id] = nil; waiting = false }
@@ -252,7 +264,7 @@ final class _TapR<V>: _GestureRecognizer<V> {
             let n = prev.map { t.time - $0.time <= _multiTapInterval && _distance($0.at, p) < 45 ? $0.count + 1 : 1 } ?? 1
             if n >= count {
                 _tapMemory[id] = nil
-                value = make(t.local(p, space))
+                value = make(t, p)
                 status = .ended
             } else {
                 _tapMemory[id] = (n, t.time, p)
@@ -868,15 +880,18 @@ struct _GestureEntry {
 
 /// Register `make` for each node and mark the node with a `gesture` modifier (section L). Each attachment has its own
 /// key, so `.gesture(a).gesture(b)` are two targets, `a` (attached first) inner.
-func _attachGesture(_ nodes: [Node], _ path: String, _ kind: _GestureKind, _ make: @escaping (String) -> _Recognizing) -> [Node] {
+/// `bounds`: the whole frame takes touches (a full `.contentShape`), for built-in controls whose content has gaps.
+/// `identity`: appended to the key, for recognizers that need a stable identity of their own (UIKit gestures).
+func _attachGesture(_ nodes: [Node], _ path: String, _ kind: _GestureKind, bounds: Bool = false, identity: String = "", _ make: @escaping (String) -> _Recognizing) -> [Node] {
     let rt = _Runtime.shared
     let pans = make("").pans
     return nodes.enumerated().map { i, node in
         var n = node
         var mods = (n["modifiers"] as? [Node]) ?? []
         let count = mods.filter { $0["gesture"] != nil }.count
-        let key = "\(path)\(i == 0 ? "" : "~\(i)")#g\(count)"
+        let key = "\(path)\(i == 0 ? "" : "~\(i)")#g\(count)\(identity)"
         rt.gestures[key] = _GestureEntry(kind: kind, make: make)
+        if bounds { mods.append(["contentShape": ["view": _eval(Rectangle(), key + "/cs")]]) }
         mods.append(["gesture": ["key": key, "pans": pans]])
         n["modifiers"] = mods
         return n
@@ -998,7 +1013,7 @@ func _handleTouch(_ phase: _Touch.Phase, _ time: Double, _ points: [CGPoint], _ 
     let queues = s.candidates.map { c -> _Queue in
         let q = _Queue()
         let f = frames[c.key] ?? (CGPoint(), CGSize())
-        c.r.feed(_Touch(phase: phase, time: time, points: points, origin: f.0, size: f.1), q)
+        c.r.feed(_Touch(phase: phase, time: time, points: points, origin: f.0, size: f.1, key: c.key), q)
         return q
     }
     if phase == .cancel && !timeout {

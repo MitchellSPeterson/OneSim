@@ -780,7 +780,7 @@ func _dateWheel(_ ctx: _DPContext, _ components: DatePickerComponents, _ path: S
             x -= hitWidth
         }
     }
-    return _attachGesture([node], path, .normal) { drag._recognizer($0) }[0]
+    return _attachGesture([node], path, .normal, bounds: true) { drag._recognizer($0) }[0]
 }
 
 // MARK: - MultiDatePicker
@@ -1234,7 +1234,7 @@ func _colorSpectrum(_ path: String, width: Double, height: Double, alpha: Double
         _Runtime.shared.dirty = true
     }
     let gesture = DragGesture(minimumDistance: 0).onChanged { pick($0.location) }.onEnded { pick($0.location) }
-    return _attachGesture([node], path, .normal) { gesture._recognizer($0) }[0]
+    return _attachGesture([node], path, .normal, bounds: true) { gesture._recognizer($0) }[0]
 }
 
 /// Opacity slider: a checkerboard under the color fading in from clear, and a white thumb at the opacity.
@@ -1284,5 +1284,5 @@ func _opacityTrack(_ id: String, _ r: Double, _ g: Double, _ b: Double, _ a: Dou
         rt.dirty = true
     }
     let drag = DragGesture().onChanged { pick($0.location.x) }.onEnded { pick($0.location.x) }
-    return _attachGesture([track], id, .normal) { drag._recognizer($0) }[0]
+    return _attachGesture([track], id, .normal, bounds: true) { drag._recognizer($0) }[0]
 }

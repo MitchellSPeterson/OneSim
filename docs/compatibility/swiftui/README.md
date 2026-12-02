@@ -26,18 +26,18 @@ are the ones that matter most.
 | Area | iOS |
 |---|---|
 | [Views](views.md) | 56% (53/95) |
-| [View modifiers](view-modifiers.md) | 34% (149/433) |
+| [View modifiers](view-modifiers.md) | 43% (186.5/433) |
 | [Text and Image methods](text-and-image.md) | 56% (19/34) |
-| [Shapes](shapes.md) | 87% (29.5/34) |
-| [Styles](styles.md) | 70% (83.5/120) |
+| [Shapes](shapes.md) | 90% (30.5/34) |
+| [Styles](styles.md) | 74% (88.5/120) |
 | [Gestures](gestures.md) | 82% (11.5/14) |
 | [Scenes](scenes.md) | 67% (15.5/23) |
-| [Property wrappers](property-wrappers.md) | 60% (12/20) |
-| [Environment values](environment-values.md) | 27% (31.5/118) |
-| [Protocols](protocols.md) | 31% (24/78) |
-| [Other types](other-types.md) | 39% (158.5/410) |
-| [Outside SwiftUI](outside-swiftui.md) | 64% (7/11) |
-| **Total** | **43% (594/1390)** |
+| [Property wrappers](property-wrappers.md) | 68% (13.5/20) |
+| [Environment values](environment-values.md) | 33% (39/118) |
+| [Protocols](protocols.md) | 37% (28.5/78) |
+| [Other types](other-types.md) | 45% (182.5/410) |
+| [Outside SwiftUI](outside-swiftui.md) | 64% (9/14) |
+| **Total** | **49% (677/1393)** |
 <!-- coverage:end -->
 
 Refresh with `node scripts/api-coverage.mjs`; CI runs it with `--check`.
