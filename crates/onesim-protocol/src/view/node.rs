@@ -434,6 +434,16 @@ pub struct Section {
     pub toggle: Option<u64>,
     #[serde(default)]
     pub rows: Vec<ViewNode>,
+    /// `.listSectionSeparator`: the separator at the section's top and bottom (and a first row's top / last row's
+    /// bottom `.listRowSeparator`, which take precedence).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separator: Option<super::EdgeVisibility>,
+    /// `.listSectionSpacing` at the section (its own or the list's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<super::SectionSpacing>,
+    /// `.headerProminence`: `increased` draws the header in bold primary title text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prominence: Option<super::Prominence>,
 }
 
 /// `listRow` modifier on a list row (section T).
@@ -451,6 +461,18 @@ pub struct ListRowMod {
     /// A row being reordered is drawn this far (pt) below its place, above the other rows.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub lift: f64,
+    /// `.listRowBackground`: drawn across the whole row in place of the cell's own background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<Box<ViewNode>>,
+    /// `.listRowInsets`: content insets (missing edges keep the style's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insets: Option<super::RowInsets>,
+    /// `.listRowSeparator`: separator above / below the row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separator: Option<super::EdgeVisibility>,
+    /// `.listRowSeparatorTint`: separator colors above / below the row.
+    #[serde(default, rename = "separatorTint", skip_serializing_if = "Option::is_none")]
+    pub separator_tint: Option<super::EdgeTint>,
 }
 
 /// `.swipeActions` (and swipe-to-delete) state of a row. `open` is the edge whose actions show at rest (the row moved
@@ -2484,6 +2506,30 @@ mod tests {
         // An ordinary stack still parses with no pinned field.
         let plain: ViewNode = serde_json::from_str(r#"{"kind":"hstack","id":"h","children":[]}"#).unwrap();
         assert!(matches!(plain.kind, ViewKind::HStack { pinned: None, .. }));
+    }
+
+    #[test]
+    fn control_styling_modifiers_parse() {
+        let n: ViewNode = serde_json::from_value(json!({"kind": "empty", "id": "e", "modifiers": [
+            {"labelStyle": "iconOnly"}, {"controlSize": "extraLarge"},
+            {"buttonBorderShape": {"shape": "roundedRectangle", "radius": 4.0}}, {"buttonBorderShape": {"shape": "circle"}},
+            {"menuIndicator": "hidden"}, {"redacted": "placeholder"}, {"redacted": null},
+            {"symbolVariant": ["slash", "circle", "fill"]}, {"symbolVariant": []},
+            {"symbolEffect": {"effect": "scale", "direction": "up", "active": true}}, {"preferredColorScheme": "dark"}
+        ]})).unwrap();
+        assert_eq!(n.modifiers[0], Modifier::LabelStyle(LabelStyleKind::IconOnly));
+        assert_eq!(n.modifiers[1], Modifier::ControlSize(ControlSize::ExtraLarge));
+        assert_eq!(n.modifiers[2], Modifier::ButtonBorderShape(ButtonBorderShape { shape: BorderShapeKind::RoundedRectangle, radius: Some(4.0) }));
+        assert_eq!(n.modifiers[3], Modifier::ButtonBorderShape(ButtonBorderShape { shape: BorderShapeKind::Circle, radius: None }));
+        assert_eq!(n.modifiers[4], Modifier::MenuIndicator(IndicatorVisibility::Hidden));
+        assert_eq!(n.modifiers[5], Modifier::Redacted(Some(RedactionStyle::Placeholder)));
+        assert_eq!(n.modifiers[6], Modifier::Redacted(None));
+        assert_eq!(n.modifiers[7], Modifier::SymbolVariant(vec![SymbolVariantPart::Slash, SymbolVariantPart::Circle, SymbolVariantPart::Fill]));
+        assert_eq!(n.modifiers[8], Modifier::SymbolVariant(vec![]));
+        assert_eq!(n.modifiers[9], Modifier::SymbolEffect(SymbolEffectMod { effect: "scale".into(), direction: Some("up".into()), active: true }));
+        assert_eq!(n.modifiers[10], Modifier::PreferredColorScheme(crate::Appearance::Dark));
+        let again: ViewNode = serde_json::from_value(serde_json::to_value(&n).unwrap()).unwrap();
+        assert_eq!(n, again);
     }
 
     #[test]

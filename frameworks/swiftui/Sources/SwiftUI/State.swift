@@ -169,7 +169,10 @@ public protocol EnvironmentKey {
 }
 
 // Built-in values default to live runtime state; `.environment(_:_:)` overrides them for a subtree.
-struct _ColorSchemeKey: EnvironmentKey { static var defaultValue: ColorScheme { _Runtime.shared.appearance == "dark" ? .dark : .light } }
+struct _ColorSchemeKey: EnvironmentKey {
+    /// A `.preferredColorScheme` in the tree wins over the system appearance.
+    static var defaultValue: ColorScheme { _PreferredScheme.applied ?? (_Runtime.shared.appearance == "dark" ? .dark : .light) }
+}
 struct _DynamicTypeKey: EnvironmentKey { static var defaultValue: DynamicTypeSize { _Runtime.shared.dynamicType } }
 /// iPad (shorter side >= 700 pt): regular both ways. iPhone: vertical is compact in landscape; horizontal is regular
 /// only for landscape Plus/Max widths (>= 896 pt).
@@ -358,6 +361,9 @@ struct _EnvironmentValueView<Content: View, Value>: View, _Flattenable {
             rt.envLocal.formUnion(env.setKeys)
             rt.disabled = rt.disabled || !env.isEnabled   // a disabled ancestor wins, as with `.disabled`
             rt.layoutDirection = env.layoutDirection
+            if keyPath as AnyKeyPath == \EnvironmentValues.labelsVisibility, env.labelsVisibility != .automatic {
+                rt.styles.labelsHidden = env.labelsVisibility == .hidden
+            }
         }
         let savedDirection = _Runtime.shared.layoutDirection
         defer { _Runtime.shared.layoutDirection = savedDirection }
@@ -372,6 +378,10 @@ struct _EnvironmentValueView<Content: View, Value>: View, _Flattenable {
         if key == \EnvironmentValues.lineSpacing, env.lineSpacing.isFinite { modifier["lineSpacing"] = Double(env.lineSpacing) }
         if key == \EnvironmentValues.imageScale { modifier["imageScale"] = env.imageScale == .small ? "small" : env.imageScale == .large ? "large" : "medium" }
         if key == \EnvironmentValues.backgroundStyle, let style = env.backgroundStyle { modifier["backgroundPaint"] = style._json }
+        if key == \EnvironmentValues.controlSize { modifier["controlSize"] = env.controlSize._wire }
+        if key == \EnvironmentValues.menuIndicatorVisibility { modifier["menuIndicator"] = env.menuIndicatorVisibility._wire }
+        if key == \EnvironmentValues.symbolVariants { modifier["symbolVariant"] = env.symbolVariants._wire }
+        if key == \EnvironmentValues.redactionReasons { modifier["redacted"] = env.redactionReasons._drawsPlaceholder ? "placeholder" : NSNull() }
         if modifier.isEmpty { return SwiftUI._children(view, path) }
         return _modTargets(view, path).map { var n = $0; n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [modifier]; return n }
     }
@@ -423,7 +433,8 @@ struct _TapView<Content: View>: View, _Primitive {
             return _attachGesture([node], path, .normal) { g._recognizer($0) }[0]
         }
         let inner = _eval(content, path + "/0")
-        if rt.enclosingGesture || ((inner["modifiers"] as? [Node])?.contains(where: { $0["gesture"] != nil }) ?? false) {
+        // A `.contentShape` makes the tap a gesture view, hit only inside the shape (section AA).
+        if rt.enclosingGesture || ((inner["modifiers"] as? [Node])?.contains(where: { $0["gesture"] != nil || $0["contentShape"] != nil }) ?? false) {
             guard !rt.disabled else { return inner }
             let g = TapGesture(count: 1).onEnded(action)
             return _attachGesture([inner], path, .normal) { g._recognizer($0) }[0]
