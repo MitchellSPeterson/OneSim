@@ -4,7 +4,7 @@ use crate::{ForegroundPalette, ShapePaint, VisualOp};
 use super::accessibility::AccessibilityMod;
 use super::animation::{AnimationSpec, ContentTransitionKind, MatchedGeometryMod, TransitionSpec};
 use super::color::Color;
-use super::inf;
+use super::{inf, is_false, is_true, yes};
 use super::node::{Axis, ListRowMod, ViewNode};
 use super::shape::ContainerShapeSpec;
 use super::text::{
@@ -163,6 +163,89 @@ pub enum ContentMode {
     Fill,
 }
 
+/// Built-in `LabelStyle`s (`.labelStyle(_:)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LabelStyleKind {
+    #[default]
+    Automatic,
+    TitleAndIcon,
+    IconOnly,
+    TitleOnly,
+}
+
+/// `ControlSize`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ControlSize {
+    Mini,
+    Small,
+    #[default]
+    Regular,
+    Large,
+    ExtraLarge,
+}
+
+/// `ButtonBorderShape`: `radius` is set for `roundedRectangle(radius:)`.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct ButtonBorderShape {
+    pub shape: BorderShapeKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BorderShapeKind {
+    #[default]
+    Automatic,
+    Capsule,
+    RoundedRectangle,
+    Circle,
+}
+
+/// SwiftUI `Visibility` for indicators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IndicatorVisibility {
+    #[default]
+    Automatic,
+    Visible,
+    Hidden,
+}
+
+/// How a redacted subtree draws: `placeholder` bars, or `privacy` (a `.privacySensitive()` view under the
+/// `.privacy` reason).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RedactionStyle {
+    Placeholder,
+    Privacy,
+}
+
+/// One `SymbolVariants` component. The host appends them to symbol names as `.slash`, the shape, then `.fill`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SymbolVariantPart {
+    Circle,
+    Square,
+    Rectangle,
+    Fill,
+    Slash,
+}
+
+/// A symbol effect: `effect` is the effect's name (`bounce`, `pulse`, `variableColor`, `scale`, `appear`,
+/// `disappear`, `replace`, `wiggle`, `rotate`, `breathe`, `drawOn`, `drawOff`), `direction` its variant (`up`,
+/// `down`, ...), `active` whether an indefinite effect is on. `scale` and `disappear` change the resting symbol.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SymbolEffectMod {
+    pub effect: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+    #[serde(default)]
+    pub active: bool,
+}
+
 /// `SymbolRenderingMode` (section O).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -241,6 +324,85 @@ pub struct ScrollRefresh {
     pub refreshing: bool,
 }
 
+/// `.fixedSize(horizontal:vertical:)`: the view gets its ideal size on each fixed axis (section AA).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FixedSize {
+    #[serde(default = "yes")]
+    pub horizontal: bool,
+    #[serde(default = "yes")]
+    pub vertical: bool,
+}
+
+/// `Edge.Set` bits, as Swift's raw values: top 1, leading 2, bottom 4, trailing 8.
+pub const EDGE_TOP: u8 = 1;
+pub const EDGE_LEADING: u8 = 2;
+pub const EDGE_BOTTOM: u8 = 4;
+pub const EDGE_TRAILING: u8 = 8;
+/// `SafeAreaRegions` bits, as Swift's raw values: container 1, keyboard 2.
+pub const REGION_CONTAINER: u8 = 1;
+pub const REGION_KEYBOARD: u8 = 2;
+
+fn all_edges() -> u8 {
+    EDGE_TOP | EDGE_LEADING | EDGE_BOTTOM | EDGE_TRAILING
+}
+fn all_regions() -> u8 {
+    REGION_CONTAINER | REGION_KEYBOARD
+}
+
+/// `.ignoresSafeArea(_:edges:)` / `.edgesIgnoringSafeArea(_:)` (section AA).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IgnoresSafeArea {
+    /// `SafeAreaRegions` bits (container 1, keyboard 2).
+    #[serde(default = "all_regions")]
+    pub regions: u8,
+    /// `Edge.Set` bits (top 1, leading 2, bottom 4, trailing 8).
+    #[serde(default = "all_edges")]
+    pub edges: u8,
+}
+
+/// Edge a `.safeAreaInset` view is placed on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InsetEdge {
+    Top,
+    Bottom,
+    Leading,
+    Trailing,
+}
+
+/// `.safeAreaInset(edge:alignment:spacing:content:)` (section AA).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SafeAreaInset {
+    pub edge: InsetEdge,
+    /// Cross-axis alignment of the inset view (`leading`/`center`/`trailing` or `top`/`center`/`bottom`).
+    #[serde(default)]
+    pub alignment: Alignment,
+    /// `null` uses the default spacing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<f64>,
+    pub view: Box<ViewNode>,
+}
+
+/// `.contentShape(_:_:eoFill:)` (section AA): `view` is the shape, laid out in the modified view's frame.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContentShapeMod {
+    pub view: Box<ViewNode>,
+    #[serde(default, rename = "eoFill", skip_serializing_if = "is_false")]
+    pub eo_fill: bool,
+    /// `ContentShapeKinds` includes `.interaction` (the hit-test region).
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub interaction: bool,
+}
+
+/// `.aspectRatio(_:contentMode:)` on any view (section AA). `null` ratio uses the view's ideal size.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AspectRatio {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ratio: Option<f64>,
+    #[serde(rename = "contentMode")]
+    pub content_mode: ContentMode,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SwiftInputTarget {
     pub id: String,
@@ -300,6 +462,8 @@ pub enum Modifier {
     RowMinHeight(f64),
     /// List row state (section T): swipe actions. Read by `list`.
     ListRow(Box<ListRowMod>),
+    /// List-wide row spacing and minimum row height (section T). Read by `list`.
+    ListLayout(Box<super::ListLayoutMod>),
     /// `.contentMargins`: the inset already resolved onto each edge.
     ContentMargins(Edges),
     /// `.scrollIndicators(_:axes:)`.
@@ -344,6 +508,24 @@ pub enum Modifier {
     MinimumScaleFactor(f64),
     /// Additional spacing between text lines, in points.
     LineSpacing(f64),
+    /// `.labelStyle(_:)` with a built-in style, inherited by `label` descendants. Custom styles are evaluated by the guest.
+    LabelStyle(LabelStyleKind),
+    /// `.controlSize(_:)` / `\.controlSize`, inherited by controls below.
+    ControlSize(ControlSize),
+    /// `.buttonBorderShape(_:)`, inherited by bordered buttons below.
+    ButtonBorderShape(ButtonBorderShape),
+    /// `.menuIndicator(_:)` / `\.menuIndicatorVisibility`, inherited by menu pickers below.
+    MenuIndicator(IndicatorVisibility),
+    /// The resolved redaction of this subtree: `.redacted(reason:)`, `.privacySensitive()` under `.privacy`, and
+    /// `.unredacted()` (`null`).
+    Redacted(Option<RedactionStyle>),
+    /// The resolved `\.symbolVariants` (`.symbolVariant(_:)` adds to the inherited set). Empty means none.
+    SymbolVariant(Vec<SymbolVariantPart>),
+    /// `.symbolEffect(_:options:isActive:)` / `(_:options:value:)`: the effect's resting state.
+    SymbolEffect(SymbolEffectMod),
+    /// `.preferredColorScheme(_:)`. The guest puts the resolved preference on the root node; the host renders the
+    /// whole window in it.
+    PreferredColorScheme(crate::Appearance),
     /// `.symbolRenderingMode(_:)`.
     SymbolRenderingMode(Option<SymbolMode>),
     /// `.symbolVariableValueMode(_:)`.
@@ -364,4 +546,26 @@ pub enum Modifier {
     ContentTransition(ContentTransitionKind),
     /// Accessibility semantics (section U). One partial record per call; the host merges them.
     Accessibility(Box<AccessibilityMod>),
+    /// `.fixedSize` (section AA).
+    FixedSize(FixedSize),
+    /// `.hidden()`: laid out, not drawn, not hit-tested, hidden from accessibility (section AA).
+    Hidden,
+    /// `.zIndex(_:)`: front-to-back order among siblings (section AA).
+    ZIndex(f64),
+    /// `.position(x:y:)`: centers the view at (x, y) in a frame that fills the proposal (section AA).
+    Position(Offset),
+    /// `.ignoresSafeArea` / `.edgesIgnoringSafeArea` (section AA).
+    IgnoresSafeArea(IgnoresSafeArea),
+    /// `.safeAreaInset` (section AA).
+    SafeAreaInset(Box<SafeAreaInset>),
+    /// `.safeAreaPadding`: lengths resolved onto each edge (section AA).
+    SafeAreaPadding(Edges),
+    /// `.contentShape` (section AA).
+    ContentShape(Box<ContentShapeMod>),
+    /// `.allowsHitTesting(_:)` (section AA).
+    AllowsHitTesting(bool),
+    /// `.aspectRatio(_:contentMode:)` on any view (section AA).
+    AspectRatio(AspectRatio),
+    /// `.coordinateSpace(_:)`: names this view's frame for `frame(in: .named(_))` and gestures (section AA).
+    CoordinateSpace(String),
 }

@@ -86,6 +86,24 @@ pub(super) const PRESENT_GLASS_27_DARK: (f32, f32) = (0.49, 0.125);
 /// Space above the sheet content (a list starts this far below the sheet's top edge).
 pub(super) const SHEET_CONTENT_TOP: f64 = 35.0;
 
+// Control styling (iOS 27.2, measured on tests/fixtures/ios27/swiftui-control-styling-ios).
+/// Resting `.symbolEffect(.scale.up/.down, isActive: true)` scale.
+pub(super) const SYMBOL_SCALE_UP: f32 = 1.28;
+pub(super) const SYMBOL_SCALE_DOWN: f32 = 0.53;
+/// Placeholder redaction: bar alpha over the content color, bar height per point of type, bar corner radius.
+pub(super) const REDACTION_ALPHA: f32 = 0.16;
+pub(super) const REDACTION_BAR: f64 = 0.7;
+pub(super) const REDACTION_RADIUS: f64 = 2.5;
+/// Last-line bar: this much shorter than the text; a privacy-sensitive bar is also inset (leading, trailing).
+pub(super) const REDACTION_TRIM: f64 = 4.0;
+pub(super) const REDACTION_PRIVACY_INSET: (f64, f64) = (8.0, 6.33);
+/// A redacted symbol: a point-size square with this inset on each side of its frame.
+pub(super) const REDACTION_IMAGE_INSET: f64 = 1.33;
+/// Bordered buttons by control size: (font pt, horizontal pad, vertical pad, rounded-rectangle radius).
+pub(super) const BUTTON_SMALL: (f32, f64, f64, f64) = (15.0, 10.0, 5.0, 6.0);
+pub(super) const BUTTON_REGULAR: (f32, f64, f64, f64) = (17.0, 12.0, 7.0, 7.0);
+pub(super) const BUTTON_LARGE: (f32, f64, f64, f64) = (17.0, 20.0, 15.0, 8.5);
+
 // Form controls (iOS 26.5, measured on `form*.png` in tests/fixtures/showcase-ios).
 /// Menu picker: chevron.up.chevron.down (pt, weight), gap after the value, trailing inset.
 pub(super) const PICKER_CHEVRON: (f64, u16) = (13.0, 600);
@@ -245,6 +263,14 @@ pub(super) const HEADER_PAD: f64 = 20.0;
 /// Footer text this far under its section, and the footer cell this far under the text (29.67pt for one line).
 pub(super) const FOOTER_TOP: f64 = 8.0;
 pub(super) const FOOTER_BOTTOM: f64 = 6.0;
+/// `.listSectionSpacing(.compact)` between grouped sections (iOS 27.2, list-rows spacing).
+pub(super) const COMPACT_SECTION_GAP: f64 = 6.0;
+/// `.headerProminence(.increased)` header weight (title 3 size, primary color; iOS 27.2, list-rows rows).
+pub(super) const PROMINENT_HEADER_WEIGHT: u16 = 700;
+/// Separator over a row's own `.listRowBackground` (light, dark): translucent, so the background shows through
+/// (iOS 27.2, list-rows rows: 232 on white, (232, 187, 8) on yellow).
+pub(super) type Rgba = (u8, u8, u8, f32);
+pub(super) const SEPARATOR_OVER: (Rgba, Rgba) = ((60, 60, 67, 0.118), (84, 84, 88, 0.5));
 /// Plain and inset lists: gap above each section (and below the last) (iOS 27.2, swiftui-forms plain / inset).
 pub(super) const PLAIN_SECTION_GAP: f64 = 22.0;
 /// Collapsible (sidebar) section header chevron: point size and weight (iOS 27.2, swiftui-forms sidebar).
@@ -328,11 +354,20 @@ pub(super) struct Lay {
     pub(super) shared_kids: Option<(f64, Arc<ListContent>)>,
     /// Child that is the modified view when `kids` also holds a decoration (background, overlay, mask).
     pub(super) content_child: Option<u8>,
+    /// `.zIndex`: paint and hit order among siblings (stable, ascending; section AA).
+    pub(super) z: f64,
+    /// `.ignoresSafeArea`: re-laid out into the safe-area insets it touches after placement (section AA).
+    pub(super) ignore: Option<Box<super::safe_area::IgnoreSafe>>,
+    /// The safe area of this subtree: insets from this frame (root, navigation content, `.safeAreaInset`, ...).
+    pub(super) safe: Option<super::safe_area::SafeRegion>,
 }
 
 impl Lay {
     pub(super) fn new(size: Size, node: Option<Node>, kids: Vec<(f64, f64, Lay)>) -> Self {
-        Self { size, node: node.map(Box::new), kids, infl: (0.0, 0.0, 0.0, 0.0), embedded: None, shared_kids: None, content_child: None }
+        Self {
+            size, node: node.map(Box::new), kids, infl: (0.0, 0.0, 0.0, 0.0), embedded: None, shared_kids: None, content_child: None,
+            z: 0.0, ignore: None, safe: None,
+        }
     }
 }
 
@@ -362,6 +397,9 @@ pub(super) struct Env {
     /// Top/bottom safe-area insets for full-bleed scrollers (consumed by list/scroll).
     pub(super) safe_top: f64,
     pub(super) bottom_inset: f64,
+    /// Horizontal safe-area insets a scroller adds to its content (`.safeAreaPadding`, `.safeAreaInset`; section AA).
+    pub(super) safe_leading: f64,
+    pub(super) safe_trailing: f64,
     /// `imageScale` in effect for symbols.
     pub(super) img: ImageScale,
     /// Laid out as (part of) a list row: `Label` uses the fixed icon column and accent icon.
@@ -406,6 +444,18 @@ pub(super) struct Env {
     pub(super) sym_original: bool,
     /// 0 nearest, 1 bilinear, 2 bicubic.
     pub(super) img_filter: u8,
+    /// Built-in `.labelStyle` in effect.
+    pub(super) label_style: onesim_protocol::LabelStyleKind,
+    pub(super) control_size: onesim_protocol::ControlSize,
+    pub(super) border_shape: onesim_protocol::ButtonBorderShape,
+    pub(super) menu_indicator_hidden: bool,
+    /// `.redacted`: 0 none, 1 placeholder, 2 privacy.
+    pub(super) redacted: u8,
+    /// `\.symbolVariants` bits: 1 circle, 2 square, 4 rectangle, 8 fill, 16 slash.
+    pub(super) sym_variants: u8,
+    /// Resting symbol effect: scale and visibility.
+    pub(super) sym_scale: f32,
+    pub(super) sym_hidden: bool,
 }
 
 
@@ -543,6 +593,8 @@ pub(super) fn gesture_layer(id: String, g: &onesim_protocol::GestureMod, inner: 
     let mut n = Node::new(id, "gesture");
     n.gesture = Some(Box::new(g.clone()));
     n.inspect = false;
+    // Reached through its content (or a `.contentShape`), never by its own bounds (section AA).
+    n.hit_content = true;
     // Touches land where an `.offset` moved the content, so the gesture frame moves with it.
     let (dx, dy) = moved_by(&inner);
     let size = inner.size;
@@ -695,9 +747,26 @@ pub(super) fn content_margins(mods: &[Modifier]) -> Edges {
     e
 }
 
-/// A row's own minimum height (`rowMinHeight`), else the list default.
-pub(super) fn row_min_height(row: &ViewNode) -> f64 {
-    row.modifiers.iter().rev().find_map(|m| if let Modifier::RowMinHeight(h) = m { Some(*h) } else { None }).unwrap_or(ROW_MIN_H)
+/// A row's own minimum height (`rowMinHeight`), else the list's (`list_default`).
+pub(super) fn row_min_height(row: &ViewNode, list_default: f64) -> f64 {
+    row.modifiers.iter().rev().find_map(|m| if let Modifier::RowMinHeight(h) = m { Some(*h) } else { None }).unwrap_or(list_default)
+}
+
+/// A list's `listLayout` modifier (row spacing, minimum row height).
+pub(super) fn list_layout(v: &ViewNode) -> Option<onesim_protocol::ListLayoutMod> {
+    v.modifiers.iter().rev().find_map(|m| if let Modifier::ListLayout(l) = m { Some(**l) } else { None })
+}
+
+/// Space between two adjacent grouped sections: the larger of their `.listSectionSpacing` values (iOS 27.2,
+/// list-rows spacing: compact 6, custom as given, default 17.7).
+pub(super) fn section_gap(upper: Option<onesim_protocol::SectionSpacing>, lower: Option<onesim_protocol::SectionSpacing>) -> f64 {
+    use onesim_protocol::SectionSpacing;
+    let value = |s: Option<SectionSpacing>| match s {
+        Some(SectionSpacing::Compact) => COMPACT_SECTION_GAP,
+        Some(SectionSpacing::Points(p)) => p,
+        Some(SectionSpacing::Default) | None => SECTION_GAP,
+    };
+    value(upper).max(value(lower))
 }
 
 pub(super) fn cell_columns(cell: &ViewNode) -> usize {
@@ -782,6 +851,8 @@ impl Env {
             tint: None,
             safe_top: 0.0,
             bottom_inset: 0.0,
+            safe_leading: 0.0,
+            safe_trailing: 0.0,
             img: ImageScale::Medium,
             in_row: false,
             in_toolbar: false,
@@ -812,6 +883,14 @@ impl Env {
             sym_grad: false,
             sym_original: false,
             img_filter: 2,
+            label_style: onesim_protocol::LabelStyleKind::Automatic,
+            control_size: onesim_protocol::ControlSize::Regular,
+            border_shape: onesim_protocol::ButtonBorderShape { shape: onesim_protocol::BorderShapeKind::Automatic, radius: None },
+            menu_indicator_hidden: false,
+            redacted: 0,
+            sym_variants: 0,
+            sym_scale: 1.0,
+            sym_hidden: false,
         }
     }
 }

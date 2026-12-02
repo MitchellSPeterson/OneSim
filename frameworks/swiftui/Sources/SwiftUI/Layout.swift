@@ -25,13 +25,22 @@ public struct EdgeInsets: Equatable {
 
 public struct GeometryProxy {
     let geo: _Geo
+    /// The reader's view path: named coordinate spaces resolve to its nearest declaring ancestor (section AA).
+    var path: String = ""
     public var size: CGSize { CGSize(width: geo.w, height: geo.h) }
     public var safeAreaInsets: EdgeInsets {
         EdgeInsets(top: geo.safeTop, leading: geo.safeLeading, bottom: geo.safeBottom, trailing: geo.safeTrailing)
     }
-    /// `.local` is the proposal at the origin. `.global` and a named space are the host frame (named == global).
+    /// `.local` is the proposal at the origin, `.global` the host frame, and a named space the host frame relative to
+    /// the nearest enclosing view with that name (the screen when none declares it).
     public func frame(in coordinateSpace: CoordinateSpace) -> CGRect {
-        coordinateSpace == .local ? CGRect(x: 0, y: 0, width: geo.w, height: geo.h) : CGRect(x: geo.x, y: geo.y, width: geo.w, height: geo.h)
+        switch coordinateSpace {
+        case .local: return CGRect(x: 0, y: 0, width: geo.w, height: geo.h)
+        case .global: return CGRect(x: geo.x, y: geo.y, width: geo.w, height: geo.h)
+        case .named(let name):
+            let origin = _Spaces.shared.frame(_spaceName(name), for: path)?.origin ?? .zero
+            return CGRect(x: geo.x - origin.x, y: geo.y - origin.y, width: geo.w, height: geo.h)
+        }
     }
 }
 
@@ -42,7 +51,7 @@ public struct GeometryReader<Content: View>: View, _Primitive {
     public init(@ViewBuilder content: @escaping (GeometryProxy) -> Content) { self.content = content }
     func _emit(_ path: String) -> Node {
         let g = _Runtime.shared.geometries[path] ?? _Runtime.shared.fallbackGeo()
-        return ["kind": "geometry", "id": path, "proposal": [g.w, g.h], "child": _eval(content(GeometryProxy(geo: g)), path + "/0")]
+        return ["kind": "geometry", "id": path, "proposal": [g.w, g.h], "child": _eval(content(GeometryProxy(geo: g, path: path)), path + "/0")]
     }
 }
 

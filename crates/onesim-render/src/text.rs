@@ -1263,6 +1263,14 @@ impl Fonts {
         r
     }
 
+    /// Width of each visible line of `text` wrapped at `width` (points, leading-aligned).
+    pub(crate) fn line_widths(&mut self, text: &str, f: &FontSpec, width: Option<f32>, spans: &[Span]) -> Vec<f64> {
+        let b = self.buffer(text, &FontSpec { align: TextAlign::Leading, ..*f }, width, spans);
+        b.layout_runs().take(f.visible_lines())
+            .map(|run| f64::from((run.line_w + line_indent(&b.lines[run.line_i])) * width_scale(f.width)))
+            .collect()
+    }
+
     pub(crate) fn compose_intrinsic_width(&mut self, text: &crate::TextRun, minimum: bool) -> f32 {
         let spec = FontSpec { lines: None, no_wrap: true, ..text.font };
         let buffer = self.buffer(&text.text, &spec, None, &text.spans);

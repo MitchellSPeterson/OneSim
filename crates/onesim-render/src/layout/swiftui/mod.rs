@@ -14,7 +14,7 @@ use crate::scene::{Color, CustomShapeEval, Glyph, Node, Pager, Rect, Role, Scene
 use crate::symbols::{self, SymbolSpec};
 use crate::text::{FontSpec, Fonts, Span, TextAlign};
 use onesim_protocol::{
-    Alignment, AnimationSpec, Appearance, Axis, ButtonStyle, ConcentricCorners, ContainerShapeSpec, ContentMode, ContentTransitionKind, CornerStyleSpec, Detent, DisplayMode, DynamicTypeSize, Edges, FitAxes, Font, GaugeStyle, GlassShapeKind, GlassVariant, GridTrack, ImageScale, IosVersion, Layer, LineCap, LineJoin, ListStyle, MatchedGeometryMod, MatchedProps, Modifier, PageIndexBackground, PageIndexDisplay, PickerOption, PickerStyle, RoundedCornerStyle, ScrollSnap, Section, Semantic, ShapeKind, ShapeSizeHint, TabPage, TrackSize, TransitionSpec, UniformCorners, ViewKind, ViewNode,
+    Alignment, AnimationSpec, Appearance, Axis, ButtonStyle, ConcentricCorners, ContainerShapeSpec, ContentMode, ContentTransitionKind, CornerStyleSpec, Detent, DisplayMode, DynamicTypeSize, Edges, FitAxes, Font, GaugeStyle, GlassShapeKind, GlassVariant, GridTrack, ImageScale, LabelStyleKind, IosVersion, Layer, LineCap, LineJoin, ListStyle, MatchedGeometryMod, MatchedProps, Modifier, PageIndexBackground, PageIndexDisplay, PickerOption, PickerStyle, RoundedCornerStyle, ScrollSnap, Section, Semantic, ShapeKind, ShapeSizeHint, TabPage, TrackSize, TransitionSpec, UniformCorners, ViewKind, ViewNode,
 };
 
 use std::borrow::Cow;
@@ -33,6 +33,11 @@ mod presentation;
 mod share;
 use presentation::{lifted_copy, SheetStyle};
 mod shapes;
+mod safe_area;
+#[cfg(test)]
+mod styling_tests;
+#[cfg(test)]
+mod list_rows_tests;
 
 pub use crate::layout::common::SceneParams;
 use crate::layout::common::{
@@ -145,6 +150,10 @@ struct Ctx<'a> {
     /// Animation specs referenced by `Env::anim` (keeps `Env` `Copy` and small).
     anims: Vec<AnimationSpec>,
     has_container_shapes: bool,
+    /// Some view ignores the safe area: `resolve_safe_area` runs after placement (section AA).
+    has_safe_ignores: bool,
+    /// View subtrees re-laid out by `resolve_safe_area`, kept alive so `memo` addresses stay unique.
+    keep: Vec<Arc<ViewNode>>,
 }
 
 
@@ -175,6 +184,8 @@ fn ctx<'a>(params: &'a SceneParams, fonts: &'a mut Fonts) -> Ctx<'a> {
         sheet_up: false,
         anims: Vec::new(),
         has_container_shapes: false,
+        has_safe_ignores: false,
+        keep: Vec::new(),
     }
 }
 
@@ -343,7 +354,8 @@ fn layout_inner<'a>(root: &ViewNode, params: &'a SceneParams<'a>, fonts: &'a mut
     // A right status column (iPhone Duo) narrows the content; full-width backgrounds still reach the edge.
     let wc = w - params.device.safe_right;
     let geo = Geo { w: wc, h, safe_top, safe_bottom, dev_bottom, body };
-    let lay = cx.place_root(root, &geo);
+    let mut lay = cx.place_root(root, &geo);
+    cx.resolve_safe_area(&mut lay);
     flatten(lay, 0.0, 0.0, Some(0), 1.0, &mut nodes);
     apply_matched_geometry(&mut nodes);
     if wc < w {
@@ -422,6 +434,8 @@ fn layout_inner<'a>(root: &ViewNode, params: &'a SceneParams<'a>, fonts: &'a mut
                 cx.popover(title_visible.then_some(title.as_str()), message.as_deref(), actions, rect, *dismiss, &geo)
             }
         };
+        let mut lay = lay;
+        cx.resolve_safe_area(&mut lay);
         flatten(lay, 0.0, 0.0, Some(0), 1.0, &mut nodes);
     }
     if cx.has_container_shapes {
@@ -474,6 +488,7 @@ fn flatten_tree(lay: Lay, x: f64, y: f64, mut parent: Option<usize>, mut opacity
         }
         n.parent = parent;
         n.decoration |= parent.is_some_and(|i| out[i].decoration);
+        n.hit_off |= parent.is_some_and(|i| out[i].hit_off);
         if n.decoration {
             n.strip_interactive();
         }
@@ -493,7 +508,12 @@ fn flatten_tree(lay: Lay, x: f64, y: f64, mut parent: Option<usize>, mut opacity
             flatten_tree_ref(k, x + dx, y + dy + y_off, parent, opacity, out, modals);
         }
     }
-    for (dx, dy, k) in lay.kids {
+    let mut kids = lay.kids;
+    if lay.content_child.is_none() && kids.iter().any(|k| k.2.z != 0.0) {
+        // `.zIndex`: siblings paint (and hit-test) in ascending order; equal ones keep their order.
+        kids.sort_by(|a, b| a.2.z.total_cmp(&b.2.z));
+    }
+    for (dx, dy, k) in kids {
         flatten_tree(k, x + dx, y + dy, parent, opacity, out, modals);
     }
 }
@@ -509,6 +529,7 @@ fn flatten_tree_ref(lay: &Lay, x: f64, y: f64, mut parent: Option<usize>, mut op
         }
         n.parent = parent;
         n.decoration |= parent.is_some_and(|i| out[i].decoration);
+        n.hit_off |= parent.is_some_and(|i| out[i].hit_off);
         if n.decoration {
             n.strip_interactive();
         }
@@ -528,7 +549,12 @@ fn flatten_tree_ref(lay: &Lay, x: f64, y: f64, mut parent: Option<usize>, mut op
             flatten_tree_ref(k, x + dx, y + dy + y_off, parent, opacity, out, modals);
         }
     }
-    for (dx, dy, k) in &lay.kids {
+    let mut order: Vec<usize> = (0..lay.kids.len()).collect();
+    if lay.content_child.is_none() && lay.kids.iter().any(|k| k.2.z != 0.0) {
+        order.sort_by(|&a, &b| lay.kids[a].2.z.total_cmp(&lay.kids[b].2.z));
+    }
+    for i in order {
+        let (dx, dy, k) = &lay.kids[i];
         flatten_tree_ref(k, x + dx, y + dy, parent, opacity, out, modals);
     }
 }
@@ -1059,8 +1085,10 @@ mod tests {
         let single_spaced = scene_for("one", 8.0);
         let delta = by_id(&spaced, "t").bounds.h - by_id(&plain, "t").bounds.h;
         assert!((delta - 16.0).abs() < 1.0, "three lines gain two gaps, got {delta}");
-        assert!((by_id(&plain, "t").bounds.h - by_id(&tight, "t").bounds.h - 16.0).abs() < 1.0);
-        assert!(by_id(&overlapping, "t").bounds.h > 0.0);
+        // Negative spacing only takes the leading away (iOS 27.2): -8 and -10000 both stop at the line height.
+        let lost = by_id(&plain, "t").bounds.h - by_id(&tight, "t").bounds.h;
+        assert!(lost > 0.0 && lost < 4.0, "two gaps lose their leading only, got {lost}");
+        assert_eq!(by_id(&overlapping, "t").bounds.h, by_id(&tight, "t").bounds.h);
         assert!((by_id(&single, "t").bounds.h - by_id(&single_spaced, "t").bounds.h).abs() < 1.0);
     }
 
@@ -1807,7 +1835,8 @@ mod tests {
         use crate::{DragPhase, Effect, Interaction};
         use onesim_protocol::{PointerEvent, PointerKind};
         // Background interaction up through medium: no scrim at medium, so the screen below takes taps.
-        let j = r#"{"kind":"presentation","id":"p","content":{"kind":"button","id":"u","action":3,"label":{"kind":"text","id":"ul","text":"under"}},
+        // The button sits above the sheet: the sheet's own background takes touches on it (section AA).
+        let j = r#"{"kind":"presentation","id":"p","content":{"kind":"vstack","id":"uv","children":[{"kind":"button","id":"u","action":3,"label":{"kind":"text","id":"ul","text":"under"}},{"kind":"spacer","id":"us"}]},
             "layers":[{"kind":"sheet","detents":[{"kind":"medium"},{"kind":"large"}],"dismiss":7,"cornerRadius":16,
               "backgroundInteraction":{"kind":"enabled","upThrough":{"kind":"medium"}},"contentInteraction":"scrolls",
               "background":{"kind":"shape","id":"bg","shape":"rectangle","fill":{"r":1,"g":0.8,"b":0,"a":1}},
