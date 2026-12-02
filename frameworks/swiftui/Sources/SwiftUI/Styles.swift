@@ -55,6 +55,8 @@ struct _Styles {
     var groupBox: _StyleBody<GroupBoxStyleConfiguration>?
     var groupBoxDepth = 0
     var controlGroup: _NamedOr<ControlGroupStyleConfiguration>?
+    /// A custom `LabelStyle` (built-in ones are node modifiers).
+    var label: _StyleBody<LabelStyleConfiguration>?
 }
 
 /// Run `f` with one style cleared (a custom style's own body draws its controls unstyled).
@@ -146,7 +148,7 @@ extension View {
         }
     }
     /// Hides the labels of pickers and toggles (they still name the control for inspection).
-    public func labelsHidden() -> some View { _CtxView(content: self) { $0.styles.labelsHidden = true } }
+    public func labelsHidden() -> some View { labelsVisibility(.hidden) }
 }
 
 // MARK: - Progress view styles

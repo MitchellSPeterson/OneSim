@@ -111,6 +111,12 @@ struct _RowMeta {
     var hasLeading = false, hasTrailing = false
     /// Registered under `.disabled(true)`: no delete control, Delete action, reorder or swipe.
     var disabled = false
+    /// `.deleteDisabled(true)` / `.moveDisabled(true)` on the row.
+    var deleteDisabled: Bool?, moveDisabled: Bool?
+    /// Row traits (`listRow` fields) and section traits set on the row (ListRows.swift).
+    var traits: Node = [:], sectionTraits: Node = [:]
+    /// The kind of node the traits were set on (a row's single child shares the row's id).
+    var traitKind: String?
 }
 
 /// Views whose elements a List can delete and move (`ForEach`).
@@ -331,17 +337,19 @@ func _decorateRow(_ row: Node, editing: Bool) -> Node {
     let off = meta.disabled || rt.disabled
     if st.editing != editing || off { st.open = nil; st.offset = 0; st.full = false; st.editing = editing }
     let close = { st.open = nil; st.offset = 0; st.full = false; if _openSwipe === st { _openSwipe = nil }; rt.markDirty() }
-    let deleteButton: Node? = off ? nil : meta.delete.map { del in
+    let own = meta.traitKind == row["kind"] as? String
+    let delete = own && meta.deleteDisabled == true ? nil : meta.delete, move = own && meta.moveDisabled == true ? nil : meta.move
+    let deleteButton: Node? = off ? nil : delete.map { del in
         ["kind": "button", "id": id + "#delete", "action": rt.registerAction { withAnimation { del() } }, "role": "destructive",
          "label": _eval(Label("Delete", systemImage: "trash"), id + "#delete/l")]
     }
     var leading: [Node] = [], trailing: [Node] = []
     if editing {
         // Edit mode: a delete control opens the row's Delete action; the handle reorders. No swipe actions.
-        if meta.delete == nil || st.open == .leading { st.open = nil }
+        if delete == nil || st.open == .leading { st.open = nil }
         if let deleteButton { trailing = [deleteButton] }
         var kids: [Node] = []
-        if meta.delete != nil {
+        if delete != nil {
             // A red disc with a white bar (drawn, so it looks the same with any symbol set).
             let minus = _eval(ZStack {
                 Circle().fill(Color.red).frame(width: _editControl.disc, height: _editControl.disc)
@@ -351,7 +359,7 @@ func _decorateRow(_ row: Node, editing: Bool) -> Node {
                          "action": off ? 0 : rt.registerAction { st.open = st.open == nil ? .trailing : nil; _openSwipe = st.open == nil ? nil : st; rt.markDirty() }])
         }
         kids.append(row)
-        if let move = meta.move {
+        if let move {
             kids.append(["kind": "spacer", "id": id + "#edit/s", "minLength": 8.0])
             kids.append(_eval(Image(systemName: "line.3.horizontal").font(.system(size: _editControl.handle)).foregroundStyle(Color(json: ["semantic": "tertiary"])),
                               id + "#handle"))
@@ -427,9 +435,28 @@ func _list(_ path: String, style: String, _ rows: () -> [Node]) -> Node {
     let nodes = _without({ $0.inList = true; $0.listStyle = nil }) { rows() }
     var sections = _listSections(nodes)
     for i in sections.indices {
-        sections[i]["rows"] = ((sections[i]["rows"] as? [Node]) ?? []).map { _decorateRow($0, editing: editing) }
+        // Row and section traits (ListRows.swift): `listRow` fields on each row, section fields on its section.
+        var sec = (sections[i]["_traits"] as? Node) ?? [:]
+        sections[i]["_traits"] = nil
+        sections[i]["rows"] = ((sections[i]["rows"] as? [Node]) ?? []).map { row in
+            let (traits, s) = _listTraits(row)
+            sec = _mergeTraits(s, sec)
+            var n = _decorateRow(row, editing: editing)
+            if !traits.isEmpty {
+                var mods = (n["modifiers"] as? [Node]) ?? []
+                if let i = mods.lastIndex(where: { $0["listRow"] != nil }), let lr = mods[i]["listRow"] as? Node {
+                    mods[i] = ["listRow": lr.merging(traits) { a, _ in a }]
+                } else {
+                    mods.append(["listRow": traits])
+                }
+                n["modifiers"] = mods
+            }
+            return n
+        }
+        for (k, v) in _cleanTraits(sec) { sections[i][k] = v }
     }
-    let node: Node = ["kind": "list", "id": path, "style": style, "sections": sections]
+    var node: Node = ["kind": "list", "id": path, "style": style, "sections": sections]
+    if let layout = _listLayout() { node["modifiers"] = [layout] }
     #if os(WASI)
     return node
     #else
@@ -489,6 +516,7 @@ public struct Section<Parent: View, Content: View, Footer: View>: View, _Flatten
                 n[view] = c.count == 1 ? c[0] : ["kind": "vstack", "id": p, "spacing": 0.0, "alignment": "leading", "children": c]
             }
         }
+        _sectionEnvironment(&n)
         put(header, "header", "headerView", path + "#header")
         put(footer, "footer", "footerView", path + "#footer")
         if let isExpanded {
