@@ -31,6 +31,8 @@ const NATIVE_VIEWS = new Set(['RNSScreen', 'RNSModalScreen', 'RNSScreenStack', '
 // Props / events of expo module views (from the modules' Swift View definitions): `getViewConfig` hands them to RN as the
 // native view config, so only listed props reach the host. Event `onFoo` is the direct event `topFoo`.
 const EXPO_VIEWS = {
+  ExpoVideo_VideoView: { events: ['onFirstFrameRender', 'onFullscreenEnter', 'onFullscreenExit', 'onPictureInPictureStart', 'onPictureInPictureStop'], props: ['player', 'nativeControls', 'contentFit', 'contentPosition', 'fullscreenOptions', 'showsTimecodes', 'requiresLinearPlayback', 'allowsPictureInPicture', 'startsPictureInPictureAutomatically', 'allowsVideoFrameAnalysis'] },
+  ExpoVideo_VideoAirPlayButtonView: { events: ['onBeginPresentingRoutes', 'onEndPresentingRoutes'], props: ['tint', 'activeTint', 'prioritizeVideoDevices'] },
   ExpoImage: { events: ['onLoadStart', 'onProgress', 'onError', 'onLoad', 'onDisplay'], props: ['source', 'placeholder', 'contentFit', 'placeholderContentFit', 'contentPosition', 'transition', 'blurRadius', 'tintColor', 'svgVariables', 'priority', 'cachePolicy', 'enableLiveTextInteraction', 'accessible', 'accessibilityLabel', 'accessibilityElementsHidden', 'recyclingKey', 'allowDownscaling', 'autoplay', 'sfEffect', 'symbolWeight', 'symbolSize', 'useAppleWebpCodec', 'enforceEarlyResizing', 'preferHighDynamicRange'] },
   SymbolModule: { events: [], props: ['name', 'type', 'scale', 'tintColor', 'animated', 'weight', 'colors', 'resizeMode', 'animationSpec'] },
   ExpoGlassEffect_GlassView: { events: [], props: ['glassEffectStyle', 'tintColor', 'isInteractive', 'colorScheme', 'borderRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius', 'borderTopLeftRadius', 'borderTopRightRadius', 'borderTopStartRadius', 'borderTopEndRadius', 'borderBottomStartRadius', 'borderBottomEndRadius', 'borderCurve'] },
@@ -394,6 +396,7 @@ class Runtime {
           }
         }
         else if (n.viewName === 'RCTImageView' || n.viewName === EXPO_IMAGE) this.imageProps(n, props, after);
+        else if (n.viewName === 'ViewManagerAdapter_ExpoVideo_VideoView') this.registry.playback?.videoProps?.(n, props, after);
         else if (n.viewName === 'RNSTabsScreenIOS') this.tabIcons(n, props);
         else if (n.viewName === 'ModalHostView') {
           if (props.visible && !this.shown.has(n.reactTag)) { this.shown.add(n.reactTag); after.push(() => this.dispatch(n, 'topShow', { target: n.reactTag })); }
@@ -404,6 +407,7 @@ class Runtime {
         if (props.display === 'contents') return children; // no box of its own (RNGH detectors): children join the parent's layout
         const view = { kind: 'rn', id: String(n.reactTag), component: n.viewName === 'ModalHostView' ? 'RCTModalHostView' : n.viewName, props, children };
         if (n.viewName === expoUI.HOST) view.children = [expoUI.nativeTree(view, cfg.platform === 'android', this.appearance)];
+        this.registry.playback?.controls?.decorate(view);
         return view;
       };
       let rootProps = this.rootProps;
@@ -414,6 +418,7 @@ class Runtime {
         node.setTimeout(la.done, la.total);
       }
       const root = { kind: 'rn', id: String(ROOT_TAG), component: 'RootView', props: rootProps, children: this.rootChildren.flatMap((c) => ser(c, ROOT_TAG)) };
+      this.registry.playback?.finish?.(root);
       if (env.SIMCORE_DEBUG) log('emit tree', version + 1);
       // An alert up: the RN root becomes a `presentation`'s content (protocol G/H).
       const treeRoot = this.alerts.length ? { kind: 'presentation', id: 'presentation', content: root, layers: this.alerts.map((a) => a.layer) } : root;
@@ -582,6 +587,7 @@ class Runtime {
         this.liveTouch = m.phase === 'start' || m.phase === 'move' ? m : null;
         const n = this.nodes.get(m.tag);
         if (!n) return log(`OneSim: touch for unknown tag ${m.tag}`);
+        if (this.registry.playback?.controls?.touch(n, m)) break;
         const ts = m.timestamp ?? Date.now();
         if (this.gestures.onTouch(m)) break; // a gesture handler owns the touch (RN's responder got topTouchCancel)
         const touch = { identifier: 0, target: m.tag, pageX: m.x, pageY: m.y, locationX: m.lx ?? 0, locationY: m.ly ?? 0, timestamp: ts, force: 0 };
@@ -720,6 +726,7 @@ class Runtime {
   setAppState(state) {
     if (!['active', 'inactive', 'background'].includes(state) || state === this.appState) return;
     this.appState = state;
+    this.registry?.playback?.scene?.(state);
     if (state === 'active' && this.mountOnForeground) {
       const mount = this.mountOnForeground;
       this.mountOnForeground = null;
@@ -887,6 +894,7 @@ class Runtime {
   }
 
   dispose() {
+    this.registry?.playback?.dispose?.();
     this.dead = true;
   }
 
