@@ -27,6 +27,20 @@ pub struct RnStatusBarFrame {
     pub automatic: f32,
 }
 
+/// A square in source pixels, used by bitmap previews and the host's `image.encode` request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SquareCrop {
+    pub x: u32,
+    pub y: u32,
+    pub side: u32,
+}
+
+impl SquareCrop {
+    pub fn fits(self, width: u32, height: u32) -> bool {
+        self.side > 0 && self.side <= width && self.side <= height && self.x <= width - self.side && self.y <= height - self.side
+    }
+}
+
 /// A bitmap `Image` (AsyncImage success, or a file the guest already loaded).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bitmap {
@@ -38,6 +52,8 @@ pub struct Bitmap {
     /// Pixels per point. `0` means 1.
     #[serde(default)]
     pub scale: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop: Option<SquareCrop>,
 }
 
 /// `ButtonRole`: `cancel` / `destructive` (alerts order and color buttons by it).

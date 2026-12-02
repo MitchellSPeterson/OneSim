@@ -164,7 +164,12 @@
   const url = {
     URL: NativeURL,
     fileURLToPath: (u) => { u = new NativeURL(String(u)); if (u.protocol !== 'file:') throw new TypeError('The URL must be of scheme file'); return decodeURIComponent(u.pathname); },
-    pathToFileURL: (p) => { const u = new NativeURL('file:///'); u.pathname = path.resolve(p); return u; },
+    pathToFileURL: (p) => {
+      const u = new NativeURL('file:///');
+      // URL encodes the path itself. Preserve literal percent signs, backslashes, and stripped controls first.
+      u.pathname = path.resolve(p).replace(/[%\\\t\r\n]/g, encodeURIComponent);
+      return u;
+    },
   };
   const inspect = (v) => { if (v instanceof Error) return v.stack || String(v); try { return JSON.stringify(v) ?? String(v); } catch (_) { return String(v); } };
   const os = { tmpdir: () => '/tmp', homedir: () => '/home', platform: () => 'browser', EOL: '\n' };
@@ -198,13 +203,14 @@
 
   // ---- CommonJS require over the guest files next to this script (sync XHR: workers allow it) ----
   const builtins = { fs, path, os, crypto, url, vm, util: { inspect }, buffer: { Buffer }, process, readline: {}, worker_threads: { isMainThread: false, parentPort, workerData: null, Worker: null } };
+  const NativeXHR = self.XMLHttpRequest; // Metro replaces the global with RN's asynchronous-only implementation.
   const cache = {};
   function require(id) {
     const b = builtins[id.replace(/^node:/, '')];
     if (b) return b;
     const u = new NativeURL(id, self.location.href).href;
     if (cache[u]) return cache[u].exports;
-    const x = new XMLHttpRequest();
+    const x = new NativeXHR();
     x.open('GET', u, false); x.send();
     if (x.status !== 200) throw new Error(`OneSim: cannot load ${u} (HTTP ${x.status})`);
     const module = (cache[u] = { exports: {} });

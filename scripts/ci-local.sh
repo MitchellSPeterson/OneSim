@@ -112,11 +112,12 @@ check_compose() {
 check_expo() {
   need_pillow
   step node --test frameworks/react-native/guest/*.test.mjs
+  step node frameworks/react-native/guest/run-media.mjs
   if fast; then
     need_npm expo-showcase
     SIMCORE_ONLY=expo SIMCORE_SMOKE=1 step scripts/compare-ios.sh
   else
-    need_npm expo-showcase expo-router-stack expo-default expo-ui expo-apis expo-prism expo-modules expo-notifications expo-playback
+    need_npm expo-showcase expo-router-stack expo-default expo-ui expo-apis expo-prism expo-media expo-modules expo-notifications expo-playback
     step cargo build -q -p onesim-cli # run-apis answers the guest's host requests with `onesim guest-request`
     step node frameworks/react-native/guest/run-playback.mjs
     step node frameworks/react-native/guest/run-apis.mjs
@@ -163,7 +164,8 @@ check_web_expo() {
   step scripts/build-web.sh --expo
   if ! fast; then
     need_pillow
-    need_npm expo-showcase
+    need_npm expo-showcase expo-media
+    step node frameworks/react-native/guest/run-media.mjs --browser
     step scripts/compare-web-expo.sh
   fi
 }
