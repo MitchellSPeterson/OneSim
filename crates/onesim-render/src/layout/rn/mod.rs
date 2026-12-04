@@ -367,6 +367,7 @@ impl<'a, 'f> Cx<'a, 'f> {
             "RootView" | "RCTView" | "RCTScrollView" | "RCTScrollContentView" | "RCTImageView" | "RCTText" | "RCTSwitch"
             | "RCTModalHostView" | "RNSScreenStack" | "RNSScreen" | "RNSScreenContentWrapper" | "RNSTabsHostIOS"
             | "RNSTabsScreenIOS" | "RNCSafeAreaProvider" | "RNCSafeAreaView" | "RNSSafeAreaView"
+            | "ViewManagerAdapter_ExpoVideo_VideoAirPlayButtonView" | "ViewManagerAdapter_ExpoVideo_VideoView"
             | "ViewManagerAdapter_ExpoImage" | "ViewManagerAdapter_SymbolModule" | "RNGestureHandlerButton" | "RNGestureHandlerRootView"
             | "ActivityIndicatorView" | "PullToRefreshView" | "SafeAreaView" | "ViewManagerAdapter_ExpoLinearGradient" | "ViewManagerAdapter_ExpoBlur_ExpoBlurView"
             | "AndroidSwitch" | "AndroidProgressBar" | "AndroidHorizontalScrollView" | "AndroidHorizontalScrollContentView" | "AndroidSwipeRefreshLayout" => {}
@@ -903,7 +904,7 @@ fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opaci
                 n.glass = Some(blur_spec(tint, intensity, cx.dark));
             }
         }
-        "RCTImageView" | "ViewManagerAdapter_ExpoImage" => {
+        "RCTImageView" | "ViewManagerAdapter_ExpoVideo_VideoView" | "ViewManagerAdapter_ExpoImage" => {
             n.kind = "image";
             n.role = Role::Image;
             n.label = a11y.clone();
@@ -911,7 +912,13 @@ fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opaci
                 let path = img.get("path").and_then(Value::as_str).unwrap_or("");
                 match crate::image::load(path) {
                     Some(pixmap) => {
-                        let dest = image_dest(p, (w, h), (pixmap.width() as f64, pixmap.height() as f64), params.scale);
+                        let mut dest = image_dest(p, (w, h), (pixmap.width() as f64, pixmap.height() as f64), params.scale);
+                        if component == "ViewManagerAdapter_ExpoVideo_VideoView" {
+                            if let Some(offset) = p.get("contentPosition") {
+                                dest.x += num(offset, "dx").unwrap_or(0.0);
+                                dest.y += num(offset, "dy").unwrap_or(0.0);
+                            }
+                        }
                         // Template images (`tintColor`) draw their alpha in the tint color.
                         let tint = p.get("tintColor").and_then(|t| t.as_str().and_then(css_color).or_else(|| cx.color(Some(t))));
                         let pixmap = tint.and_then(|c| tinted(&pixmap, c)).unwrap_or(pixmap);
@@ -1529,6 +1536,21 @@ mod tests {
             {"kind":"rn","id":"4","component":"RCTImageView","props":{"width":10,"height":5,
                 "__simcoreImage":{"path":png.to_str().unwrap(),"width":2,"height":1}},"children":[]}]}));
         assert_eq!(cover.nodes.iter().find(|n| n.id == "4").unwrap().image.as_ref().unwrap().pixmap.width(), 2, "other modes keep the bitmap");
+    }
+
+    #[test]
+    fn video_frame_fits_and_offsets_in_points() {
+        let png = std::env::temp_dir().join(format!("onesim-video-layout-{}.png", std::process::id()));
+        tiny_skia::Pixmap::new(4, 2).unwrap().save_png(&png).unwrap();
+        for (fit, expected) in [("contain", (12.0, 22.0, 100.0, 50.0)), ("cover", (-38.0, -3.0, 200.0, 100.0)), ("fill", (12.0, -3.0, 100.0, 100.0))] {
+            let scene = presented_tree(json!({"kind":"rn","id":"1","component":"RootView","props":{},"children":[
+                {"kind":"rn","id":"4","component":"ViewManagerAdapter_ExpoVideo_VideoView","props":{"width":100,"height":100,
+                "contentFit":fit,"contentPosition":{"dx":12,"dy":-3},"__simcoreImage":{"path":png,"width":4,"height":2}},"children":[]}]}));
+            let view = scene.nodes.iter().find(|node| node.id == "4").unwrap();
+            let dest = view.image.as_ref().unwrap().dest;
+            assert_eq!((dest.x - view.bounds.x, dest.y - view.bounds.y, dest.w, dest.h), expected, "{fit}");
+        }
+        std::fs::remove_file(png).unwrap();
     }
 
     fn presented_tree(root: Value) -> Scene {

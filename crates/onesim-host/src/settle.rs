@@ -85,10 +85,19 @@ fn nodes_needing_geometry(scene: &Scene) -> Vec<&str> {
 fn geometry_changes(scene: &Scene, safe_top: f64, safe_bottom: f64, sent: &BTreeMap<String, GeoBox>) -> BTreeMap<String, GeoBox> {
     let mut frames = BTreeMap::new();
     for n in &scene.nodes {
-        if n.proposal.is_none() {
+        // A `.coordinateSpace` view reports its frame under its space key (section AA).
+        let id = match (&n.space, n.proposal) {
+            (Some(key), _) => key,
+            (None, Some(_)) => &n.id,
+            (None, None) => continue,
+        };
+        let geo = GeoBox { width: n.bounds.w, height: n.bounds.h, x: n.bounds.x, y: n.bounds.y, safe_top, safe_bottom, safe_leading: 0.0, safe_trailing: 0.0 };
+        if n.space.is_some() {
+            if sent.get(id) != Some(&geo) {
+                frames.insert(id.clone(), geo);
+            }
             continue;
         }
-        let geo = GeoBox { width: n.bounds.w, height: n.bounds.h, x: n.bounds.x, y: n.bounds.y, safe_top, safe_bottom, safe_leading: 0.0, safe_trailing: 0.0 };
         if let Some(prev) = sent.get(&n.id) {
             // A reader that returns to the origin still differs from the frame already sent.
             if prev != &geo {
@@ -376,5 +385,20 @@ mod settle_tests {
         );
         let back = geometry_changes(&scene(vec![home]), 62.0, 34.0, &sent);
         assert_eq!((back["home"].x, back["home"].y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn coordinate_spaces_report_their_frames_once_and_on_change() {
+        // Section Z: a `.coordinateSpace` view's frame goes out under its space key, even at the origin.
+        let mut space = Node::new("box#space0", "space");
+        space.space = Some("box#space:card".into());
+        space.bounds = Rect { x: 0.0, y: 0.0, w: 300.0, h: 200.0 };
+        let first = geometry_changes(&scene(vec![space.clone()]), 62.0, 34.0, &BTreeMap::new());
+        assert_eq!(first.keys().collect::<Vec<_>>(), ["box#space:card"]);
+        assert_eq!((first["box#space:card"].width, first["box#space:card"].height), (300.0, 200.0));
+        assert!(geometry_changes(&scene(vec![space.clone()]), 62.0, 34.0, &first).is_empty());
+        space.bounds.y = 40.0;
+        let moved = geometry_changes(&scene(vec![space]), 62.0, 34.0, &first);
+        assert_eq!(moved["box#space:card"].y, 40.0);
     }
 }

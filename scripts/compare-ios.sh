@@ -38,6 +38,9 @@ shp="$guests/shapes"
 layout="$guests/layout"
 typeapp="$guests/type"
 linespacing="$guests/line-spacing"
+controlstyling="$guests/control-styling"
+listrows="$guests/list-rows"
+safearea="$guests/safe-area"
 anim="$guests/animation"
 blurreplace="$guests/blur-replace"
 controls="$guests/controls"
@@ -61,6 +64,9 @@ if want swiftui && [ -z "$smoke" ]; then
   scripts/build-swift-app.sh examples/swiftui-layout "$layout"
   scripts/build-swift-app.sh examples/swiftui-type "$typeapp"
   scripts/build-swift-app.sh examples/swiftui-line-spacing "$linespacing"
+  scripts/build-swift-app.sh examples/swiftui-control-styling "$controlstyling"
+  scripts/build-swift-app.sh examples/swiftui-list-rows "$listrows"
+  scripts/build-swift-app.sh examples/swiftui-safe-area "$safearea"
   scripts/build-swift-app.sh examples/swiftui-animation "$anim"
   scripts/build-swift-app.sh examples/swiftui-blur-replace "$blurreplace"
   scripts/build-swift-app.sh examples/swiftui-controls "$controls"
@@ -194,6 +200,43 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     lsshot line-spacing
     echo "== SwiftUI line spacing (iOS $ios)"
     python3 scripts/compare_ios.py "$fx/swiftui-line-spacing-ios" "$lsout/onesim" "$lsout" || rc=1
+    # SwiftUI control styling: tests/fixtures/swiftui-control-styling-ios (see its README). One page per state.
+    csout=$out/swiftui-control-styling; mkdir -p "$csout/onesim"
+    csshot() { local name=$1; shift; ./target/debug/onesim run "$controlstyling" "${base[@]}" "$@" --screenshot "$csout/onesim/$name.png" >/dev/null; }
+    csshot labels
+    csshot sizes  --click Sizes
+    csshot redact --click Redact
+    csshot dark   --click Dark
+    echo "== SwiftUI control styling (iOS $ios)"
+    python3 scripts/compare_ios.py "$fx/swiftui-control-styling-ios" "$csout/onesim" "$csout" || rc=1
+    # SwiftUI list row and section modifiers (tests/fixtures/ios27/swiftui-list-rows-ios/README.md).
+    lrout=$out/swiftui-list-rows; mkdir -p "$lrout/onesim"
+    lrshot() { local name=$1; shift; ./target/debug/onesim run "$listrows" "${base[@]}" "$@" --screenshot "$lrout/onesim/$name.png" >/dev/null; }
+    if [ ! -d "$fx/swiftui-list-rows-ios" ]; then
+      echo "Missing iOS $ios list-rows references: $fx/swiftui-list-rows-ios" >&2
+      rc=1
+    else
+      lrshot rows        --click Rows
+      lrshot separators  --click Separators
+      lrshot plain       --click Plain
+      lrshot spacing     --click Spacing
+      lrshot tall        --click Tall
+      lrshot short       --click Short
+      lrshot edit-active --click Edit --click Edit --wait 1000
+      echo "== SwiftUI list rows (iOS $ios)"
+      python3 scripts/compare_ios.py "$fx/swiftui-list-rows-ios" "$lrout/onesim" "$lrout" || rc=1
+    fi
+    # SwiftUI safe area, layout and hit-testing modifiers: tests/fixtures/swiftui-safe-area-ios (see its README).
+    saout=$out/swiftui-safe-area; mkdir -p "$saout/onesim"
+    sashot() { local name=$1; shift; ./target/debug/onesim run "$safearea" "${base[@]}" "$@" --screenshot "$saout/onesim/$name.png" >/dev/null; }
+    sashot safe-ignore      --click Ignore
+    sashot safe-insets      --click Insets
+    sashot safe-inset-sides --click "Inset sides"
+    sashot safe-padding     --click Padding
+    sashot safe-layout      --click Layout
+    sashot safe-spaces      --click Spaces
+    echo "== SwiftUI safe area and layout modifiers (iOS $ios)"
+    python3 scripts/compare_ios.py "$fx/swiftui-safe-area-ios" "$saout/onesim" "$saout" || rc=1
     # SwiftUI animation: tests/fixtures/swiftui-animation-ios (see its README). --wait 600 settles all spring/ease animations.
     aout=$out/swiftui-animation; mkdir -p "$aout/onesim"
     ashot() { local name=$1; shift; ./target/debug/onesim run "$anim" "${base[@]}" "$@" --screenshot "$aout/onesim/$name.png" >/dev/null; }
@@ -479,6 +522,24 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot category --click Category --wait 300
     }
     rr_group examples/expo-notifications notifications rr_states_notifications rn-notifications-ios
+    rr_states_playback() {
+      playback_shot() {
+        local state=$1; shift
+        python3 frameworks/react-native/guest/capture-playback.py "http://localhost:$pt" "$ios" "$dev" \
+          "$o/onesim/$state.png" "$@" || rc=1
+      }
+      playback_shot audio-loaded Audio contain light initial
+      playback_shot audio-seeked Audio contain light seek
+      playback_shot video-first-frame Video contain light initial
+      playback_shot video-seek-2s Video contain light seek
+      playback_shot video-cover Video cover light initial
+      playback_shot video-fill Video fill light initial
+      playback_shot video-dark Video contain dark initial
+      for state in audio-loaded audio-seeked video-first-frame video-seek-2s video-cover video-fill video-dark; do
+        if ! [[ -s "$o/onesim/$state.png" && -s "$fx/$fixtures/$state.png" ]]; then echo "missing playback state $state"; rc=1; fi
+      done
+    }
+    rr_group examples/expo-playback playback rr_states_playback rn-playback-ios
     rr_group examples/expo-apis apis rr_states_apis rn-apis-ios
     rr_group examples/expo-default tabs rr_states_tabs
     rr_group examples/expo-router-stack stack rr_states_stack
