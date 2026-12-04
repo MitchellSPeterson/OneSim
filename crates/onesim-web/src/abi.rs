@@ -49,7 +49,8 @@ pub unsafe extern "C" fn simcore_send_line(line: *const c_char) -> i32 {
         if let Ok(text) = CStr::from_ptr(line).to_str() {
             match serde_json::from_str::<GuestMessage>(text.trim()) {
                 Ok(GuestMessage::Schedule { after_ms }) => with(|s| {
-                    s.guest_due_ms = after_ms.map(|ms| s.clock_ms + ms.max(0.0));
+                    let clock = s.frame.parts().clock;
+                    clock.guest_due_ms = after_ms.map(|ms| clock.clock_ms + ms.max(0.0));
                 }),
                 Ok(GuestMessage::Pasteboard { items }) => with(|s| s.pasteboard_out = Some(items)),
                 _ => {}

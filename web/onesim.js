@@ -206,6 +206,10 @@ export class OneSim {
   setPasteboard(items) {
     return !!this.wasm.simcore_web_set_pasteboard && this.wasm.simcore_web_set_pasteboard(this.#put(JSON.stringify(items))) === 1;
   }
+  /** Layout notes and missing symbols (each reported once) since the last call, as strings. */
+  takeDiagnostics() {
+    return this.wasm.simcore_web_take_diagnostics?.() > 0 ? JSON.parse(dec.decode(this.#take())) : [];
+  }
   /** Strings the app put on the pasteboard (the share sheet's Copy) since the last call, or null. */
   takePasteboard() {
     return this.wasm.simcore_web_take_pasteboard?.() > 0 ? JSON.parse(dec.decode(this.#take())) : null;

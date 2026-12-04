@@ -15,7 +15,8 @@ mod ws;
 
 use onesim_protocol::*;
 use onesim_render::rn_input::{Out, RnCtx};
-use onesim_render::{build_scene_reusing_layout, Fonts, Scene, SceneParams};
+use onesim_frame::{Dirty, EnvChange};
+use onesim_render::{Fonts, Scene};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -181,8 +182,9 @@ impl Host {
             // iOS cancels the app's touches as it resigns active; the input gate would otherwise strand them.
             let (scene, version, _) = self.scene(id)?;
             let s = self.get(id)?;
-            s.inter.version = version;
-            let effect = s.inter.cancel_touches(&scene);
+            let inter = s.frame.parts().inter;
+            inter.version = version;
+            let effect = inter.cancel_touches(&scene);
             s.invalidate_scene();
             s.send_effect(effect)?;
         }
@@ -264,12 +266,13 @@ impl Host {
 
     pub fn status(&mut self, id: &str) -> Result<Value, ApiError> {
         let s = self.get(id)?;
+        let env = *s.env();
         Ok(json!({
             "session_id": s.id, "state": s.state().as_str(), "framework": s.params.framework,
-            "platform": s.params.platform, "app_path": s.params.app_path, "viewport": s.viewport,
-            "device": s.device.name, "os_version": s.os_version(), "safe_area": {"top": s.device.safe_top, "bottom": s.device.safe_bottom},
-            "focus": s.inter.focus, "island": s.device.island.map(|(x, y, w, h)| json!({"x": x, "y": y, "width": w, "height": h})),
-            "scale": s.scale, "appearance": s.appearance, "tree_version": s.tree_version(),
+            "platform": s.params.platform, "app_path": s.params.app_path, "viewport": env.viewport,
+            "device": env.device.name, "os_version": s.os_version(), "safe_area": {"top": env.device.safe_top, "bottom": env.device.safe_bottom},
+            "focus": s.frame.view().focus, "island": env.device.island.map(|(x, y, w, h)| json!({"x": x, "y": y, "width": w, "height": h})),
+            "scale": env.scale, "appearance": env.appearance, "tree_version": s.tree_version(),
             "scene_phase": s.scene_phase.as_str(),
         }))
     }
@@ -278,17 +281,11 @@ impl Host {
         if !(width > 0.0 && height > 0.0) {
             return Err(err(ErrorCode::BadRequest, "width and height must be positive"));
         }
-        let s = self.get(id)?;
-        s.viewport = Viewport { width, height };
-        s.invalidate_scene();
-        Self::push_env(s)
+        self.get(id)?.set_env(EnvChange { viewport: Some(Viewport { width, height }), ..Default::default() })
     }
 
     pub fn set_appearance(&mut self, id: &str, mode: Appearance) -> Result<(), ApiError> {
-        let s = self.get(id)?;
-        s.appearance = mode;
-        s.invalidate_scene();
-        Self::push_env(s)
+        self.get(id)?.set_env(EnvChange { appearance: Some(mode), ..Default::default() })
     }
 
     /// SwiftUI: replace the app's pasteboard (protocol section W). It also seeds relaunches. The guest re-renders
@@ -305,99 +302,24 @@ impl Host {
         Ok(())
     }
 
-    fn push_env(s: &mut Session) -> Result<(), ApiError> {
-        if s.state() == State::Running {
-            let m = HostMessage::Environment {
-                appearance: s.appearance,
-                viewport: s.viewport,
-                display_scale: s.is_swiftui().then_some(s.scale),
-                dynamic_type_size: (s.dynamic_type != DynamicTypeSize::Large).then_some(s.dynamic_type),
-            };
-            s.send_and_wait_tree(&m)?;
-        }
-        Ok(())
-    }
-
     /// The tree a React Native input is interpreted against (`RnCtx::root`).
     fn rn_root(s: &Session) -> Result<Arc<ViewNode>, ApiError> {
         s.tree().map(|t| t.1).ok_or_else(|| err(ErrorCode::InvalidState, "no tree"))
     }
 
+    /// The presented scene of the current tree, its version and the device scale, brought up to date (new trees, layout
+    /// after interaction, animation frames) without settling with the guest.
     pub(crate) fn build(&mut self, id: &str) -> Result<(Arc<Scene>, u64, f64), ApiError> {
-        let s = self.sessions.get_mut(id).ok_or_else(|| err(ErrorCode::NotFound, format!("unknown session {id}")))?;
-        let gen = s.generation();
-        if let Some((scene, version)) = s.cached_scene(gen) {
-            return Ok((scene, version, s.scale));
-        }
-        let (version, root) = s
-            .tree()
-            .ok_or_else(|| err(ErrorCode::InvalidState, format!("session {id} is {} and has no tree", s.state().as_str())))?;
-        let mut fonts_guard = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
-        let fonts = fonts_guard.get_or_insert_with(Fonts::new);
-        let mut layout = |inter: &onesim_render::Interaction, cache: &mut onesim_render::SwiftUiLayoutCache| {
-            let params = SceneParams {
-                viewport: (s.viewport.width, s.viewport.height),
-                device: &s.device,
-                scale: s.scale,
-                appearance: s.appearance,
-                dynamic_type: s.dynamic_type,
-                ios: s.ios,
-                scroll: &inter.scroll,
-                sheets: &inter.sheets,
-                focus: inter.focus.as_deref(),
-                overscroll: inter.live(),
-                status_bar: true,
-                chrome: inter.chrome(),
-            };
-            let root = inter.styled_compose_tree(&root);
-            let mut scene = build_scene_reusing_layout(&root, &params, fonts, cache);
-            inter.apply_text_selection(&mut scene);
-            scene
-        };
-        if s.layout_cache_gen != gen {
-            s.layout_cache.clear();
-            s.layout_cache_gen = gen;
-        }
-        let mut scene = layout(&s.inter, &mut s.layout_cache);
+        let s = self.get(id)?;
+        s.refresh()?;
         if s.is_swiftui() {
-            if s.inter.sync_text_focus(&scene, version) {
-                scene = layout(&s.inter, &mut s.layout_cache);
-            }
             s.sync_schedule();
-            if gen != s.last_anim_gen {
-                s.anim.update(&scene);
-                s.last_anim_gen = gen;
-            }
-            if s.anim.is_animating() {
-                scene = s.anim.render_scene(&scene);
-            }
-        } else if s.is_rn() {
-            // React Native LayoutAnimation: the tree carries the animation for the commit it configured.
-            if gen != s.last_anim_gen {
-                s.anim.update(&scene);
-                s.last_anim_gen = gen;
-            }
-            if s.anim.is_animating() {
-                scene = s.anim.render_scene(&scene);
-            }
         }
-        drop(fonts_guard);
-        for name in &scene.unsupported_symbols {
-            s.report_once("host", format!("unsupported_symbol: no system symbol {name:?} on this host; drew a placeholder"));
+        let v = s.frame.view();
+        match (v.scene, v.tree) {
+            (Some(scene), Some(tree)) => Ok((scene.clone(), tree.version, v.env.scale)),
+            _ => Err(err(ErrorCode::InvalidState, format!("session {id} is {} and has no tree", s.state().as_str()))),
         }
-        for note in &scene.notes {
-            s.report_once("host", note.clone());
-        }
-        let scene = if s.is_rn() || scene.nodes.iter().any(|n| {
-            n.kind == "refresh" && matches!(n.glyph, Some((onesim_render::Glyph::SpinnerLarge { spins: true, .. }, _)))
-        }) {
-            s.cache_live_scene(gen, version, scene)
-        } else {
-            let scene = Arc::new(scene);
-            s.cache_scene(gen, version, scene.clone());
-            scene
-        };
-        Ok((scene, version, s.scale))
     }
 
     /// Keep the SwiftUI guest's monotonic clock aligned with host `clock_ms` before an input
@@ -405,7 +327,8 @@ impl Host {
     fn sync_guest_clock(&mut self, id: &str) -> Result<(), ApiError> {
         let needs_sync = {
             let s = self.get(id)?;
-            s.is_swiftui() && s.state() == State::Running && (s.clock_ms - s.guest_clock_ms).abs() > 1e-6
+            let clock = s.frame.view().clock;
+            s.is_swiftui() && s.state() == State::Running && (clock.clock_ms - clock.guest_clock_ms).abs() > 1e-6
         };
         if needs_sync {
             let tree_arrived = self.get(id)?.send_tick_and_wait()?;
@@ -437,11 +360,12 @@ impl Host {
             return self.rn_pointer(id, &scene, version, ev);
         }
         let s = self.get(id)?;
-        s.inter.version = version;
         let input = s.is_swiftui().then(|| swift_pointer(&scene, ev)).flatten();
-        let effect = s.inter.pointer(&scene, ev);
+        let inter = s.frame.parts().inter;
+        inter.version = version;
+        let effect = inter.pointer(&scene, ev);
+        let out = (inter.hit.clone(), inter.acted);
         s.invalidate_scene();
-        let out = (s.inter.hit.clone(), s.inter.acted);
         s.send_effect(effect)?;
         if let Some(input) = input {
             s.send_swift_input(input)?;
@@ -472,7 +396,7 @@ impl Host {
         use onesim_render::DragPhase;
         let hit = scene.hit_test(ev.x, ev.y).map(|i| scene.nodes[i].id.clone());
         let (x, y, len) = (ev.x, ev.y, ev.dx.hypot(ev.dy));
-        let mut t = self.get(id)?.clock_ms;
+        let mut t = self.get(id)?.frame.view().clock.clock_ms;
         self.drag(id, DragPhase::Begin, x, y, t)?;
         // Inside the slop, just past it, then on to the end in 16 ms steps.
         let mut stops = vec![5.0, 11.0];
@@ -490,10 +414,11 @@ impl Host {
     /// React Native pointer input (`onesim_render::rn_input`), then settle and push the new layout.
     fn rn_pointer(&mut self, id: &str, scene: &Scene, version: u64, ev: PointerEvent) -> Result<(Option<String>, bool), ApiError> {
         let s = self.get(id)?;
-        s.inter.version = version;
         let root = Self::rn_root(s)?;
         let cx = RnCtx { scene, root: &root, keyboard: s.keyboard_height() };
-        let (hit, acted, out) = s.rn.pointer(&mut s.inter, &cx, ev);
+        let p = s.frame.parts();
+        p.inter.version = version;
+        let (hit, acted, out) = p.rn.pointer(p.inter, &cx, ev);
         s.invalidate_scene();
         s.send_out(out)?;
         let _ = self.scene(id);
@@ -511,7 +436,7 @@ impl Host {
 
     /// Current deterministic animation clock in milliseconds (starts at `0.0`).
     pub fn clock_ms(&mut self, id: &str) -> Result<f64, ApiError> {
-        Ok(self.get(id)?.clock_ms)
+        Ok(self.get(id)?.frame.view().clock.clock_ms)
     }
 
     /// Whether the session has active SwiftUI animations, a scheduled guest tick, or a held gesture.
@@ -521,7 +446,8 @@ impl Host {
         }
         let Some(s) = self.sessions.get_mut(id) else { return false };
         s.sync_schedule();
-        s.anim.is_animating() || s.guest_due_ms.is_some() || s.inter.holding() || s.live_moving
+        let v = s.frame.view();
+        v.animating || v.clock.guest_due_ms.is_some() || s.frame.parts().inter.holding()
     }
 
     /// Advance scroll momentum, bounces, SwiftUI animations, and scheduled guest ticks by `dt` seconds.
@@ -532,27 +458,33 @@ impl Host {
         let (scene, ..) = self.scene(id)?;
         let s = self.get(id)?;
         let dt = dt.max(0.0);
-        s.clock_ms += dt * 1000.0;
+        s.frame.parts().clock.clock_ms += dt * 1000.0;
         s.sync_schedule();
         let mut guest_ticked = false;
-        if s.is_swiftui() && s.state() == State::Running && s.guest_due_ms.is_some_and(|due| s.clock_ms + 1e-6 >= due) {
-            s.guest_due_ms = None;
+        let clock = *s.frame.view().clock;
+        if s.is_swiftui() && s.state() == State::Running && clock.guest_due_ms.is_some_and(|due| clock.clock_ms + 1e-6 >= due) {
+            s.frame.parts().clock.guest_due_ms = None;
             guest_ticked = s.send_tick_and_wait()?;
         }
-        let was_animating = s.anim.is_animating();
-        let anim_moving = s.anim.tick(dt);
-        let scroll_moving = s.inter.tick(&scene, dt);
-        if s.is_rn() {
-            let out = s.rn.scrolled(&s.inter, &scene);
+        let rn = s.is_rn();
+        let p = s.frame.parts();
+        let was_animating = p.anim.is_animating();
+        let anim_moving = p.anim.tick(dt);
+        let scroll_moving = p.inter.tick(&scene, dt);
+        let scrolled = rn.then(|| p.rn.scrolled(p.inter, &scene));
+        if let Some(out) = scrolled {
             s.send_out(out)?;
         }
-        let holding = s.inter.holding();
+        let holding = s.frame.parts().inter.holding();
         if holding {
-            let held = s.inter.hold(dt);
+            let held = s.frame.parts().inter.hold(dt);
             s.send_effect(held)?;
         }
-        if was_animating || anim_moving || scroll_moving || holding || guest_ticked {
+        // Scrolling and a held touch move the layout; an animation only moves the presentation.
+        if scroll_moving || holding {
             s.invalidate_scene();
+        } else if was_animating || anim_moving {
+            s.frame.invalidate(Dirty::Present);
         }
         if guest_ticked {
             // Ingest any new tree the guest submitted on tick into `Animator`.
@@ -560,7 +492,8 @@ impl Host {
         }
         let s = self.get(id)?;
         s.sync_schedule();
-        Ok(anim_moving || scroll_moving || holding || s.anim.is_animating() || s.guest_due_ms.is_some() || s.live_moving)
+        let v = s.frame.view();
+        Ok(anim_moving || scroll_moving || holding || v.animating || v.clock.guest_due_ms.is_some())
     }
 
     /// Advance the session's animation clock deterministically by `ms` milliseconds in frame steps
@@ -571,7 +504,7 @@ impl Host {
         if self.get(id)?.is_compose() {
             let s = self.get(id)?;
             std::thread::sleep(std::time::Duration::from_secs_f64(ms.max(0.0) / 1000.0));
-            s.clock_ms += ms.max(0.0);
+            s.frame.parts().clock.clock_ms += ms.max(0.0);
             s.wait_quiet(std::time::Duration::from_millis(50), std::time::Duration::from_millis(500));
             let _ = self.scene(id)?;
             return Ok(());
@@ -583,8 +516,9 @@ impl Host {
             s.sync_schedule();
             // Step to the next guest due time or 16ms frame, whichever is smaller.
             let mut step = left.min(STEP_MS);
-            if let Some(due) = s.guest_due_ms {
-                let until = (due - s.clock_ms).max(0.0);
+            let clock = *s.frame.view().clock;
+            if let Some(due) = clock.guest_due_ms {
+                let until = (due - clock.clock_ms).max(0.0);
                 if until > 1e-6 && until < step {
                     step = until;
                 }
@@ -593,7 +527,7 @@ impl Host {
             let active = self.tick(id, step / 1000.0)?;
             if !active && left > 0.0 {
                 // Still advance the clock if nothing is scheduled, in case a later step checks time.
-                self.get(id)?.clock_ms += left;
+                self.get(id)?.frame.parts().clock.clock_ms += left;
                 break;
             }
         }
@@ -609,19 +543,20 @@ impl Host {
         self.sync_guest_clock(id)?;
         let (scene, version, _) = self.scene(id)?;
         let s = self.get(id)?;
-        s.inter.version = version;
+        s.frame.parts().inter.version = version;
         // React Native: touches go to the touched Fabric view, scrolls to the host; later trees arrive through
         // render.updated, so the live caller never waits for a commit.
         if s.is_rn() {
             let root = Self::rn_root(s)?;
             let cx = RnCtx { scene: &scene, root: &root, keyboard: s.keyboard_height() };
-            let out = s.rn.drag(&mut s.inter, &cx, phase, x, y, t_ms);
+            let p = s.frame.parts();
+            let out = p.rn.drag(p.inter, &cx, phase, x, y, t_ms);
             let changed = out.iter().any(|o| matches!(o, Out::Effect(e) if *e != onesim_render::Effect::None));
             s.invalidate_scene();
             s.send_out(out)?;
             return Ok(changed);
         }
-        let effect = s.inter.drag(&scene, phase, x, y, t_ms);
+        let effect = s.frame.parts().inter.drag(&scene, phase, x, y, t_ms);
         let changed = effect != onesim_render::Effect::None;
         if changed {
             s.invalidate_scene();
@@ -651,17 +586,18 @@ impl Host {
         }
         let (scene, version, _) = self.scene(id)?;
         let s = self.get(id)?;
-        s.inter.version = version;
+        s.frame.parts().inter.version = version;
         if s.is_rn() {
             let root = Self::rn_root(s)?;
             let cx = RnCtx { scene: &scene, root: &root, keyboard: s.keyboard_height() };
-            let out = s.rn.keyboard(&mut s.inter, &cx, ev).map_err(|m| err(ErrorCode::InvalidState, m))?;
+            let p = s.frame.parts();
+            let out = p.rn.keyboard(p.inter, &cx, ev).map_err(|m| err(ErrorCode::InvalidState, m))?;
             s.invalidate_scene();
             s.send_out(out)?;
             self.scene(id)?;
             return Ok(());
         }
-        let effect = s.inter.keyboard(&scene, ev).map_err(|m| err(ErrorCode::InvalidState, m))?;
+        let effect = s.frame.parts().inter.keyboard(&scene, ev).map_err(|m| err(ErrorCode::InvalidState, m))?;
         s.invalidate_scene();
         s.send_effect(effect)
     }
@@ -677,7 +613,7 @@ impl Host {
         let focusable: Vec<_> = hooks().filter(|t| t.focus).map(|t| t.id.clone()).collect();
         if !targets.is_empty() || !focusable.is_empty() {
             let s = self.get(id)?;
-            let text_focus = s.inter.focus.clone();
+            let text_focus = s.frame.view().focus.map(str::to_owned);
             if s.send_swift_input(SwiftInputEvent::Key {
                 key: key.clone(), characters: characters.clone(), modifiers, phase, text_focus, targets, focusable,
             })? {
@@ -708,7 +644,7 @@ impl Host {
 
     /// A copy or speech request from the simulated selection toolbar.
     pub fn take_selection_output(&mut self, id: &str) -> Result<Option<onesim_render::SelectionOutput>, ApiError> {
-        Ok(self.get(id)?.inter.take_selection_output())
+        Ok(self.get(id)?.frame.parts().inter.take_selection_output())
     }
 
     /// PNG bytes plus pixel size.
@@ -752,12 +688,8 @@ impl Host {
         let dev = *device(name).ok_or_else(|| err(ErrorCode::Unsupported, format!("device {name:?}")))?;
         let s = self.get(id)?;
         check_device_platform(&dev, &s.params.platform)?;
-        s.device = dev;
-        s.viewport = dev.viewport;
-        s.scale = dev.scale;
         s.params.device = Some(dev.name.to_string());
-        s.invalidate_scene();
-        Self::push_env(s)
+        s.set_env(EnvChange { device: Some(dev.name.into()), viewport: Some(dev.viewport), scale: Some(dev.scale), ..Default::default() })
     }
 
     /// Hide the software keyboard by blurring the focused field.
@@ -768,12 +700,13 @@ impl Host {
             self.sync_guest_clock(id)?;
             let (scene, version, _) = self.scene(id)?;
             let s = self.get(id)?;
-            s.inter.version = version;
-            let effect = s.inter.blur_text(&scene);
+            let inter = s.frame.parts().inter;
+            inter.version = version;
+            let effect = inter.blur_text(&scene);
             s.invalidate_scene();
             return s.send_effect(effect);
         }
-        let before = s.inter.focus.take();
+        let before = s.frame.parts().inter.focus.take();
         s.invalidate_scene();
         if s.is_rn() {
             s.sync_focus(before)?;

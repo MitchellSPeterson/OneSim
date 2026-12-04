@@ -8,6 +8,7 @@ description = "OneSim session manager and external API (docs/protocol.md section
 [dependencies]
 onesim-protocol = { path = "../onesim-protocol" }
 onesim-render = { path = "../onesim-render" }
+onesim-frame = { path = "../onesim-frame" }
 onesim-render-gpu = { path = "../onesim-render-gpu", optional = true }
 serde.workspace = true
 serde_json.workspace = true

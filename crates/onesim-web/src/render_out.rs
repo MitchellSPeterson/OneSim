@@ -18,7 +18,7 @@ pub extern "C" fn simcore_web_set_output(mode: i32) -> i32 {
         } else {
             s.dl = Vec::new();
         }
-        if s.scene.is_some() {
+        if s.scene().is_some() {
             invalidate_frame(s);
         }
     });
