@@ -117,10 +117,11 @@ check_expo() {
     need_npm expo-showcase
     SIMCORE_ONLY=expo SIMCORE_SMOKE=1 step scripts/compare-ios.sh
   else
-    need_npm expo-showcase expo-router-stack expo-default expo-ui expo-apis expo-prism expo-media expo-modules expo-notifications expo-playback
+    need_npm expo-showcase expo-router-stack expo-default expo-ui expo-apis expo-prism expo-media expo-modules expo-notifications expo-playback expo-web-share
     step cargo build -q -p onesim-cli # run-apis answers the guest's host requests with `onesim guest-request`
     step node frameworks/react-native/guest/run-playback.mjs
     step node frameworks/react-native/guest/run-apis.mjs
+    step node frameworks/react-native/guest/run-web-share.mjs
     step node frameworks/react-native/guest/run-notifications.mjs
     step node frameworks/react-native/guest/run-storage-transfer.mjs
     step node frameworks/react-native/guest/run-export.mjs # minified `expo export` bundle with Animated (#129)

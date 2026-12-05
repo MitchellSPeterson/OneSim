@@ -251,7 +251,7 @@ impl Ctx<'_> {
     }
 }
 
-/// Draw React Native alerts, action and share sheets, and the sheets or covers used by Expo pickers.
+/// Draw React Native alerts, action and share sheets, and the sheets or covers used by Expo modules.
 pub(crate) fn rn_alerts(params: &SceneParams, fonts: &mut Fonts, layers: &[Layer], out: &mut Vec<Node>) {
     let (w, h) = params.viewport;
     let geo = Geo { w, h, safe_top: params.device.safe_top, safe_bottom: params.device.safe_bottom, dev_bottom: params.device.safe_bottom, body: 17.0 };
@@ -278,11 +278,11 @@ pub(crate) fn rn_alerts(params: &SceneParams, fonts: &mut Fonts, layers: &[Layer
             Layer::Dialog { title, title_visible, message, actions, dismiss, .. } => {
                 cx.action_sheet(title_visible.then_some(title.as_str()), message.as_deref(), actions, *dismiss, &geo)
             }
-            Layer::Share { items, title, dismiss, copy, activities, image, icon, url, .. } => {
+            Layer::Share { items, title, subtitle, dismiss, copy, activities, image, icon, url, .. } => {
                 let t = title.clone().unwrap_or_else(|| if items.len() == 1 { items[0].clone() } else { format!("{} Items", items.len()) });
                 // A link iOS has no page preview for (the guest does not fetch one) shows its host by a compass tile.
                 let t = if *url && title.is_none() && image.is_none() && icon.is_none() { url_host(&t).unwrap_or(t) } else { t };
-                let sheet = share::ShareSheet { title: &t, titled: title.is_some(), url: *url, preview: icon.as_deref().or(image.as_deref()),
+                let sheet = share::ShareSheet { title: &t, subtitle: subtitle.as_deref(), titled: title.is_some(), url: *url, preview: icon.as_deref().or(image.as_deref()),
                     copy: *copy, activities, dismiss: *dismiss, link_glyph: *url };
                 cx.share_sheet(&format!("layer{i}"), &sheet, &geo)
             }
@@ -417,10 +417,10 @@ fn layout_inner<'a>(root: &ViewNode, params: &'a SceneParams<'a>, fonts: &'a mut
                 }
                 menu
             }
-            Layer::Share { items, title, dismiss, copy, activities, image, icon, url, .. } => {
+            Layer::Share { items, title, subtitle, dismiss, copy, activities, image, icon, url, .. } => {
                 // The header names the item (or the preview's title, drawn darker); several items are counted.
                 let t = title.clone().unwrap_or_else(|| if items.len() == 1 { items[0].clone() } else { format!("{} Items", items.len()) });
-                let sheet = share::ShareSheet { title: &t, titled: title.is_some(), url: *url, preview: icon.as_deref().or(image.as_deref()),
+                let sheet = share::ShareSheet { title: &t, subtitle: subtitle.as_deref(), titled: title.is_some(), url: *url, preview: icon.as_deref().or(image.as_deref()),
                     copy: *copy, activities, dismiss: *dismiss, link_glyph: false };
                 cx.share_sheet(&id, &sheet, &geo)
             }

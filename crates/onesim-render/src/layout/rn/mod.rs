@@ -1538,6 +1538,20 @@ mod tests {
 
 
     #[test]
+    fn browser_presentations_expose_actions_and_file_subtitles() {
+        let content = json!({"kind":"button","id":"close","action":123,"label":{"kind":"text","id":"label","text":"Close"}});
+        for kind in ["sheet", "cover"] {
+            let s = presented(json!([{"kind":kind,"content":content,"dismiss":124}]));
+            assert!(s.nodes.iter().any(|n| n.action == Some(123)));
+            if kind == "sheet" {
+                assert!(s.nodes.iter().any(|n| n.sheet.as_ref().is_some_and(|sheet| sheet.dismiss == Some(124))));
+            }
+        }
+        let s = presented(json!([{"kind":"share","title":"example","subtitle":"Text Document · 22 bytes"}]));
+        assert!(s.nodes.iter().any(|n| n.text.as_ref().is_some_and(|t| t.text == "Text Document · 22 bytes")));
+    }
+
+    #[test]
     fn share_sheet_for_an_unpreviewed_link_shows_its_host() {
         let s = presented(json!([{"kind":"share","items":["https://user@onesim.invalid:8443/share?x=1"],"url":true,"dismiss":9,"copy":8,"activities":{"Safari":2}}]));
         assert!(s.nodes.iter().any(|n| n.text.as_ref().is_some_and(|t| t.text == "onesim.invalid")), "host as the title");
