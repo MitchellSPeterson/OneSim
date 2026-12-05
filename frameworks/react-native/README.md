@@ -68,6 +68,8 @@ calls print the PRD diagnostic and reject/throw (never fake success). Check:
 `node frameworks/react-native/guest/run-modules.mjs`.
 Per-API status (iOS and Android) and coverage %: `docs/compatibility/expo/`; `node scripts/api-coverage.mjs --check` keeps it in sync with this table.
 
+The iOS image and document pickers open OneSim sheets. Photo Library assets and albums persist in the session, and both Expo media-library entry points share the same permissions and change events. Media fixtures, file names and permissions can be supplied with [modules.simulate](../../docs/api.md).
+
 ## Shimmed native surface
 
 Real behavior: `RN$Bridgeless`, `RN$registerCallableModule`, Fabric UIManager core, timers /
@@ -85,8 +87,10 @@ guest main thread because RN's polyfills break Node `fetch` inside the worker), 
 BlobModule / FileReaderModule, ImageLoader (shared download cache), TextInput, ScrollView and
 Switch events, Modal `onShow`.
 
-Unsupported (diagnostic): `Alert.prompt`, Share (`ShareModule`), expo-camera, expo-web-browser, push notifications,
+Unsupported (diagnostic): `Alert.prompt`, Android Share (`ShareModule`), expo-camera, push notifications,
 cookies (`clearCookies` returns false).
+
+The iOS browser, OAuth and sharing example uses stock Expo and RN wrappers. Install its lockfile with `npm ci --prefix examples/expo-web-share` and run `node frameworks/react-native/guest/run-web-share.mjs` for the local discovery, PKCE and sharing flow.
 
 Issue #50: `LayoutAnimation` (played by the host), `ActionSheetIOS` (action sheet and share sheet layers), GIF / WebP
 images (animated ones play, `resizeMode="repeat"`), expo-image (image refs, blurhash / thumbhash sources and generation,
@@ -133,3 +137,12 @@ CSS animations/transitions, exiting/layout/shared-element animations. Check: `no
 Run `npm ci` in `examples/expo-notifications`, then `node frameworks/react-native/guest/run-notifications.mjs` from the repository root. Dispatch exercises the pinned Expo wrappers, permission decisions, calendar scheduling, foreground banners, task registration and cold launches.
 
 Notifications, category definitions and task registrations persist for the session. Hold a banner for category actions, tap to open, or swipe it up to leave its delivered record in place. Background processing tasks require the Expo background-task plugin or the iOS processing background mode. Remote notification tasks require the corresponding notification plugin option or background mode. Prebuilt bundles without manifest configuration cannot register background modes. The simulated device runs processing tasks on explicit triggers. While a worker is stopped, overdue notifications reconcile at its next launch. [Simulation commands](../../docs/api.md#expo-notification-and-task-simulation-on-ios)
+
+### Communication modules (iOS)
+
+`examples/expo-communication` runs the pinned mail, SMS, contacts, calendar, speech and print packages.
+Use `npm ci --prefix examples/expo-communication`, build `onesim-cli`, then run
+`node frameworks/react-native/guest/run-communication.mjs` for the Metro wire test.
+The example creates and deletes its own synthetic contact and calendar event. Its Oracle action logs
+native permission records, capabilities, speech voices and API outcomes. Mail and SMS use the
+unavailable iOS Simulator profile by default. See the [simulation controls](../../docs/api.md#expo-communication-simulation-on-ios).

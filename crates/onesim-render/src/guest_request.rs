@@ -6,11 +6,14 @@ use crate::scene::{Color, Node, Rect, Scene, TextRun};
 use crate::text::{FontSpec, Fonts, TextAlign};
 use serde_json::{json, Value};
 use tiny_skia::Pixmap;
+#[path = "print.rs"]
+mod print;
 
 /// Answer `method` with `params`; `Err` is the message the guest rejects with.
 pub fn handle(fonts: &mut Fonts, method: &str, params: &Value) -> Result<Value, String> {
     let path = || params.get("path").and_then(Value::as_str).ok_or("no image path");
     match method {
+        "image.encode" => encode_picker_image(params),
         "image.blurhash" => {
             let n = |k: &str| params.get(k).and_then(Value::as_u64).unwrap_or(4) as usize;
             let (x, y) = (n("x"), n("y"));
@@ -25,6 +28,7 @@ pub fn handle(fonts: &mut Fonts, method: &str, params: &Value) -> Result<Value, 
             Ok(json!(base64(&thumbhash(&pm))))
         }
         "text.render" => render_text(fonts, params),
+        "print.pdf" => print::render(fonts, params),
         "image.decode_hash" => {
             let uri = params.get("uri").and_then(Value::as_str).ok_or("no hash uri")?;
             let pm = decode_hash(uri, params).ok_or_else(|| format!("Unable to generate an image from the given hash {uri:?}"))?;
@@ -32,6 +36,46 @@ pub fn handle(fonts: &mut Fonts, method: &str, params: &Value) -> Result<Value, 
         }
         _ => Err(format!("unknown request {method:?}")),
     }
+}
+
+/// Encode the selected raster after applying the iOS image picker's square crop.
+fn encode_picker_image(params: &Value) -> Result<Value, String> {
+    let bytes = params["data"].as_str().and_then(unbase64).ok_or("missing image data")?;
+    let source = crate::image::decode(&bytes).ok_or("cannot decode the selected image")?;
+    let crop = match &params["crop"] {
+        Value::Null | Value::Bool(false) => None,
+        Value::Bool(true) => {
+            let side = source.width().min(source.height());
+            Some(onesim_protocol::SquareCrop { x: (source.width() - side) / 2, y: (source.height() - side) / 2, side })
+        }
+        rect => Some(serde_json::from_value(rect.clone()).map_err(|_| "invalid crop rectangle")?),
+    };
+    let cropped;
+    let image = if let Some(crop) = crop {
+        if !crop.fits(source.width(), source.height()) {
+            return Err("crop rectangle is outside the image".into());
+        }
+        let rect = tiny_skia::IntRect::from_xywh(crop.x as i32, crop.y as i32, crop.side, crop.side).ok_or("invalid crop rectangle")?;
+        cropped = source.clone_rect(rect).ok_or("cannot crop the selected image")?;
+        &cropped
+    } else {
+        &source
+    };
+    let data = match params["format"].as_str() {
+        Some("png") => image.encode_png().map_err(|e| e.to_string())?,
+        Some("jpeg") => {
+            let width = u16::try_from(image.width()).map_err(|_| "JPEG width exceeds the format limit")?;
+            let height = u16::try_from(image.height()).map_err(|_| "JPEG height exceeds the format limit")?;
+            let quality = params["quality"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0);
+            let mut output = Vec::new();
+            jpeg_encoder::Encoder::new(&mut output, (quality * 100.0).round().max(1.0) as u8)
+                .encode(image.data(), width, height, jpeg_encoder::ColorType::Rgba)
+                .map_err(|e| e.to_string())?;
+            output
+        }
+        _ => return Err("expected png or jpeg".into()),
+    };
+    Ok(json!({ "data": base64(&data), "width": image.width(), "height": image.height() }))
 }
 
 /// Swift's `Float.pi`, which (unlike `f32::consts::PI`) is rounded toward zero: the encoders below match expo's Swift
@@ -477,6 +521,36 @@ mod tests {
         let mut pm = Pixmap::new(w, h).unwrap();
         pm.fill(tiny_skia::Color::from_rgba8(c[0], c[1], c[2], c[3]));
         pm
+    }
+
+    #[test]
+    fn picker_encodes_exact_pixel_rectangle_and_rejects_invalid_bounds() {
+        let mut source = solid(4, 3, [255, 0, 0, 255]);
+        source.pixels_mut()[11] = tiny_skia::PremultipliedColorU8::from_rgba(0, 0, 255, 255).unwrap();
+        let data = base64(&source.encode_png().unwrap());
+        let mut fonts = Fonts::with_fallback(true);
+        let mut encode = |crop: Value| handle(&mut fonts, "image.encode", &json!({"data":data,"format":"png","crop":crop}));
+        let result = encode(json!({"x":3,"y":2,"side":1})).unwrap();
+        let image = crate::image::decode(&unbase64(result["data"].as_str().unwrap()).unwrap()).unwrap();
+        assert_eq!((image.width(), image.height(), image.pixel(0,0).unwrap().blue()), (1, 1, 255));
+        for crop in [json!({"x":4,"y":2,"side":1}), json!({"x":0,"y":0,"side":0}), json!({"x":-1,"y":0,"side":2}),
+            json!({"x":1.5,"y":0,"side":2}), json!({"x":4294967295_u32,"y":0,"side":2}), json!({"side":1})] {
+            assert!(encode(crop).is_err());
+        }
+    }
+
+    #[test]
+    fn picker_crops_and_encodes_decodable_files() {
+        let input = base64(&solid(9, 5, [25, 125, 220, 255]).encode_png().unwrap());
+        let mut fonts = Fonts::with_fallback(true);
+        for format in ["png", "jpeg"] {
+            for quality in [0.0, 0.5, 1.0] {
+                let result = handle(&mut fonts, "image.encode", &json!({"data": input, "format": format, "quality": quality, "crop": true})).unwrap();
+                let output = crate::image::decode(&unbase64(result["data"].as_str().unwrap()).unwrap()).unwrap();
+                assert_eq!((output.width(), output.height()), (5, 5));
+            }
+        }
+        assert!(handle(&mut fonts, "image.encode", &json!({"data": ""})).is_err());
     }
 
     #[test]

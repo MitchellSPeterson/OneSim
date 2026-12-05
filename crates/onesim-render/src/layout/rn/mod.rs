@@ -1437,6 +1437,36 @@ mod tests {
     }
 
     #[test]
+    fn expo_picker_sheet_handles_selection_and_swipe_dismissal() {
+        let scene = presented(json!([{"kind":"sheet","dragIndicator":true,"dismiss":91,"content":{
+            "kind":"button","id":"choose","action":92,"label":{"kind":"text","id":"name","text":"Choose file"}
+        }}]));
+        let sheet = scene.nodes.iter().find(|n| n.id == "layer0" && n.sheet.is_some()).unwrap();
+        let button = scene.nodes.iter().find(|n| n.action == Some(92)).unwrap();
+        assert!(button.bounds.y >= sheet.bounds.y);
+        let target = scene.hit_test(button.bounds.x + button.bounds.w / 2.0, button.bounds.y + button.bounds.h / 2.0).unwrap();
+        assert_eq!(scene.nodes[target].action, Some(92));
+
+        let mut state = crate::Interaction::default();
+        let (x, y) = (201.0, sheet.bounds.y + 4.0);
+        state.drag(&scene, crate::DragPhase::Begin, x, y, 0.0);
+        state.drag(&scene, crate::DragPhase::Move, x, y + 480.0, 25.0);
+        assert!(matches!(state.drag(&scene, crate::DragPhase::End, x, y + 480.0, 30.0), crate::Effect::Action { id: 91, .. }));
+    }
+
+    #[test]
+    fn expo_picker_cover_fills_the_screen_and_keeps_its_action() {
+        let scene = presented(json!([{"kind":"cover","content":{
+            "kind":"button","id":"cancel","action":93,"label":{"kind":"text","id":"label","text":"Cancel"}
+        }}]));
+        let cover = scene.nodes.iter().find(|n| n.id == "cover").unwrap();
+        assert_eq!((cover.bounds.x, cover.bounds.y, cover.bounds.w, cover.bounds.h), (0.0, 0.0, 402.0, 874.0));
+        let button = scene.nodes.iter().find(|n| n.action == Some(93)).unwrap();
+        let target = scene.hit_test(button.bounds.x + button.bounds.w / 2.0, button.bounds.y + button.bounds.h / 2.0).unwrap();
+        assert_eq!(scene.nodes[target].action, Some(93));
+    }
+
+    #[test]
     fn notification_banners_stack_below_safe_area_and_leave_the_app_interactive() {
         let banner = |action, text| json!({"kind":"banner","action":action,"content":{
             "kind":"text","id":format!("body{action}"),"text":text,"modifiers":[{"lineLimit":{"max":2}}]}});
@@ -1506,6 +1536,20 @@ mod tests {
         assert!((first - was).abs() < 0.01, "cells close up");
     }
 
+
+    #[test]
+    fn browser_presentations_expose_actions_and_file_subtitles() {
+        let content = json!({"kind":"button","id":"close","action":123,"label":{"kind":"text","id":"label","text":"Close"}});
+        for kind in ["sheet", "cover"] {
+            let s = presented(json!([{"kind":kind,"content":content,"dismiss":124}]));
+            assert!(s.nodes.iter().any(|n| n.action == Some(123)));
+            if kind == "sheet" {
+                assert!(s.nodes.iter().any(|n| n.sheet.as_ref().is_some_and(|sheet| sheet.dismiss == Some(124))));
+            }
+        }
+        let s = presented(json!([{"kind":"share","title":"example","subtitle":"Text Document · 22 bytes"}]));
+        assert!(s.nodes.iter().any(|n| n.text.as_ref().is_some_and(|t| t.text == "Text Document · 22 bytes")));
+    }
 
     #[test]
     fn share_sheet_for_an_unpreviewed_link_shows_its_host() {

@@ -139,6 +139,8 @@ User activities require a nonempty activity type. The Darwin guest accepts JSON 
 | `modules.list` | `{"sessionId"}` | `{"modules":[{"name","package"?,"status":"implemented"\|"simulated"\|"unsupported","methods":[...],"events":[...],"permissions"?:[...]}]}` |
 | `modules.simulate` | `{"sessionId","module","state":{...}}` | `{}`: set simulated platform state, e.g. `{"module":"location","state":{"latitude":37.33,"longitude":-122.03}}`, `{"module":"clipboard","state":{"text":"hi"}}`, `{"module":"permissions","state":{"location":"granted"\|"denied"\|"undetermined"}}`, `{"module":"securestore","state":{"token":"abc"}}` (seeds expo-secure-store; `null` deletes a key; not re-applied on reload) |
 
+On iOS, `modules.simulate` can replace document fixtures with `{"module":"documents","state":{"files":[{"name":"notes.txt","text":"Field notes"}]}}`. Seed media with `{"module":"medialibrary","state":{"reset":true,"add":[{"filename":"sample.png","base64":"…"}]}}`. Set a camera fixture with `{"module":"imagepicker","state":{"camera":{"filename":"sample.png","base64":"…"}}}`. Permissions, selection and change events use the same session library across all three Expo packages. See [the guest protocol](protocol.md) for metadata and limited access.
+
 Unsupported calls print a diagnostic on the guest's stderr, e.g.
 
 ```
@@ -192,6 +194,26 @@ reconnects calls `events.subscribe` with the last `seq` it saw.
 - Guest → host `{"type":"modules","modules":[...]}` once after boot (same shape as `modules.list`).
 - Guest → host `{"type":"event","name":"navigation.changed"|"module.unsupported"|"module.called",...,"detail":{...}}` (existing event line).
 - Host → guest `{"type":"simulate","module":"...","state":{...}}`.
+
+### Browser, authentication and sharing on iOS
+
+Use `modules.simulate` with module `webbrowser` and state `{"navigate":"webshare://return?code=fixture"}` to navigate an open session. A matching auth callback resolves the pending promise. Simulated HTTP(S) redirects match the configured endpoint to avoid accepting an intermediate login page. Replay after reload ignores navigation. The browser and share activity events carry empty argument arrays so shared content, callback parameters, cookies and authorization headers stay private.
+
+Set `{"follow":true}` before opening a session to follow a loopback OAuth fixture on the Node host. Follow mode handles up to 20 redirects. Headers and cookies are confined to the initial origin and dropped after an origin change. Normal sessions reuse an origin-scoped cookie store. Ephemeral sessions discard it after dismissal. Remote destinations can be driven with `navigate`.
+
+Module `sharing` accepts `{"payloads":[{"shareType":"text","value":"Hello","mimeType":"text/plain"}]}` or `{"payloads":null}`. Apps with the sharing extension enabled can read or clear these simulated incoming items across reloads.
+
+### Expo communication simulation on iOS
+
+| Module | Example state | Effect |
+|---|---|---|
+| `mail` | `{"available":true,"clients":["message://","ms-outlook://"]}` | Enable the draft editor and set installed client schemes. The default matches simulator availability. Client queries also respect the app's declared schemes. |
+| `sms` | `{"available":true}` | Enable the text message editor. Both composers emit a local `module.called` event when the user chooses Send. Set `result:"failed"` on either service to reject Send or `result:null` to restore success. |
+| `permissions` | `{"contacts":"limited","calendar":"granted"}` | Set `contacts`, `calendar`, `calendarWriteOnly` or `reminders` to `granted`, `denied` or `undetermined`. Contacts additionally accepts `limited`. Calendar access uses the app's Info.plist or config plugin. |
+| `contacts` | `{"add":[{"id":"atlas","givenName":"Atlas"}],"allowed":["atlas"]}` | Change the session address book. Other operations are `update`, `remove` and `reset:true`. Limited access exposes allowed contacts. |
+| `calendar` | `{"add":[{"id":"external-visit","title":"Visit","startDate":"2030-01-02T12:00:00.000Z","endDate":"2030-01-02T13:00:00.000Z","attendees":[{"name":"Example","isCurrentUser":true,"status":"pending"}]}]}` | Apply an atomic batch to the local event store. Use `update` with event record patches, `remove` with event IDs, or `reset:true` to clear events before applying the batch. Add events to the default calendar or supply an existing `calendarId`. Imported IDs are scoped to events. IDs of the form `event-123` are reserved for guest-created events. |
+| `speech` | `{"instant":true}` | Drain the utterance queue with accelerated timing. Supply `voices` to replace the available voice records. |
+| `print` | `{"printers":[{"name":"Office","url":"ipp://office"}],"result":"completed"}` | Configure the simulated printers and job result. Other results are `cancelled`, `failed` and `null` for interactive selection. |
 
 ### Expo notification and task simulation on iOS
 

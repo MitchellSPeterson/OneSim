@@ -27,6 +27,20 @@ pub struct RnStatusBarFrame {
     pub automatic: f32,
 }
 
+/// A square in source pixels, used by bitmap previews and the host's `image.encode` request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SquareCrop {
+    pub x: u32,
+    pub y: u32,
+    pub side: u32,
+}
+
+impl SquareCrop {
+    pub fn fits(self, width: u32, height: u32) -> bool {
+        self.side > 0 && self.side <= width && self.side <= height && self.x <= width - self.side && self.y <= height - self.side
+    }
+}
+
 /// A bitmap `Image` (AsyncImage success, or a file the guest already loaded).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bitmap {
@@ -38,6 +52,8 @@ pub struct Bitmap {
     /// Pixels per point. `0` means 1.
     #[serde(default)]
     pub scale: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop: Option<SquareCrop>,
 }
 
 /// `ButtonRole`: `cancel` / `destructive` (alerts order and color buttons by it).
@@ -165,6 +181,9 @@ pub enum Layer {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subject: Option<String>,
+        /// Optional secondary line identifying a file's type and size.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subtitle: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
         /// `SharePreview` image and icon, as views (drawn in the header tile when they are bitmaps).
@@ -180,7 +199,7 @@ pub enum Layer {
         #[serde(default)]
         copy: Option<u64>,
         /// Guest actions of the other activities by name (`Reminders`, `More`, `Save to Files`): each reports the
-        /// items as a `module.called` event and closes the sheet.
+        /// activity as a `module.called` event.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         activities: std::collections::BTreeMap<String, u64>,
         /// The sheet's own appearance (React Native `userInterfaceStyle`); `None` follows the screen.
@@ -2424,7 +2443,7 @@ mod tests {
              "backgroundInteraction": {"kind": "enabled", "upThrough": {"kind": "medium"}}, "background": {"kind": "empty", "id": "bg"}},
             {"kind": "popover", "content": {"kind": "empty", "id": "c"}, "arrow": true, "arrowEdge": "top", "attachment": {"point": [0.5, 1.0]}},
             {"kind": "contextMenu", "anchor": "a", "preview": {"kind": "empty", "id": "p"}, "items": [{"text": "Copy", "action": 2}], "dismiss": 3},
-            {"kind": "share", "items": ["x", "y"], "title": "T", "subject": "S", "message": "M", "dismiss": 4, "copy": 5, "url": true,
+            {"kind": "share", "items": ["x", "y"], "title": "T", "subtitle": "D", "subject": "S", "message": "M", "dismiss": 4, "copy": 5, "url": true,
              "image": {"kind": "image", "id": "i", "systemName": "globe"}, "activities": {"More": 6}},
         ]))
         .unwrap();
@@ -2432,7 +2451,7 @@ mod tests {
             background_interaction: Some(BackgroundInteraction::Enabled { up_through: Some(Detent::Medium) }), background: Some(_), .. } if *r == 0.0));
         assert!(matches!(&layers[1], Layer::Popover { arrow: true, attachment: Some(Attachment::Point([x, y])), arrow_edge: Some(e), .. } if *x == 0.5 && *y == 1.0 && e == "top"));
         assert!(matches!(&layers[2], Layer::ContextMenu { preview: Some(_), dismiss: Some(3), .. }));
-        assert!(matches!(&layers[3], Layer::Share { copy: Some(5), dismiss: Some(4), url: true, image: Some(_), icon: None, activities, .. } if activities["More"] == 6));
+        assert!(matches!(&layers[3], Layer::Share { copy: Some(5), dismiss: Some(4), url: true, image: Some(_), icon: None, subtitle: Some(detail), activities, .. } if detail == "D" && activities["More"] == 6));
         for l in &layers {
             let again: Layer = serde_json::from_value(serde_json::to_value(l).unwrap()).unwrap();
             assert_eq!(&again, l);
