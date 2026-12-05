@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "expo-media",
+    "slug": "expo-media",
+    "scheme": "onesimmedia",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": { "supportsTablet": false },
+    "plugins": ["expo-image-picker", "expo-document-picker", "expo-media-library"]
+  }
+}
