@@ -800,10 +800,11 @@ impl Ctx<'_> {
     }
 
     pub(super) fn bitmap_image(&mut self, v: &ViewNode, bm: &onesim_protocol::Bitmap, resizable: bool, mode: Option<ContentMode>, filter: u8, p: Prop) -> Lay {
-        let pixmap = crate::image::load(&bm.path);
+        let pixmap = crate::image::load(&bm.path).filter(|pm| bm.crop.is_none_or(|c| c.fits(pm.width(), pm.height())));
         let scale = if bm.scale > 0.0 { bm.scale } else { 1.0 };
         let (pw, ph) = pixmap.as_ref().map(|m| (m.width() as f64 / scale, m.height() as f64 / scale)).unwrap_or((1.0, 1.0));
         let (nw, nh) = (if bm.width > 0.0 { bm.width } else { pw }, if bm.height > 0.0 { bm.height } else { ph });
+        let (nw, nh) = bm.crop.map_or((nw, nh), |crop| (crop.side as f64 / scale, crop.side as f64 / scale));
         let ratio = if nh > 0.0 { nw / nh } else { 1.0 };
         let fin = |x: Option<f64>| x.filter(|x| x.is_finite());
         let (pw, ph) = (fin(p.w), fin(p.h));
@@ -840,6 +841,14 @@ impl Ctx<'_> {
         let mut n = Node::new(&v.id, "image");
         n.role = Role::Image;
         if let Some(pixmap) = pixmap {
+            // The bitmap node already clips to its bounds. Position the original texture behind that
+            // window so sliding the crop never allocates or decodes a new image.
+            let dest = bm.crop.map_or(dest, |crop| {
+                let sx = dest.w / f64::from(crop.side);
+                let sy = dest.h / f64::from(crop.side);
+                Rect { x: dest.x - f64::from(crop.x) * sx, y: dest.y - f64::from(crop.y) * sy,
+                    w: f64::from(pixmap.width()) * sx, h: f64::from(pixmap.height()) * sy }
+            });
             n.image = Some(crate::scene::ImageRun { pixmap, dest, rotation: 0.0, filter, frames: None });
         }
         Lay::new(size, Some(n), vec![])

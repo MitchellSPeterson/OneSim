@@ -31,6 +31,8 @@ const NATIVE_VIEWS = new Set(['RNSScreen', 'RNSModalScreen', 'RNSScreenStack', '
 // Props / events of expo module views (from the modules' Swift View definitions): `getViewConfig` hands them to RN as the
 // native view config, so only listed props reach the host. Event `onFoo` is the direct event `topFoo`.
 const EXPO_VIEWS = {
+  ExpoVideo_VideoView: { events: ['onFirstFrameRender', 'onFullscreenEnter', 'onFullscreenExit', 'onPictureInPictureStart', 'onPictureInPictureStop'], props: ['player', 'nativeControls', 'contentFit', 'contentPosition', 'fullscreenOptions', 'showsTimecodes', 'requiresLinearPlayback', 'allowsPictureInPicture', 'startsPictureInPictureAutomatically', 'allowsVideoFrameAnalysis'] },
+  ExpoVideo_VideoAirPlayButtonView: { events: ['onBeginPresentingRoutes', 'onEndPresentingRoutes'], props: ['tint', 'activeTint', 'prioritizeVideoDevices'] },
   ExpoImage: { events: ['onLoadStart', 'onProgress', 'onError', 'onLoad', 'onDisplay'], props: ['source', 'placeholder', 'contentFit', 'placeholderContentFit', 'contentPosition', 'transition', 'blurRadius', 'tintColor', 'svgVariables', 'priority', 'cachePolicy', 'enableLiveTextInteraction', 'accessible', 'accessibilityLabel', 'accessibilityElementsHidden', 'recyclingKey', 'allowDownscaling', 'autoplay', 'sfEffect', 'symbolWeight', 'symbolSize', 'useAppleWebpCodec', 'enforceEarlyResizing', 'preferHighDynamicRange'] },
   SymbolModule: { events: [], props: ['name', 'type', 'scale', 'tintColor', 'animated', 'weight', 'colors', 'resizeMode', 'animationSpec'] },
   ExpoGlassEffect_GlassView: { events: [], props: ['glassEffectStyle', 'tintColor', 'isInteractive', 'colorScheme', 'borderRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius', 'borderTopLeftRadius', 'borderTopRightRadius', 'borderTopStartRadius', 'borderTopEndRadius', 'borderBottomStartRadius', 'borderBottomEndRadius', 'borderCurve'] },
@@ -121,31 +123,12 @@ function unsupported(mod, method, pkg) {
 const imageCache = new Map(); // uri -> Promise<{path,width,height}> (pixels)
 const imageDone = new Map(); // uri -> info, once loaded (queryCache)
 // Pixel size + extension from the file header (PNG, JPEG, GIF, WebP); null if unrecognised.
-function imageInfo(b) {
-  if (b.length > 24 && b.readUInt32BE(0) === 0x89504e47) return { ext: 'png', width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
-  if (b.length > 10 && b.toString('latin1', 0, 4) === 'GIF8') {
-    // Animated: more than one graphic control extension (one per frame).
-    let n = 0;
-    for (let i = b.indexOf(0x21); i >= 0 && n < 2; i = b.indexOf(0x21, i + 1)) if (b[i + 1] === 0xf9 && b[i + 2] === 4) n++;
-    return { ext: 'gif', width: b.readUInt16LE(6), height: b.readUInt16LE(8), animated: n > 1 };
-  }
-  if (b.length > 30 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') {
-    const k = b.toString('latin1', 12, 16);
-    if (k === 'VP8 ') return { ext: 'webp', width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff };
-    if (k === 'VP8L') { const v = b.readUInt32LE(21); return { ext: 'webp', width: (v & 0x3fff) + 1, height: ((v >> 14) & 0x3fff) + 1 }; }
-    if (k === 'VP8X') return { ext: 'webp', width: 1 + b.readUIntLE(24, 3), height: 1 + b.readUIntLE(27, 3), animated: (b[20] & 2) !== 0 };
-  }
-  if (b.length > 4 && b[0] === 0xff && b[1] === 0xd8) {
-    for (let i = 2; i + 9 < b.length;) {
-      if (b[i] !== 0xff) { i++; continue; }
-      const m = b[i + 1];
-      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { ext: 'jpg', height: b.readUInt16BE(i + 5), width: b.readUInt16BE(i + 7) };
-      i += m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7) || m === 0xff ? (m === 0xff ? 1 : 2) : 2 + b.readUInt16BE(i + 2);
-    }
-  }
-  return null;
-}
+const imageInfo = require('./image-info.js');
 async function readUri(uri, headers) {
+  if (uri.startsWith('ph://')) {
+    if (!rt.registry.resolveMedia) throw new Error('Photo library URLs are available on iOS');
+    return fs.readFileSync(rt.registry.resolveMedia(uri));
+  }
   const d = /^data:[^,]*?(;base64)?,([\s\S]*)$/.exec(uri);
   if (d) return d[1] ? node.Buffer.from(d[2], 'base64') : node.Buffer.from(decodeURIComponent(d[2]), 'latin1');
   if (/^file:/.test(uri)) return fs.readFileSync(require('node:url').fileURLToPath(uri));
@@ -413,6 +396,7 @@ class Runtime {
           }
         }
         else if (n.viewName === 'RCTImageView' || n.viewName === EXPO_IMAGE) this.imageProps(n, props, after);
+        else if (n.viewName === 'ViewManagerAdapter_ExpoVideo_VideoView') this.registry.playback?.videoProps?.(n, props, after);
         else if (n.viewName === 'RNSTabsScreenIOS') this.tabIcons(n, props);
         else if (n.viewName === 'ModalHostView') {
           if (props.visible && !this.shown.has(n.reactTag)) { this.shown.add(n.reactTag); after.push(() => this.dispatch(n, 'topShow', { target: n.reactTag })); }
@@ -423,6 +407,7 @@ class Runtime {
         if (props.display === 'contents') return children; // no box of its own (RNGH detectors): children join the parent's layout
         const view = { kind: 'rn', id: String(n.reactTag), component: n.viewName === 'ModalHostView' ? 'RCTModalHostView' : n.viewName, props, children };
         if (n.viewName === expoUI.HOST) view.children = [expoUI.nativeTree(view, cfg.platform === 'android', this.appearance)];
+        this.registry.playback?.controls?.decorate(view);
         return view;
       };
       let rootProps = this.rootProps;
@@ -433,6 +418,7 @@ class Runtime {
         node.setTimeout(la.done, la.total);
       }
       const root = { kind: 'rn', id: String(ROOT_TAG), component: 'RootView', props: rootProps, children: this.rootChildren.flatMap((c) => ser(c, ROOT_TAG)) };
+      this.registry.playback?.finish?.(root);
       if (env.SIMCORE_DEBUG) log('emit tree', version + 1);
       // An alert up: the RN root becomes a `presentation`'s content (protocol G/H).
       const treeRoot = this.alerts.length ? { kind: 'presentation', id: 'presentation', content: root, layers: this.alerts.map((a) => a.layer) } : root;
@@ -601,6 +587,7 @@ class Runtime {
         this.liveTouch = m.phase === 'start' || m.phase === 'move' ? m : null;
         const n = this.nodes.get(m.tag);
         if (!n) return log(`OneSim: touch for unknown tag ${m.tag}`);
+        if (this.registry.playback?.controls?.touch(n, m)) break;
         const ts = m.timestamp ?? Date.now();
         if (this.gestures.onTouch(m)) break; // a gesture handler owns the touch (RN's responder got topTouchCancel)
         const touch = { identifier: 0, target: m.tag, pageX: m.x, pageY: m.y, locationX: m.lx ?? 0, locationY: m.ly ?? 0, timestamp: ts, force: 0 };
@@ -626,8 +613,10 @@ class Runtime {
         const i = this.alerts.findIndex((a) => a.run.has(m.id));
         if (i < 0) return log(`OneSim: action ${m.id} matches no alert`);
         const a = this.alerts[i];
-        if (a.kind !== 'banner') this.alerts.splice(i, 1);
-        this.scheduleEmit();
+        if (!a.retain) {
+          if (a.kind !== 'banner') this.alerts.splice(i, 1);
+          this.scheduleEmit();
+        }
         this.guard(a.run.get(m.id))();
         break;
       }
@@ -646,6 +635,8 @@ class Runtime {
       case 'blur': this.blur(m.tag); break;
       case 'keyboard': this.keyboard(m.height); break;
       case 'text_input': { // `version` is ignored: the guest owns the text
+        const layerInput = this.alerts.at(-1)?.inputs?.get(m.field);
+        if (layerInput) { layerInput(m.text); break; }
         if (this.registry?.panelInput?.(m.field, m.text) || this.registry?.notificationInput?.(m.field, m.text)) break;
         const n = this.nodes.get(m.field);
         if (n && expoUI.isField(n.viewName)) {
@@ -735,6 +726,7 @@ class Runtime {
   setAppState(state) {
     if (!['active', 'inactive', 'background'].includes(state) || state === this.appState) return;
     this.appState = state;
+    this.registry?.playback?.scene?.(state);
     if (state === 'active' && this.mountOnForeground) {
       const mount = this.mountOnForeground;
       this.mountOnForeground = null;
@@ -902,6 +894,7 @@ class Runtime {
   }
 
   dispose() {
+    this.registry?.playback?.dispose?.();
     this.dead = true;
   }
 

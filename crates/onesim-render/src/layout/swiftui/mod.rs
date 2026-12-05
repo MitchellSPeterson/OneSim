@@ -251,7 +251,7 @@ impl Ctx<'_> {
     }
 }
 
-/// Draw React Native alerts, action and share sheets, and the sheets or covers used by Expo pickers.
+/// Draw React Native alerts, action and share sheets, and the sheets or covers used by Expo modules.
 pub(crate) fn rn_alerts(params: &SceneParams, fonts: &mut Fonts, layers: &[Layer], out: &mut Vec<Node>) {
     let (w, h) = params.viewport;
     let geo = Geo { w, h, safe_top: params.device.safe_top, safe_bottom: params.device.safe_bottom, dev_bottom: params.device.safe_bottom, body: 17.0 };
@@ -278,11 +278,11 @@ pub(crate) fn rn_alerts(params: &SceneParams, fonts: &mut Fonts, layers: &[Layer
             Layer::Dialog { title, title_visible, message, actions, dismiss, .. } => {
                 cx.action_sheet(title_visible.then_some(title.as_str()), message.as_deref(), actions, *dismiss, &geo)
             }
-            Layer::Share { items, title, dismiss, copy, activities, image, icon, url, .. } => {
+            Layer::Share { items, title, subtitle, dismiss, copy, activities, image, icon, url, .. } => {
                 let t = title.clone().unwrap_or_else(|| if items.len() == 1 { items[0].clone() } else { format!("{} Items", items.len()) });
                 // A link iOS has no page preview for (the guest does not fetch one) shows its host by a compass tile.
                 let t = if *url && title.is_none() && image.is_none() && icon.is_none() { url_host(&t).unwrap_or(t) } else { t };
-                let sheet = share::ShareSheet { title: &t, titled: title.is_some(), url: *url, preview: icon.as_deref().or(image.as_deref()),
+                let sheet = share::ShareSheet { title: &t, subtitle: subtitle.as_deref(), titled: title.is_some(), url: *url, preview: icon.as_deref().or(image.as_deref()),
                     copy: *copy, activities, dismiss: *dismiss, link_glyph: *url };
                 cx.share_sheet(&format!("layer{i}"), &sheet, &geo)
             }
@@ -417,10 +417,10 @@ fn layout_inner<'a>(root: &ViewNode, params: &'a SceneParams<'a>, fonts: &'a mut
                 }
                 menu
             }
-            Layer::Share { items, title, dismiss, copy, activities, image, icon, url, .. } => {
+            Layer::Share { items, title, subtitle, dismiss, copy, activities, image, icon, url, .. } => {
                 // The header names the item (or the preview's title, drawn darker); several items are counted.
                 let t = title.clone().unwrap_or_else(|| if items.len() == 1 { items[0].clone() } else { format!("{} Items", items.len()) });
-                let sheet = share::ShareSheet { title: &t, titled: title.is_some(), url: *url, preview: icon.as_deref().or(image.as_deref()),
+                let sheet = share::ShareSheet { title: &t, subtitle: subtitle.as_deref(), titled: title.is_some(), url: *url, preview: icon.as_deref().or(image.as_deref()),
                     copy: *copy, activities, dismiss: *dismiss, link_glyph: false };
                 cx.share_sheet(&id, &sheet, &geo)
             }
@@ -685,6 +685,21 @@ mod tests {
 
     fn scene(json: &str, vp: (f64, f64)) -> Scene {
         scene_with(json, vp, false, (0.0, 0.0), &HashMap::new(), None)
+    }
+
+    #[test]
+    fn bitmap_crop_preview_shows_the_selected_source_pixels() {
+        let mut source = tiny_skia::Pixmap::new(4, 3).unwrap();
+        source.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+        source.pixels_mut()[11] = tiny_skia::PremultipliedColorU8::from_rgba(0, 0, 255, 255).unwrap();
+        assert!(crate::image::put("crop-preview-test", &source.encode_png().unwrap()));
+        let s = scene(r#"{"kind":"image","id":"preview","bitmap":{"path":"crop-preview-test","width":4,"height":3,"crop":{"x":3,"y":2,"side":1}},
+            "resizable":true,"contentMode":"fit","interpolation":"none","modifiers":[{"frame":{"width":20,"height":20}}]}"#, (40.0, 40.0));
+        let output = crate::raster::render(&s, &mut Fonts::new(), 1.0);
+        for (x, y) in [(11, 11), (20, 20), (28, 28)] {
+            let pixel = output.pixel(x, y).unwrap();
+            assert_eq!((pixel.red(), pixel.blue()), (0, 255));
+        }
     }
 
     fn scene_ios(json: &str, ios: IosVersion) -> Scene {

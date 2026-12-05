@@ -515,6 +515,13 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot fonts              --click Fonts
       rrshot fonts-dark         --dark --click Fonts
     }
+    rr_states_media() {
+      rrshot home
+      rrshot home-dark       --dark
+      if [ "$ios" = 27.2 ]; then
+        rrshot favorite-videos --click "Find favorite videos" --wait 600
+      fi
+    }
     [ -z "$smoke" ] || continue
     rr_states_communication() {
       rrshot home
@@ -532,8 +539,36 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot scheduled --click Request --click Allow --click Schedule --wait 300
       rrshot category --click Category --wait 300
     }
+    rr_states_web_share() {
+      rrshot home
+      rrshot browser-cancel --click 'Open browser' --click Done
+      rrshot auth-cancel --click 'Sign in' --wait 300 --click Cancel
+      rrshot file-share --click 'Share file'
+      rrshot file-closed --click 'Share file' --click 200,120
+      rrshot message-copied --click 'Share message' --click Copy
+    }
+    rr_group examples/expo-web-share web-share rr_states_web_share rn-web-share-ios
     rr_group examples/expo-notifications notifications rr_states_notifications rn-notifications-ios
+    rr_states_playback() {
+      playback_shot() {
+        local state=$1; shift
+        python3 frameworks/react-native/guest/capture-playback.py "http://localhost:$pt" "$ios" "$dev" \
+          "$o/onesim/$state.png" "$@" || rc=1
+      }
+      playback_shot audio-loaded Audio contain light initial
+      playback_shot audio-seeked Audio contain light seek
+      playback_shot video-first-frame Video contain light initial
+      playback_shot video-seek-2s Video contain light seek
+      playback_shot video-cover Video cover light initial
+      playback_shot video-fill Video fill light initial
+      playback_shot video-dark Video contain dark initial
+      for state in audio-loaded audio-seeked video-first-frame video-seek-2s video-cover video-fill video-dark; do
+        if ! [[ -s "$o/onesim/$state.png" && -s "$fx/$fixtures/$state.png" ]]; then echo "missing playback state $state"; rc=1; fi
+      done
+    }
+    rr_group examples/expo-playback playback rr_states_playback rn-playback-ios
     rr_group examples/expo-apis apis rr_states_apis rn-apis-ios
+    rr_group examples/expo-media media rr_states_media rn-media-ios
     rr_group examples/expo-default tabs rr_states_tabs
     rr_group examples/expo-router-stack stack rr_states_stack
     if [ -d examples/expo-ui/node_modules ]; then

@@ -351,6 +351,8 @@ System chrome uses the same effect:
 | `dialog` | `"title"`, `"titleVisible"`, `"message"?`, `"actions"`, `"anchor"?: node id`, `"dismiss"?: u64`, `"appearance"?: "light"\|"dark"` (`.confirmationDialog`; React Native `ActionSheetIOS`, section H) |
 
   `Detent` is `{"kind":"medium"|"large"}`, `{"kind":"fraction","value"}` (of the large detent's height) or `{"kind":"height","value"}` (points); any order, the host sorts by height and starts at the smallest. Empty = large only. `dismiss` is a guest action that clears the binding (the guest then runs `onDismiss`); a sheet without it is `interactiveDismissDisabled`. `presentationDetents` / `presentationDragIndicator` / `interactiveDismissDisabled` are lifted off the sheet content's top node by the guest and never appear as modifiers. `actions` are buttons in source order; the host orders them. A dialog gets a Cancel button appended when the app gave none; its `dismiss` is that button's action id (tapping outside the popover cancels), and `anchor` is the id of the view the `.confirmationDialog` modifier is attached to. Tapping any alert/dialog button runs its action id and the guest clears the binding. The guest evaluates presented content under `<path>/sheet`, `<path>/cover` and `<path>/alert`, so its `@State` lives only while shown; `onDismiss` fires through the lifecycle machinery when the layer stops being evaluated (dismiss(), a swipe, or app code clearing the binding). A host that receives `presentation` nested below the root ignores the layer.
+The iOS React Native guest also uses `cover` and `sheet` for OneSim browser and sign-in panels. Button action IDs and sheet dismissal use the normal presentation protocol. The pending session, URL and redirect matching belong to the guest. Layer text contains only the browser host.
+
 - Layer ids are `layer<i>` (index in `layers`). The host keeps a detent and a drag position per sheet layer id, like scroll offsets, in `Interaction::sheets`, and passes them to layout as `SceneParams::sheets`.
 - Pointer event kind `"drag"`: `{"kind":"drag","x","y","dx","dy"}` is one whole finger gesture from (x, y) by (dx, dy) points (CLI `--drag X,Y,DX,DY`; the web test harness too). A touch UI uses `Interaction::drag` (begin/move/end) directly. A drag inside a sheet card moves the sheet unless the sheet is at its largest detent over content that can still scroll that way (then the content scrolls). On release the sheet settles at the nearest detent (after projecting 0.15 s of finger velocity), or, dragged below the dismiss line (25% of the way from the smallest detent to the screen bottom), runs its `dismiss` action. Sheets cannot be dragged above their largest detent. No animation: settled states only.
 - Host rendering (`SHEET_*`, `ALERT_*`, `POPOVER_*` constants at the top of `crates/onesim-render/src/layout/swiftui.rs`, all measured on the iOS 26.5 simulator):
@@ -594,6 +596,9 @@ JS-driven push/pop needs no message. The guest spaces appear events by 350 ms
 
 ### Milestone 4 additions (modules, simulation, v2 API)
 
+- On iOS, `simulate` with module `documents` replaces the session file browser's `files` array. A slash-separated `name` creates browser folders. Each item has a `name` and `text`, `base64`, or a local fixture `path`. Optional `mimeType` and `modified` (milliseconds) override inferred values.
+- Module `medialibrary` accepts `reset`, `add`, `remove` and `limited`. Added items accept a fixture path or base64, filename, MIME type, dimensions, creation/modification times in milliseconds, duration in seconds, subtypes, favorite, EXIF, location, orientation and an optional `pairedVideo` fixture. Remove and limited lists take asset identifiers. `imagepicker.camera` supplies a fixture for camera capture. Library and document mutations survive worker reloads.
+- The `permissions` simulator recognizes `camera`, `mediaLibrary` and `mediaLibraryWriteOnly`; `mediaLibrary` also accepts `limited`. Image and Document pickers present a `sheet` or `cover` with action buttons. Choosing a file resolves the app's pending call.
 - Guest → host `{"type":"modules","modules":[{name,package,status,methods,events,permissions}]}`
   after every (re)load; host → guest `{"type":"simulate","module","state"}`. Event lines add
   `navigation.changed` (`{route,params,stack}`, Expo Router pathnames), `module.unsupported`,
@@ -660,6 +665,16 @@ The React Native guest accepts `simulate` for `notifications`, `backgroundtask` 
   SwiftUI): `appStateDidChange` `{app_state}`; a touch in progress is cancelled as the app resigns active (its later
   moves are dropped until the next finger).
 
+### Expo playback on iOS (issue #52)
+
+The Node guest sends a `ViewManagerAdapter_ExpoVideo_VideoView` RN node with the numeric player shared-object ID,
+`contentFit` (contain, cover or fill), an optional `contentPosition` in points (`dx`, `dy`), and the decoded
+frame in the existing `__simcoreImage` payload. Frames and app state travel independently of audio output.
+Controls use existing RN children and touch messages. The fullscreen view retains its Fabric tag.
+`scene_phase` applies the player's background policy. `simulate permissions` accepts the `microphone` key,
+and `simulate audio` accepts `{"input":"tone"}`, `{"input":"silence"}` or `{"input":{"path":"/absolute/input.wav"}}`
+for the simulated recorder and stream. A host PCM WAV loops and is resampled to the requested rate.
+
 ### Guest requests (issue #50)
 
 Guest → host `{"type":"request","id","method","params"}`, host → guest `{"type":"response","id","result"?,"error"?}`
@@ -670,6 +685,7 @@ one request from stdin (guest tests without a host).
   full-size premultiplied bitmap, as expo-image's Swift encoder: the same string as iOS).
 - `image.thumbhash` `{path}` → base64 ThumbHash (`generateThumbhashAsync`; the image drawn into at most 100 x 100 first,
   bilinear where iOS uses Core Graphics, so the bytes can differ slightly).
+- `image.encode` accepts `{data, format, quality?, crop?}`. The host decodes base64 image bytes and returns `{data, width, height}` with JPEG or PNG bytes. Set `crop` to `true` for a centered square, or to `{x, y, side}` for a square in source pixels measured from the upper left. The host rejects non-integer, empty and out-of-bounds rectangles. A bitmap Image may present the same rectangle in `bitmap.crop` for a live preview. JPEG quality ranges from 0 to 1.
 - `image.decode_hash` `{uri, width?, height?}` → `{png, width, height}` (base64 PNG): a `blurhash:/` source at
   `width` x `height` (default 16) or a `thumbhash:/` source at its own size.
 - `text.render` `{text, family?, fonts?: [path], size, color: 0xAARRGGBB, lineHeight?, scale}` →
@@ -1364,8 +1380,7 @@ Additive; `PROTOCOL_VERSION` stays 1. Extends the presentation layers of section
   blank tile, or the preview's bitmap when it has one (a symbol image draws nothing, as on device). A preview
   title is primary and semibold; an item's own text secondary. Copy runs `copy` (the guest puts the items on the
   pasteboard and closes the sheet); every other cell runs its `activities` action: the guest reports
-  `module.called` `{"module":"ShareSheet","method":<activity>,"args":items}` (handed to the system, like
-  `openURL`) and closes the sheet. A guest that sends `activities` gets cells only for those (and Copy only with `copy`);
+  `module.called` `{"module":"ShareSheet","method":<activity>,"args":[]}`. More opens the app list and Done returns to the same share. An optional string `subtitle` displays file details beneath the title. A guest that sends `activities` gets cells only for those (and Copy only with `copy`);
 the rest close up. A tap outside and a swipe down run `dismiss`. `subject` and `message` are not
   shown, as on device (Mail and Messages use them).
 - `button` `style` `"pasteButton"` (`PasteButton`): a white `Label("Paste", systemImage: "doc.on.clipboard")` on an

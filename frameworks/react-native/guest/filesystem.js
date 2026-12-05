@@ -2,7 +2,7 @@
 // expo-file-system for the OneSim guest: the real file system, confined to the session sandbox.
 //   FileSystem        = the SDK 54+ object API (File / Directory / file handles; ios/FileSystemModule.swift)
 //   ExponentFileSystem = the legacy `expo-file-system/legacy` string API (core methods only)
-// Only <dataDir>/{Documents,Caches,Bundle} resolve (Bundle is read-only); any other path is "Missing permission", as on iOS.
+// Only Documents, Caches, the picker Inbox under tmp, and the read-only Bundle are exposed inside <dataDir>.
 // Async natives run the sync node:fs call inside an async function (promise semantics, no worker threads).
 // Pickers, Quick Look preview and directory watching are not provided.
 const fs = require('node:fs');
@@ -15,7 +15,7 @@ module.exports = function createFileSystem(host, emitOn) {
   const { cfg, unsupported, expo: { SharedObject } } = host;
   const sessionRoot = path.resolve(cfg.dataDir);
   const dir = (n) => { const d = path.join(sessionRoot, n); fs.mkdirSync(d, { recursive: true }); return d; };
-  const [docs, caches, bundle] = ['Documents', 'Caches', 'Bundle'].map(dir);
+  const [docs, caches, bundle, tmp] = ['Documents', 'Caches', 'Bundle', 'tmp'].map(dir);
   const uriOf = (p, isDir) => pathToFileURL(p).href.replace(/\/*$/, isDir ? '/' : '');
   const within = (p, r) => p === r || p.startsWith(r + path.sep);
   const realRoot = fs.realpathSync?.(sessionRoot) ?? sessionRoot;
@@ -27,7 +27,7 @@ module.exports = function createFileSystem(host, emitOn) {
     try { p = path.resolve(fileURLToPath(u)); } catch (_) { throw new Error(`Missing permission for uri: ${u}`); }
     // SQLite reports the resolved path, including macOS's /private/var alias for a /var session.
     if (realRoot !== sessionRoot && within(p, realRoot)) p = path.join(sessionRoot, path.relative(realRoot, p));
-    const root = (write ? [docs, caches] : [docs, caches, bundle]).find((r) => within(p, r));
+    const root = (write ? [docs, caches, tmp] : [docs, caches, bundle, tmp]).find((r) => within(p, r));
     if (!root) throw new Error(`Missing permission for uri: ${u}`);
     for (let entry = p; ; entry = path.dirname(entry)) {
       try {

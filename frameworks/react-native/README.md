@@ -68,6 +68,8 @@ calls print the PRD diagnostic and reject/throw (never fake success). Check:
 `node frameworks/react-native/guest/run-modules.mjs`.
 Per-API status (iOS and Android) and coverage %: `docs/compatibility/expo/`; `node scripts/api-coverage.mjs --check` keeps it in sync with this table.
 
+The iOS image and document pickers open OneSim sheets. Photo Library assets and albums persist in the session, and both Expo media-library entry points share the same permissions and change events. Media fixtures, file names and permissions can be supplied with [modules.simulate](../../docs/api.md).
+
 ## Shimmed native surface
 
 Real behavior: `RN$Bridgeless`, `RN$registerCallableModule`, Fabric UIManager core, timers /
@@ -85,8 +87,10 @@ guest main thread because RN's polyfills break Node `fetch` inside the worker), 
 BlobModule / FileReaderModule, ImageLoader (shared download cache), TextInput, ScrollView and
 Switch events, Modal `onShow`.
 
-Unsupported (diagnostic): `Alert.prompt`, Share (`ShareModule`), expo-camera, expo-web-browser, push notifications,
+Unsupported (diagnostic): `Alert.prompt`, Android Share (`ShareModule`), expo-camera, push notifications,
 cookies (`clearCookies` returns false).
+
+The iOS browser, OAuth and sharing example uses stock Expo and RN wrappers. Install its lockfile with `npm ci --prefix examples/expo-web-share` and run `node frameworks/react-native/guest/run-web-share.mjs` for the local discovery, PKCE and sharing flow.
 
 Issue #50: `LayoutAnimation` (played by the host), `ActionSheetIOS` (action sheet and share sheet layers), GIF / WebP
 images (animated ones play, `resizeMode="repeat"`), expo-image (image refs, blurhash / thumbhash sources and generation,

@@ -27,6 +27,7 @@ unicode-bidi = "0.3"
 taffy = "0.15"
 winit = { version = "0.30", optional = true }
 softbuffer = { version = "0.4", optional = true }
+jpeg-encoder = "0.7"
 zune-jpeg = "0.5.15"
 hypher = "0.1.8"
 zeno = "0.3.3"
