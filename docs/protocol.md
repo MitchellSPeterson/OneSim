@@ -596,6 +596,9 @@ JS-driven push/pop needs no message. The guest spaces appear events by 350 ms
 
 ### Milestone 4 additions (modules, simulation, v2 API)
 
+- On iOS, `simulate` with module `documents` replaces the session file browser's `files` array. A slash-separated `name` creates browser folders. Each item has a `name` and `text`, `base64`, or a local fixture `path`. Optional `mimeType` and `modified` (milliseconds) override inferred values.
+- Module `medialibrary` accepts `reset`, `add`, `remove` and `limited`. Added items accept a fixture path or base64, filename, MIME type, dimensions, creation/modification times in milliseconds, duration in seconds, subtypes, favorite, EXIF, location, orientation and an optional `pairedVideo` fixture. Remove and limited lists take asset identifiers. `imagepicker.camera` supplies a fixture for camera capture. Library and document mutations survive worker reloads.
+- The `permissions` simulator recognizes `camera`, `mediaLibrary` and `mediaLibraryWriteOnly`; `mediaLibrary` also accepts `limited`. Image and Document pickers present a `sheet` or `cover` with action buttons. Choosing a file resolves the app's pending call.
 - Guest → host `{"type":"modules","modules":[{name,package,status,methods,events,permissions}]}`
   after every (re)load; host → guest `{"type":"simulate","module","state"}`. Event lines add
   `navigation.changed` (`{route,params,stack}`, Expo Router pathnames), `module.unsupported`,
@@ -662,6 +665,16 @@ The React Native guest accepts `simulate` for `notifications`, `backgroundtask` 
   SwiftUI): `appStateDidChange` `{app_state}`; a touch in progress is cancelled as the app resigns active (its later
   moves are dropped until the next finger).
 
+### Expo playback on iOS (issue #52)
+
+The Node guest sends a `ViewManagerAdapter_ExpoVideo_VideoView` RN node with the numeric player shared-object ID,
+`contentFit` (contain, cover or fill), an optional `contentPosition` in points (`dx`, `dy`), and the decoded
+frame in the existing `__simcoreImage` payload. Frames and app state travel independently of audio output.
+Controls use existing RN children and touch messages. The fullscreen view retains its Fabric tag.
+`scene_phase` applies the player's background policy. `simulate permissions` accepts the `microphone` key,
+and `simulate audio` accepts `{"input":"tone"}`, `{"input":"silence"}` or `{"input":{"path":"/absolute/input.wav"}}`
+for the simulated recorder and stream. A host PCM WAV loops and is resampled to the requested rate.
+
 ### Guest requests (issue #50)
 
 Guest → host `{"type":"request","id","method","params"}`, host → guest `{"type":"response","id","result"?,"error"?}`
@@ -672,6 +685,7 @@ one request from stdin (guest tests without a host).
   full-size premultiplied bitmap, as expo-image's Swift encoder: the same string as iOS).
 - `image.thumbhash` `{path}` → base64 ThumbHash (`generateThumbhashAsync`; the image drawn into at most 100 x 100 first,
   bilinear where iOS uses Core Graphics, so the bytes can differ slightly).
+- `image.encode` accepts `{data, format, quality?, crop?}`. The host decodes base64 image bytes and returns `{data, width, height}` with JPEG or PNG bytes. Set `crop` to `true` for a centered square, or to `{x, y, side}` for a square in source pixels measured from the upper left. The host rejects non-integer, empty and out-of-bounds rectangles. A bitmap Image may present the same rectangle in `bitmap.crop` for a live preview. JPEG quality ranges from 0 to 1.
 - `image.decode_hash` `{uri, width?, height?}` → `{png, width, height}` (base64 PNG): a `blurhash:/` source at
   `width` x `height` (default 16) or a `thumbhash:/` source at its own size.
 - `text.render` `{text, family?, fonts?: [path], size, color: 0xAARRGGBB, lineHeight?, scale}` →

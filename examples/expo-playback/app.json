@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "expo-playback",
+    "slug": "expo-playback",
+    "scheme": "expoplayback",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": { "supportsTablet": false }
+  }
+}

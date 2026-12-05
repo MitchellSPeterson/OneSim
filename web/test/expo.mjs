@@ -2,7 +2,7 @@
 // Drive an Expo app in the browser build (scripts/build-web.sh --expo -> target/web-expo) in headless Chrome over CDP,
 // like the native `onesim expo` CLI. Node >= 22, no dependencies; needs Chrome/Chromium (CHROME=/path) and Metro running.
 //   node web/test/expo.mjs --metro URL | --bundle URL [--dir target/web-expo] [--platform android] [--ios 26.5|27.2]
-//     [--device NAME] [--scale S] [--dark] [--renderer cpu|gpu] [--click LABEL]... [--type T] [--key K] [--scroll X,Y,DX,DY]
+//     [--device NAME] [--scale S] [--dark] [--renderer cpu|gpu] [--open-url URL] [--click LABEL]... [--type T] [--key K] [--scroll X,Y,DX,DY]
 //     [--drag X,Y,DX,DY] [--expect TEXT]... [--screenshot out.png] [--inspect out.json]
 // Steps run in command-line order; after the first tree and after every step it waits for the guest to go quiet
 // (no tree for 300 ms), like the native host's settle. --expect checks the final tree text. Exit 1 on failure.
@@ -19,7 +19,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const argv = process.argv.slice(2);
 const opt = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
 const all = (k) => argv.flatMap((a, i) => (a === k ? [argv[i + 1]] : []));
-const steps = argv.flatMap((a, i) => (["--click", "--type", "--key", "--scroll", "--drag"].includes(a) ? [[a.slice(2), argv[i + 1]]] : []));
+const steps = argv.flatMap((a, i) => (["--click", "--type", "--key", "--scroll", "--drag", "--open-url"].includes(a) ? [[a.slice(2), argv[i + 1]]] : []));
 const metro = opt("--metro"), bundle = opt("--bundle");
 if (!metro && !bundle) { console.error("usage: node web/test/expo.mjs --metro URL | --bundle URL [steps] (see header)"); process.exit(2); }
 const dir = resolve(root, opt("--dir") ?? join(process.env.CARGO_TARGET_DIR ?? "target", "web-expo"));
@@ -89,6 +89,7 @@ try {
   for (const [kind, v] of steps) {
     const nums = () => v.split(",").map(Number);
     const call = {
+      "open-url": () => `onesimGuest.post({type:"open_url", url:${JSON.stringify(v)}})`,
       click: () => `onesim.click(${JSON.stringify(v)})`,
       type: () => `onesim.type(${JSON.stringify(v)})`,
       key: () => `onesim.key(${JSON.stringify(v)})`,
