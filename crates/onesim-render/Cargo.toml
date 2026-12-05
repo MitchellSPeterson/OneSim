@@ -15,6 +15,9 @@ window = ["dep:winit", "dep:softbuffer"]
 [dependencies]
 serde_json.workspace = true
 base64 = "0.22"
+html5ever = "0.38"
+pdf-writer = "0.14"
+miniz_oxide = "0.8"
 onesim-display = { path = "../onesim-display" }
 onesim-protocol = { path = "../onesim-protocol" }
 tiny-skia = "0.11"

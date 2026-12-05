@@ -637,7 +637,7 @@ class Runtime {
       case 'text_input': { // `version` is ignored: the guest owns the text
         const layerInput = this.alerts.at(-1)?.inputs?.get(m.field);
         if (layerInput) { layerInput(m.text); break; }
-        if (this.registry?.notificationInput?.(m.field, m.text)) break;
+        if (this.registry?.panelInput?.(m.field, m.text) || this.registry?.notificationInput?.(m.field, m.text)) break;
         const n = this.nodes.get(m.field);
         if (n && expoUI.isField(n.viewName)) {
           const max = n.props.maxLength;
