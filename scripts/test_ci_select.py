@@ -19,11 +19,13 @@ GRAPH = {
     "onesim-display": {"dir": "crates/onesim-display", "deps": {"onesim-protocol"}},
     "onesim-render": {"dir": "crates/onesim-render", "deps": {"onesim-display", "onesim-protocol"}},
     "onesim-render-gpu": {"dir": "crates/onesim-render-gpu", "deps": {"onesim-display", "onesim-render", "onesim-protocol"}},
-    "onesim-host": {"dir": "crates/onesim-host", "deps": {"onesim-protocol", "onesim-render", "onesim-render-gpu"}},
+    "onesim-frame": {"dir": "crates/onesim-frame", "deps": {"onesim-protocol", "onesim-render"}},
+    "onesim-host": {"dir": "crates/onesim-host",
+                    "deps": {"onesim-frame", "onesim-protocol", "onesim-render", "onesim-render-gpu"}},
     "onesim-cli": {"dir": "crates/onesim-cli",
                    "deps": {"onesim-host", "onesim-protocol", "onesim-render", "onesim-render-gpu"}},
     "onesim-runtime": {"dir": "crates/onesim-runtime", "deps": set()},
-    "onesim-web": {"dir": "crates/onesim-web", "deps": {"onesim-protocol", "onesim-render"}},
+    "onesim-web": {"dir": "crates/onesim-web", "deps": {"onesim-frame", "onesim-protocol", "onesim-render"}},
     "onesim-web-gpu": {"dir": "crates/onesim-web-gpu", "deps": {"onesim-display", "onesim-render-gpu"}},
 }
 ALL = set(cs.SELECTABLE)
@@ -48,6 +50,7 @@ MATRIX = [
      {"swiftui", "compose"}, {"swiftui", "compose", "web-swiftui", "web-compose"}),
     ("shared renderer", ["crates/onesim-render/src/layout.rs"], {"rust"} | NATIVE, ALL),
     ("shared protocol", ["crates/onesim-protocol/src/wire.rs"], {"rust"} | NATIVE, ALL),
+    ("frame loop", ["crates/onesim-frame/src/lib.rs"], {"rust"} | NATIVE, {"rust"} | NATIVE | WEB),
     ("host", ["crates/onesim-host/src/lib.rs"], {"rust"} | NATIVE, {"rust"} | NATIVE | WEB),
     ("web crate", ["crates/onesim-web/src/lib.rs"], {"rust"} | WEB, {"rust"} | WEB),
     ("web GPU crate", ["crates/onesim-web-gpu/src/lib.rs"], {"rust"} | WEB, {"rust"} | WEB),

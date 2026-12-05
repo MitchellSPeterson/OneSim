@@ -1,0 +1,17 @@
+[package]
+name = "onesim-frame"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Frame Loop: one sans-IO per-session sequence from guest trees and input to Scenes and guest messages, shared by every Driver"
+
+[features]
+default = ["font-inter", "font-roboto"]
+font-inter = ["onesim-render/font-inter"]
+font-roboto = ["onesim-render/font-roboto"]
+
+[dependencies]
+onesim-protocol = { path = "../onesim-protocol" }
+onesim-render = { path = "../onesim-render", default-features = false }
+serde.workspace = true
+serde_json.workspace = true

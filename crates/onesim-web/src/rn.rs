@@ -1,5 +1,6 @@
-use crate::state::{dispatch, update_scene, with, Rn, State};
-use onesim_protocol::{GuestMessage, PointerEvent};
+use crate::state::{dispatch, feed, set_err, update_scene, with, Rn, State};
+use onesim_frame::{Environment, FrameLoop, Framework, Input};
+use onesim_protocol::{Appearance, GuestMessage, PointerEvent, Viewport};
 use onesim_render::rn_input::{Out, RnCtx, RnInput};
 use onesim_render::{device, look, Effect, Interaction, DEFAULT_DEVICE};
 
@@ -33,10 +34,11 @@ pub(crate) fn deliver_coalesced(out: Vec<Out>) -> i32 {
 /// `None` outside React Native mode or before the first tree.
 pub(crate) fn with_rn<R>(f: impl FnOnce(&mut RnInput, &mut Interaction, &RnCtx) -> R) -> Option<R> {
     with(|s| {
-        let rn = s.rn.as_mut()?;
-        let (scene, root) = (s.scene.as_ref()?, s.tree.as_ref()?);
-        let cx = RnCtx { scene, root, keyboard: look::keyboard_height(s.device, s.ios) };
-        Some(f(&mut rn.input, &mut s.inter, &cx))
+        s.rn.as_ref()?;
+        let p = s.frame.parts();
+        let (scene, tree) = (p.scene?, p.tree?);
+        let cx = RnCtx { scene, root: &tree.root, keyboard: look::keyboard_height(&p.env.device, p.env.ios) };
+        Some(f(p.rn, p.inter, &cx))
     })
 }
 
@@ -50,8 +52,10 @@ pub(crate) fn rn_pointer(ev: PointerEvent) -> Option<i32> {
 
 /// React Native mode: queue the `scroll` events for scrollers a tick moved (before the scene is rebuilt).
 pub(crate) fn queue_scroll_events(s: &mut State) {
-    if let (Some(rn), Some(sc)) = (s.rn.as_mut(), s.scene.as_ref()) {
-        for o in rn.input.scrolled(&s.inter, sc) {
+    let Some(rn) = s.rn.as_mut() else { return };
+    let p = s.frame.parts();
+    if let Some(sc) = p.scene {
+        for o in p.rn.scrolled(p.inter, sc) {
             if let Out::Send(m, _) = o {
                 rn.outbox.push(m);
             }
@@ -65,17 +69,17 @@ pub(crate) fn queue_scroll_events(s: &mut State) {
 #[no_mangle]
 pub extern "C" fn simcore_web_rn_init(width: f64, height: f64, scale: f64, dark: i32, android: i32) -> i32 {
     with(|s| {
-        s.viewport = (width.max(1.0), height.max(1.0));
-        s.scale = scale.clamp(1.0, 4.0);
-        s.dark = dark != 0;
-        if (android != 0) != s.device.android {
-            s.device = device(if android != 0 {
-                onesim_render::DEFAULT_ANDROID_DEVICE
-            } else {
-                DEFAULT_DEVICE
-            })
-            .unwrap();
+        let mut env = Environment {
+            viewport: Viewport { width: width.max(1.0), height: height.max(1.0) },
+            scale: scale.clamp(1.0, 4.0),
+            appearance: if dark != 0 { Appearance::Dark } else { Appearance::Light },
+            ..s.env()
+        };
+        if (android != 0) != env.device.android {
+            env.device = *device(if android != 0 { onesim_render::DEFAULT_ANDROID_DEVICE } else { DEFAULT_DEVICE }).unwrap();
         }
+        // The guest reads this environment when it starts: nothing is sent for it.
+        s.frame = FrameLoop::new(Framework::ReactNative, env);
         s.rn = Some(Rn::default());
     });
     0
@@ -93,19 +97,11 @@ pub extern "C" fn simcore_web_rn_receive(len: usize) -> i32 {
     };
     match msg {
         Err(e) => fail(format!("bad guest message: {e}")),
-        Ok(GuestMessage::Tree { version, root }) => {
-            let stale = with(|s| s.version.is_some_and(|v| version <= v));
-            if stale {
-                return fail("tree version must increase monotonically".into());
+        Ok(message @ GuestMessage::Tree { .. }) => {
+            if let Err(e) = feed(Input::Guest { message }) {
+                return fail(e.to_string());
             }
-            with(|s| {
-                s.version = Some(version);
-                s.inter.version = version;
-                s.tree_json.clear();
-                s.layout_cache.clear();
-                s.tree = Some(*root);
-                update_scene(s);
-            });
+            with(|s| s.tree_json.clear());
             rn_requests(vec![]); // drop the focus of a field that is gone
             1
         }
@@ -116,16 +112,15 @@ pub extern "C" fn simcore_web_rn_receive(len: usize) -> i32 {
             | GuestMessage::TouchAnswer { .. }),
         ) => rn_requests(vec![m]),
         // A new guest instance (first start or reload): it knows no frames yet and has no touch in progress.
-        Ok(GuestMessage::Hello { .. }) => with(|s| {
-            if let Some(rn) = s.rn.as_mut() {
-                rn.input = RnInput::default();
+        Ok(message @ GuestMessage::Hello { .. }) => {
+            if let Err(e) = feed(Input::Guest { message }) {
+                set_err(e.to_string());
             }
             0
-        }),
+        }
         // Image hashes and text rendering for the guest (protocol section H): answered at once through the outbox.
         Ok(GuestMessage::Request { id, method, params }) => with(|s| {
-            let fonts = s.fonts.get_or_insert_with(|| onesim_render::Fonts::with_fallback(true)); // browsers: bundled Inter only
-            let (result, error) = match onesim_render::guest_request::handle(fonts, &method, &params) {
+            let (result, error) = match onesim_render::guest_request::handle(s.fonts(), &method, &params) {
                 Ok(v) => (Some(v), None),
                 Err(e) => (None, Some(e)),
             };
