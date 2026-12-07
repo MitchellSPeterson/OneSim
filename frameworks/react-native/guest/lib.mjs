@@ -44,15 +44,36 @@ export async function startMetro(appDir, port, { watch = false } = {}) {
 /**
  * Spawns host.js with env; fails the run if it exits non-zero. onTree(h, msg) runs on every tree message.
  * h: tree (root), text, versions[], errors[], events[] (`event` messages), modules[] (`modules` payloads), other[] (any other non-tree message), stderr,
- * send(m), until(pred, what, ms), tap(label) (exact text match, deepest tappable), kill().
+ * send(m), until(pred, what, ms), tap(label) (exact text match, deepest tappable), kill(), time (session clock ms), advance(ms).
+ * The session clock (clock.js, protocol §P): with `clock: 'live'` (default) the guest gets a `tick` per 16 ms of real
+ * time, as from a live viewer that keeps animating; with `clock: 'manual'` time moves only with `await h.advance(ms)`,
+ * which steps it as `--wait` does (16 ms frames, or the guest's due tick when sooner).
  */
-export function startHost(env, onTree) {
+export function startHost(env, onTree, { clock = 'live' } = {}) {
   const p = spawn('node', [hostJs], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
   onCleanup(() => p.kill());
-  const h = { tree: null, text: '', versions: [], errors: [], events: [], modules: [], other: [], stderr: '' };
+  const h = { tree: null, text: '', versions: [], errors: [], events: [], modules: [], other: [], stderr: '', time: 0 };
+  let due = null, answer = null; // when the guest next wants a tick; the pending tick's resolver
+  const tick = (time) => new Promise((res) => { answer = res; h.time = time; h.send({ type: 'tick', time }); });
+  h.advance = async (ms) => {
+    const end = h.time + ms;
+    while (end - h.time > 1e-6) {
+      let step = Math.min(16, end - h.time);
+      if (due !== null && due - h.time > 1e-6 && due - h.time < step) step = due - h.time;
+      await tick(h.time + step); // the host ticks a React Native guest on every frame
+    }
+    await tick(h.time); // --wait 0 still sends one
+  };
+  if (clock === 'live') {
+    const t0 = Date.now();
+    const live = setInterval(() => { if (!answer) tick(Date.now() - t0); }, 16);
+    live.unref();
+    onCleanup(() => clearInterval(live));
+  }
   let waiters = [];
   const check = () => { waiters = waiters.filter((w) => !w.pred() || (clearTimeout(w.t), w.res(), false)); };
-  h.send = (m) => p.stdin.write(JSON.stringify(m) + '\n');
+  h.send = (m) => { if (p.exitCode === null && !p.killed) p.stdin.write(JSON.stringify(m) + '\n'); };
+  p.stdin.on('error', () => {}); // a tick racing the host's exit
   h.kill = () => p.kill();
   h.until = (pred, what, ms = 30000) => new Promise((res, rej) => {
     const w = { pred, res, t: setTimeout(() => { waiters = waiters.filter((x) => x !== w); rej(new Error(`timeout waiting for ${what}; text="${h.text.slice(0, 300)}" errors=${h.errors.map((e) => e.slice(0, 300))} events=${h.events.map((e) => e.name)}`)); }, ms) };
@@ -73,6 +94,7 @@ export function startHost(env, onTree) {
     else if (m.type === 'error') h.errors.push(m.message);
     else if (m.type === 'event') h.events.push(m);
     else if (m.type === 'modules') h.modules.push(m.modules);
+    else if (m.type === 'schedule') { due = m.afterMs == null ? null : h.time + m.afterMs; if (answer) { const a = answer; answer = null; a(); } }
     // Work only a host does (image hashes, text rendering): `onesim guest-request` answers it like the real host.
     else if (m.type === 'request') h.send(JSON.parse(spawnSync(onesimBin(), ['guest-request'], { input: line + '\n', encoding: 'utf8' }).stdout || `{"type":"response","id":${m.id},"error":"onesim guest-request failed"}`));
     else h.other.push(m);

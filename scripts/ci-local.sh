@@ -118,7 +118,7 @@ check_expo() {
     need_npm expo-showcase
     SIMCORE_ONLY=expo SIMCORE_SMOKE=1 step scripts/compare-ios.sh
   else
-    need_npm expo-showcase expo-router-stack expo-default expo-ui expo-apis expo-prism expo-media expo-modules expo-notifications expo-playback expo-web-share expo-communication expo-skia expo-nativewind-v4 expo-nativewind-v5
+    need_npm expo-showcase expo-router-stack expo-default expo-ui expo-apis expo-prism expo-media expo-modules expo-notifications expo-playback expo-web-share expo-communication expo-skia expo-nativewind-v4 expo-nativewind-v5 expo-gestures
     step cargo build -q -p onesim-cli # run-apis answers the guest's host requests with `onesim guest-request`
     step node frameworks/react-native/guest/run-playback.mjs
     step node frameworks/react-native/guest/run-apis.mjs
@@ -129,6 +129,7 @@ check_expo() {
     step node frameworks/react-native/guest/run-export.mjs # minified `expo export` bundle with Animated (#129)
     step node frameworks/react-native/guest/run-skia.mjs # react-native-skia canvases drawn for the host's frames (#192)
     step node frameworks/react-native/guest/run-nativewind.mjs # NativeWind v4 and v5: className, dark mode, interop, transitions
+    step node frameworks/react-native/guest/run-animations.mjs # animations on the session clock: exact values at --wait points (#201)
     SIMCORE_ONLY=expo step scripts/compare-ios.sh
     SIMCORE_ONLY=expo SIMCORE_FALLBACK=1 step scripts/compare-ios.sh
     step scripts/compare-expo-android.sh

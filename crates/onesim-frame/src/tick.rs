@@ -1,4 +1,4 @@
-//! The session clock: ticks, the SwiftUI Guest's own clock, and the order everything moves in on a tick.
+//! The session clock: ticks, the clock of a SwiftUI or React Native Guest, and the order everything moves in on a tick.
 
 use crate::{Dirty, FrameLoop, Framework, Refused, Step};
 use onesim_protocol::HostMessage;
@@ -18,7 +18,10 @@ impl FrameLoop {
         let dt = dt_ms / 1000.0;
         self.clock.clock_ms += dt_ms;
         // A Guest that asked for a tick gets one, however far past its deadline the clock jumped: its own timers catch up.
-        if self.clock.guest_due_ms.is_some_and(|due| self.clock.clock_ms + SAME_TIME_MS >= due) {
+        // A React Native Guest hears every tick: work it starts between frames (a JS timer, a commit) reads its clock,
+        // which must not lag the session's.
+        let due = self.clock.guest_due_ms.is_some_and(|due| self.clock.clock_ms + SAME_TIME_MS >= due);
+        if due || self.framework == Framework::ReactNative {
             self.clock.guest_due_ms = None;
             self.send_tick(step);
         }
@@ -55,7 +58,7 @@ impl FrameLoop {
         Ok(())
     }
 
-    /// Before an input: a SwiftUI Guest whose clock lags the session clock gets a `tick` first, so the timers,
+    /// Before an input: a Guest whose clock lags the session clock gets a `tick` first, so the timers,
     /// animations and completions the input starts begin at the right time. The input should wait for the reply.
     pub(crate) fn sync_clock(&mut self, step: &mut Step) {
         if let Some(tick) = self.lagging_tick() {
@@ -63,7 +66,7 @@ impl FrameLoop {
         }
     }
 
-    /// The `tick` a SwiftUI Guest whose clock lags the session clock needs (marking it delivered), or none.
+    /// The `tick` a Guest whose clock lags the session clock needs (marking it delivered), or none.
     pub(crate) fn lagging_tick(&mut self) -> Option<HostMessage> {
         if (self.clock.clock_ms - self.clock.guest_clock_ms).abs() > SAME_TIME_MS {
             return self.tick_message();
@@ -83,9 +86,9 @@ impl FrameLoop {
         }
     }
 
-    /// Only a SwiftUI Guest keeps a clock of its own.
+    /// SwiftUI and React Native Guests keep a clock of their own; Compose runs its frame clock in real time.
     fn tick_message(&mut self) -> Option<HostMessage> {
-        if self.framework != Framework::SwiftUi {
+        if !self.framework.keeps_clock() {
             return None;
         }
         self.clock.guest_clock_ms = self.clock.clock_ms;

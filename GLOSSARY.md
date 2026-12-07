@@ -24,6 +24,10 @@ _Avoid_: pipeline, session core, engine
 Whatever owns a **Session**'s **Frame Loop** and carries its messages to and from the **Guest**: the native host (a child process) or the browser (in-process or a worker).
 _Avoid_: transport, runner, backend (backend means the CPU or GPU renderer)
 
+**Session clock**:
+The **Session**'s own time, moved only by the **Frame Loop**'s ticks (`--wait N` moves it exactly N ms). Animations in SwiftUI and React Native **Guests** run on it; JS timers and `Date.now` stay on the wall clock.
+_Avoid_: animation clock, game time
+
 **Settle round**:
 One exchange in which the **Frame Loop** tells the **Guest** something it measured (shape sizes, geometry, scroll position, text layout) and needs the **Guest**'s next tree before the **Scene** is correct.
 _Avoid_: layout pass, sync

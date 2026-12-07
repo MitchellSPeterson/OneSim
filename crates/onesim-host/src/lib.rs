@@ -380,6 +380,9 @@ impl Host {
             let _ = self.scene(id)?;
             return Ok(());
         }
+        if self.get(id)?.is_rn() {
+            return self.wait_rn(id, ms);
+        }
         let mut left = ms;
         const STEP_MS: f64 = 16.0;
         while left > 1e-6 {
@@ -399,6 +402,41 @@ impl Host {
             }
             left -= step;
         }
+        let _ = self.scene(id)?;
+        Ok(())
+    }
+
+    /// `wait` for React Native: the session clock moves `ms` in 16 ms frames (to the guest's next due tick when that
+    /// comes sooner), and as much real time passes, since the guest's JS timers and loads (fonts, images, fetches) run
+    /// on the wall clock. Each frame waits until real time has caught up with it, so a timer started during the wait
+    /// fires near its session time. The guest hears every tick, so its last frame lands exactly on the new time, and
+    /// what the wait set off has been handled when it returns.
+    fn wait_rn(&mut self, id: &str, ms: f64) -> Result<(), ApiError> {
+        const STEP_MS: f64 = 16.0;
+        let start = std::time::Instant::now();
+        let mut left = ms;
+        while left > 1e-6 {
+            let s = self.get(id)?;
+            s.drain()?;
+            let clock = *s.frame.view().clock;
+            let mut step = left.min(STEP_MS);
+            if let Some(due) = clock.guest_due_ms {
+                let until = (due - clock.clock_ms).max(0.0);
+                if until > 1e-6 && until < step {
+                    step = until;
+                }
+            }
+            left -= step;
+            let real = std::time::Duration::from_secs_f64((ms - left) / 1000.0);
+            if let Some(rest) = real.checked_sub(start.elapsed()) {
+                std::thread::sleep(rest);
+            }
+            s.apply(Input::Tick { dt_ms: step })?;
+            s.refresh()?;
+        }
+        let s = self.get(id)?;
+        s.apply(Input::SyncClock)?; // `--wait 0`: a guest that lags still catches up
+        s.wait_quiet(std::time::Duration::from_millis(50), std::time::Duration::from_millis(500));
         let _ = self.scene(id)?;
         Ok(())
     }

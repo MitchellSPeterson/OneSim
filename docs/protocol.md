@@ -645,7 +645,7 @@ JS-driven push/pop needs no message. The guest spaces appear events by 350 ms
 - `nativeFabricUIManager.configureNextLayoutAnimation(config, onEnd, onFail)` applies to the next `completeRoot`: the
   tree emitted for that commit carries `__simcoreLayoutAnimation` on the root's props, `{...config, token}` (`token`
   increases per configured commit; later trees omit it). `onEnd` runs once the longest of `create` / `update` / `delete`
-  (`duration` + `delay`, default the config's `duration`) has passed.
+  (`duration` + `delay`, default the config's `duration`) of session clock has passed (section P).
 - The host gives every node of that commit's scene a section P animation: `update` animates frames (bounds) of nodes
   that stay; `create` / `delete` are the insertion / removal transition of inserted / removed nodes (`property` `opacity`
   → opacity 0, `scaleXY` → scale 0, `scaleX` / `scaleY` → that axis 0; nothing configured → immediate). Curves: `linear`,
@@ -1160,7 +1160,7 @@ Guest → host (not version-gated, sent via `simcore_send_line`):
 {"type":"schedule","afterMs":16.0}
 ```
 
-Requests a `tick` in `afterMs` ms (omitted/`null` cancels pending ticks). Used by `TimelineView`, `PhaseAnimator`, `KeyframeAnimator`, and `withAnimation` completion callbacks.
+Requests a `tick` in `afterMs` ms (omitted/`null` cancels pending ticks). Used by `TimelineView`, `PhaseAnimator`, `KeyframeAnimator`, and `withAnimation` completion callbacks (SwiftUI), and by frame callbacks and session timers (React Native, below).
 
 Host → guest (delivered to `simcore_runtime_set_layout_callback`):
 
@@ -1169,6 +1169,18 @@ Host → guest (delivered to `simcore_runtime_set_layout_callback`):
 ```
 
 Advances the guest's monotonic animation clock (`time` in ms; starts at 0). On normal renders (`action`, launch, `environment`), any changed `schedule` line is emitted before `tree`; in response to `tick`, the guest emits any new `tree` first and always terminates with a `schedule` line so the host observes both atomically. The guest optionally reads `SIMCORE_TIME` (Unix epoch seconds as a decimal float) at launch to anchor `TimelineView` / `Date` deterministically in tests.
+
+### Session clock: React Native guests
+
+A React Native guest (`frameworks/react-native/guest/clock.js`) keeps its animation time on the session clock too, with the same two messages:
+
+- **Every `tick` is one display frame at `time`.** The host sends a React Native guest every tick, due or not (unlike a SwiftUI guest, which gets only the ticks it asks for), so work it starts between frames (a JS timer, a commit) never reads a lagging clock. The guest moves its clock to `time` (never backwards), runs the session timers due by then (earliest first), then every frame callback requested before the tick, each with `time` as its timestamp. Callbacks requested meanwhile wait for the next tick. Once the JS work the frame set off has run (a `runOnJS` → React commit → an effect that starts another animation), its new tree (if anything changed) goes out, then the `schedule` that answers the tick; every `tick` gets a `schedule`, also when nothing ran. Messages the host queued behind the tick (scroll positions after momentum) follow its answer.
+- **`schedule`**: `afterMs` is the time to the next frame while frame callbacks wait (frames fall on multiples of 16 ms of session time, so how a span is split into waits does not move them), else the time to the next session timer, else omitted. Outside a tick the guest sends one only when it needs a tick sooner than it last said (an animation starts while idle). A new guest instance (first start or reload) sends one at once, and carries on from the last `tick` time its predecessor heard.
+- **Between ticks time stands still**, but a frame requested from outside any frame (an event, a JS timer, a commit, UI-realm work that may have dirtied Reanimated mappers) still runs soon as a zero-time frame at the current time, as the next vsync would: a gesture-driven `useAnimatedStyle` or an animation's first frame shows without a tick, while running animations hold their values. Zero-time frames run only what was requested from outside a frame, at most once per 16 ms of real time (at once after a tick), so nothing spins. Reanimated's UI-runtime display link (which react-native-worklets re-requests after every frame) runs only when its queue has work or mappers may be dirty, so an app at rest lets the host stop ticking.
+- **On the session clock:** `requestAnimationFrame` / `cancelAnimationFrame` of the React Native realm and Reanimated's UI realm (so `useFrameCallback`'s `FrameInfo.timestamp` / `timeSinceFirstFrame`, `useAnimatedStyle` mappers and every `withTiming` / `withSpring` / `withDecay` / `withRepeat` / `withSequence` / `withDelay`); `_getAnimationTimestamp`; the UI realm's `performance.now`; event timestamps of `useEvent` handlers; React Native Animated's animation time (`AnimationTimingUtils`' default provider, patched in the bundle, so `Animated.timing` / `spring` / `decay` with the JS driver); the Reanimated CSS engine's frames, delays and durations (a session timer at most a frame long runs on the next frame); and `LayoutAnimation`'s `onEnd`.
+- **On the wall clock:** JS timers (`setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask`), `Date.now`, the React Native realm's `performance.now` (React's scheduler), native navigation transition events (`SIMCORE_NAV_MS`), notification delivery, media playback and network. This mirrors a SwiftUI guest, whose session clock drives animations and timelines while Foundation timers and dispatch queues run in real time: timers are not animation time, and React's scheduler and app logic must keep running between ticks (a live viewer stops ticking once nothing animates).
+- **`--wait MS`** (CLI, `Host::wait`): the session clock moves `MS` in 16 ms frames (or to the guest's next due tick when sooner), and each frame waits until as much real time has passed, so JS timers and loads (fonts, images, fetches) started before or during the wait run too; then the host waits for the guest to go quiet. So `--wait N` advances every animation above by exactly `N` ms: a 600 ms linear `withTiming` started by a click is at 50% after `--click X --wait 300`, and so is one after `--wait 150 --wait 150`. `--wait 0` moves nothing. An endless animation (`withRepeat(..., -1)`) keeps asking for frames, and the wait still returns after `MS`. A screenshot without `--wait` shows the frame at the current session time (an animation a click started is at its first frame). Animations that integrate frame by frame (Reanimated's `withDecay` compounds its velocity on every frame) depend on where the frames fall, as on a device: the same waits give the same values, but the extra frame at the end of a split wait moves them slightly.
+- Inputs: before a pointer, drag or key input, a guest whose clock lags the session clock gets a `tick` first (as for SwiftUI), so what the input starts begins at the right time.
 
 ### Host animation semantics
 

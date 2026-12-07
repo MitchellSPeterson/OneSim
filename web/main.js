@@ -262,10 +262,12 @@ async function main() {
       workerUrl: new URL("guest/browser-worker.js", location.href),
       env,
       onMessage(m) {
-        if (m.type === "hello" || m.type === "tree" || m.type === "focus_request" || m.type === "scroll_to" || m.type === "js_responder" || m.type === "touch_answer" || m.type === "request") {
+        if (m.type === "hello" || m.type === "tree" || m.type === "focus_request" || m.type === "scroll_to" || m.type === "js_responder" || m.type === "touch_answer" || m.type === "request" || m.type === "schedule") {
           if (m.type === "tree") trees++;
           try { if (sim.receive(m)) shown = true; } catch (e) { console.warn("onesim:", e.message); }
           flush();
+          // The guest's frames run on the session clock: a `schedule` asking for a tick keeps (or starts) ticking.
+          if (m.type === "schedule" && m.afterMs != null) lastTick ??= performance.now();
           requestFrame();
         } else if (m.type === "error") console.error("guest:", m.message);
         else if (m.type === "event") console.debug("guest event", m.name, m.detail);
