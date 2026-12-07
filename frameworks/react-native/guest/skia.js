@@ -377,7 +377,7 @@ module.exports = function createSkia(rt, h) {
   const WEIGHTS = { normal: 400, bold: 700, bolder: 700, lighter: 300 };
   function svgFonts(svg) {
     const all = (re) => Array.from(svg.matchAll(re), (m) => (m[1] ?? m[2] ?? '').trim()).filter(Boolean);
-    const lists = new Set([...all(/font-family\s*=\s*(?:"([^"]*)"|'([^']*)')/g), ...all(/font-family\s*:\s*([^;}<>"]+)/g)]);
+    const lists = new Set([...all(/font-family\s*=\s*(?:"([^"]*)"|'([^']*)')/g), ...all(/font-family\s*:\s*((?:"[^"<>]*"(?=\s*[,;}])|[^;}<>"])+)/g)]);
     const weights = new Set([400]);
     for (const w of [...all(/font-weight\s*=\s*(?:"([^"]*)"|'([^']*)')/g), ...all(/font-weight\s*:\s*([^;}<>"']+)/g)]) {
       const n = WEIGHTS[w.toLowerCase()] ?? Number(w);

@@ -633,6 +633,10 @@ test('SVG text draws only with a font manager: the system one gets the host font
   assert.ok(ink(svg('font-family="Nope"'), f.Skia.FontMgr.System()) > 20);
   assert.ok(ink(svg('style="font-family: Helvetica, sans-serif; font-weight: bold"'), f.Skia.FontMgr.System()) > 20);
   assert.ok(matches(f, 'Helvetica').some(([, q]) => q.weight === 700));
+  // Families in a <style> block, double-quoted or not, are asked of the host too.
+  const styled = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="50"><style>text { font-family: "Brand Two", serif; } .b { font-family:Three }</style><text x="2" y="35" font-size="30">Hi</text></svg>`;
+  assert.ok(ink(styled, f.Skia.FontMgr.System()) > 20);
+  assert.ok(matches(f, 'Brand Two').length > 0 && matches(f, 'Three').length > 0);
   // (The fake host's bold is an uninstanced variable font whose OS/2 says 400, so the weight pick is not observable here.)
   ink(svg('font-weight="700"'), f.Skia.FontMgr.System());
   assert.ok(matches(f, 'Helvetica').some(([, q]) => q.weight === 700));
