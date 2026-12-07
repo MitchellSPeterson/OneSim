@@ -132,6 +132,13 @@ that command. Checks: `node --test frameworks/react-native/guest/skia.test.mjs` 
 `npm ci --prefix examples/expo-skia`, `node frameworks/react-native/guest/run-skia.mjs`. The browser worker does not draw
 Skia yet: its host has no synchronous request path for fonts.
 
+react-native-svg (issue #57): the host draws it. Every `RNSVG*` view goes to the host in the tree; the host writes each
+`<Svg>` out as SVG and renders it with resvg, emulating iOS's paint servers, text and hit testing (protocol section H).
+`svg.js` does the rest: it loads `SvgImage` sources, marks and fires `onLayout` (`topSvgLayout`), and answers the element
+methods (`getBBox`, `isPointInFill`, `getCTM`, ...) and `toDataURL` with host requests (`svg.query`, synchronous like
+the iOS methods, and `svg.render`). Check: after `npm ci --prefix examples/expo-svg`,
+`node frameworks/react-native/guest/run-svg.mjs`.
+
 ## Known gaps (next milestones)
 
 - **Keyboard avoidance**: no `keyboardWillShow` events, so KeyboardAvoidingView does not move.

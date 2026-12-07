@@ -27,7 +27,7 @@ const SCROLL_VIEWS = new Set(['RCTScrollView', 'AndroidHorizontalScrollView']);
 const NATIVE_VIEWS = new Set(['RNSScreen', 'RNSModalScreen', 'RNSScreenStack', 'RNSScreenStackHeaderConfig', 'RNSScreenStackHeaderSubview', 'RNSScreenContainer',
   'RNSScreenNavigationContainer', 'RNSScreenContentWrapper', 'RNSScreenFooter', 'RNSSearchBar', 'RNSSafeAreaView', 'RNSFullWindowOverlay',
   'RNSTabsHostIOS', 'RNSTabsScreenIOS', 'RNSTabsBottomAccessory', 'RNSTabsBottomAccessoryContent', 'RNCSafeAreaProvider', 'RNCSafeAreaView',
-  'RNGestureHandlerRootView', 'RNGestureHandlerButton', 'RNGestureHandlerDetector', 'SkiaPictureView']);
+  'RNGestureHandlerRootView', 'RNGestureHandlerButton', 'RNGestureHandlerDetector', 'SkiaPictureView', ...require('./svg.js').VIEWS]);
 // Props / events of expo module views (from the modules' Swift View definitions): `getViewConfig` hands them to RN as the
 // native view config, so only listed props reach the host. Event `onFoo` is the direct event `topFoo`.
 const EXPO_VIEWS = {
@@ -212,6 +212,7 @@ class Runtime {
     this.eventPriority = 32;
     this.worklets = require('./worklets.js')(this, { node, log, sendError, unsupported }); // react-native-worklets / -reanimated natives
     this.gestures = require('./gestures.js')(this, { node, log, unsupported }); // react-native-gesture-handler natives
+    this.svg = require('./svg.js')(this, { loadImage, log, unsupported, cfg }); // react-native-svg natives (drawn by the host)
     this.nav = { stacks: new Map(), tabs: new Map(), providers: new Map(), headers: new Set() }; // native navigation state, see navCommit
     this.rootProps = {}; // props of the root surface (ExpoSystemUI background)
     this.window = { width: cfg.width, height: cfg.height };
@@ -416,6 +417,7 @@ class Runtime {
         else if (n.viewName === 'ViewManagerAdapter_ExpoVideo_VideoView') this.registry.playback?.videoProps?.(n, props, after);
         else if (n.viewName === 'RNSTabsScreenIOS') this.tabIcons(n, props);
         else if (n.viewName === 'SkiaPictureView') this.skia?.viewProps(n, props);
+        else if (n.viewName.startsWith('RNSVG')) this.svg.viewProps(n, props, after);
         else if (n.viewName === 'ModalHostView') {
           if (props.visible && !this.shown.has(n.reactTag)) { this.shown.add(n.reactTag); after.push(() => this.dispatch(n, 'topShow', { target: n.reactTag })); }
           else if (!props.visible) this.shown.delete(n.reactTag);
@@ -426,6 +428,7 @@ class Runtime {
         const view = { kind: 'rn', id: String(n.reactTag), component: n.viewName === 'ModalHostView' ? 'RCTModalHostView' : n.viewName, props, children };
         if (n.viewName === expoUI.HOST) view.children = [expoUI.nativeTree(view, cfg.platform === 'android', this.appearance)];
         this.registry.playback?.controls?.decorate(view);
+        if (n.viewName.startsWith('RNSVG')) this.svg.emitted(view);
         return view;
       };
       let rootProps = this.rootProps;
@@ -442,6 +445,7 @@ class Runtime {
       const treeRoot = this.alerts.length ? { kind: 'presentation', id: 'presentation', content: root, layers: this.alerts.map((a) => a.layer) } : root;
       send({ type: '__treeJson', version: ++version, rootJson: JSON.stringify(treeRoot) });
       this.skia?.prune(this.parents);
+      this.svg.prune(this.parents);
       if (this.navCheck && !this.navSeen) this.navCheck();
       this.navCommit(found, after);
       after.forEach((f) => f());
@@ -450,6 +454,7 @@ class Runtime {
   }
 
   fireLayouts() {
+    this.svg.fireLayouts(this.frames);
     for (const [tag, f] of Object.entries(this.frames)) {
       const n = this.nodes.get(+tag);
       if (!n || !this.parents.has(+tag)) continue;

@@ -504,6 +504,8 @@ pub struct Node {
     pub hit_shape: Option<bool>,
     /// `.coordinateSpace`: the key the host reports this node's frame under in `geometry` (section AA).
     pub space: Option<String>,
+    /// A react-native-svg element (protocol section H): hit where its Svg's hit test answers with it, not by bounds.
+    pub svg_hit: Option<std::sync::Arc<crate::rn_svg::SvgHit>>,
 }
 
 impl Node {
@@ -574,6 +576,7 @@ impl Node {
             hit_content: false,
             hit_shape: None,
             space: None,
+            svg_hit: None,
         }
     }
 
@@ -590,6 +593,7 @@ impl Node {
         self.a11y = None;
         self.hit_block = false;
         self.hit_shape = None;
+        self.svg_hit = None;
     }
 
     /// Whether (x, y) lies inside this node's drawn geometry: its rounded rect, ellipse or path (section AA).
@@ -813,7 +817,11 @@ impl Scene {
             }
             let own = accepts(n) && !n.hit_content;
             let block = self.blocks(n);
-            (own || block) && !n.hit_off && n.bounds.contains(x, y) && (!block || own || n.shape_contains(x, y)) && self.clipped_in(i, x, y)
+            let inside = match &n.svg_hit {
+                Some(svg) => svg.contains(x, y),
+                None => n.bounds.contains(x, y),
+            };
+            (own || block) && !n.hit_off && inside && (!block || own || n.shape_contains(x, y)) && self.clipped_in(i, x, y)
         })?;
         let mut at = Some(leaf);
         while let Some(i) = at {
