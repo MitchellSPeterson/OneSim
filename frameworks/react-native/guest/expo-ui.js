@@ -80,7 +80,7 @@ function moduleConstants(cfg, rt, SharedObject) {
     SwitchDefaultIconSize: 16,
     isDynamicColorAvailable: false,
     getMaterialColors: (options) => Object.fromEntries(
-      Object.entries(palettes[options?.scheme ?? cfg.appearance]).map(([key, value]) => [key, value + 'FF'])
+      Object.entries(palettes[options?.scheme ?? rt.appearance]).map(([key, value]) => [key, value + 'FF'])
     ),
   };
 }

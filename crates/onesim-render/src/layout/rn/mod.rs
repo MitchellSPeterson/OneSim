@@ -98,6 +98,7 @@ struct SpanStyle {
     size: Option<f32>,
     mono: bool,
     family: Option<&'static str>,
+    italic: bool,
 }
 
 /// Cut `text` at every styled-range edge: one run per piece, styled by the (last) range covering it, else the paragraph's.
@@ -113,7 +114,7 @@ fn runs(text: &str, ranges: &[(usize, usize, SpanStyle)], spec: &FontSpec, base:
         .map(|w| {
             let st = ranges.iter().rfind(|r| r.0 <= w[0] && w[1] <= r.1).map(|r| r.2).unwrap_or_default();
             let color = st.color.map_or(base, |c| Color::rgba(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, base.a));
-            Span { pt: st.size.unwrap_or(spec.pt), weight: st.weight.unwrap_or(spec.weight), color, mono: st.mono, family: st.family.or(spec.family), ..Span::basic(text[w[0]..w[1]].to_string(), 0.0, 0, color) }
+            Span { pt: st.size.unwrap_or(spec.pt), weight: st.weight.unwrap_or(spec.weight), color, mono: st.mono, family: st.family.or(spec.family), italic: st.italic, ..Span::basic(text[w[0]..w[1]].to_string(), 0.0, 0, color) }
         })
         .collect()
 }
@@ -268,7 +269,7 @@ impl<'a, 'f> Cx<'a, 'f> {
 
     /// Text of a paragraph subtree; `RCTVirtualText` spans that restyle color, weight, size or family become spans
     /// (inherited by nested spans).
-    // ponytail: per-span fontStyle, letterSpacing and underline are ignored; `numberOfLines` always ellipsizes at the tail.
+    // ponytail: per-span letterSpacing and underline are ignored; `numberOfLines` always ellipsizes at the tail.
     fn collect(&mut self, n: &ViewNode, out: &mut String, spans: &mut Vec<(usize, usize, SpanStyle)>, inherit: SpanStyle, transform: Option<&str>) {
         let ViewKind::Rn { component, props, children } = &n.kind else { return };
         let mut inh = inherit;
@@ -289,6 +290,11 @@ impl<'a, 'f> Cx<'a, 'f> {
             }
             if let Some(f) = self.custom_family(props) {
                 inh.family = Some(f);
+            }
+            match props.get("fontStyle").and_then(Value::as_str) {
+                Some("italic") => inh.italic = true,
+                Some("normal") => inh.italic = false,
+                _ => {}
             }
         }
         if component == "RCTRawText" {
@@ -313,7 +319,9 @@ impl<'a, 'f> Cx<'a, 'f> {
         let mut text = String::new();
         let mut spans = vec![];
         self.span_lh = 0.0;
-        self.collect(node, &mut text, &mut spans, SpanStyle::default(), None);
+        // A paragraph's fontStyle is inherited like a span's, so a nested `fontStyle: 'normal'` span can undo it.
+        let italic = p.get("fontStyle").and_then(Value::as_str) == Some("italic");
+        self.collect(node, &mut text, &mut spans, SpanStyle { italic, ..SpanStyle::default() }, None);
         let lines = num(p, "numberOfLines").filter(|n| *n >= 1.0).map(|n| n as usize);
         let size = num(p, "fontSize").unwrap_or(14.0) as f32;
         let align = match p.get("textAlign").and_then(Value::as_str) {
@@ -591,9 +599,15 @@ impl<'a, 'f> Cx<'a, 'f> {
                     let mh = if t.field { mh.max(t.spec.line_height as f64) } else { mh };
                     // Yoga rounds text sizes up to the pixel grid.
                     let up = |x: f64| (x as f32 * scale).ceil() / scale;
-                    // iOS paragraphs with an explicit lineHeight come out one device pixel taller (measured on iOS 26.5).
-                    let extra = if t.explicit_lh { 1.0 / scale } else { t.font_padding.0 + t.font_padding.1 };
-                    taffy::Size { width: known.width.unwrap_or(up(mw)), height: known.height.unwrap_or(up(mh) + extra) }
+                    // iOS paragraphs with an explicit lineHeight measure floor(h) + 1 device pixel: one pixel taller than
+                    // h on the pixel grid (iOS 26.5, integer lineHeights), but only rounded up when h falls between
+                    // pixels (iOS 27, NativeWind's rem-14 sizes: lineHeight 31.5 -> 31.67 pt at 3x, not 32).
+                    let height = if t.explicit_lh {
+                        ((mh as f32 * scale + 1e-3).floor() + 1.0) / scale
+                    } else {
+                        up(mh) + t.font_padding.0 + t.font_padding.1
+                    };
+                    taffy::Size { width: known.width.unwrap_or(up(mw)), height: known.height.unwrap_or(height) }
                 })
             },
         );
@@ -659,6 +673,28 @@ fn is_text_input(component: &str) -> bool {
 }
 
 pub fn layout(root: &ViewNode, params: &SceneParams, fonts: &mut Fonts) -> Scene {
+    match user_interface_style(root) {
+        Some(appearance) if appearance != params.appearance => layout_in(root, &SceneParams { appearance, ..*params }, fonts),
+        _ => layout_in(root, params, fonts),
+    }
+}
+
+/// `Appearance.setColorScheme` (UIWindow.overrideUserInterfaceStyle, Android night mode): the guest puts the app's
+/// override on the root as `__simcoreUserInterfaceStyle`, and the whole window, status bar and chrome included, takes it.
+fn user_interface_style(root: &ViewNode) -> Option<Appearance> {
+    let content = match &root.kind {
+        ViewKind::Presentation { content, .. } => content,
+        _ => root,
+    };
+    let ViewKind::Rn { props, .. } = &content.kind else { return None };
+    match props.get("__simcoreUserInterfaceStyle").and_then(Value::as_str)? {
+        "dark" => Some(Appearance::Dark),
+        "light" => Some(Appearance::Light),
+        _ => None,
+    }
+}
+
+fn layout_in(root: &ViewNode, params: &SceneParams, fonts: &mut Fonts) -> Scene {
     let (layers, root): (&[onesim_protocol::Layer], &ViewNode) = match &root.kind {
         ViewKind::Presentation { content, layers } => (layers, content),
         _ => (&[], root),
@@ -734,6 +770,12 @@ pub fn layout(root: &ViewNode, params: &SceneParams, fonts: &mut Fonts) -> Scene
     }
 }
 
+/// A React Native transform angle in degrees: `"45deg"` or `"0.785rad"` (what Reanimated's CSS engine emits).
+fn angle_deg(a: &str) -> Option<f32> {
+    let a = a.trim();
+    a.strip_suffix("deg").and_then(|v| v.trim().parse::<f32>().ok()).or_else(|| a.strip_suffix("rad").and_then(|v| v.trim().parse::<f32>().ok()).map(f32::to_degrees))
+}
+
 /// `origin`: page position of the parent's content origin (scroll offset already subtracted).
 fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opacity: f32, params: &SceneParams, out: &mut Vec<Node>) {
     let Ok(&l) = cx.tree.layout(it.id) else { return };
@@ -749,7 +791,7 @@ fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opaci
     }
     let mut spin = 0.0f32;
     for t in p.get("transform").and_then(Value::as_array).into_iter().flatten() {
-        let r = t.get("rotateZ").or(t.get("rotate")).and_then(Value::as_str).and_then(|d| d.strip_suffix("deg").and_then(|v| v.parse::<f32>().ok()));
+        let r = t.get("rotateZ").or(t.get("rotate")).and_then(Value::as_str).and_then(angle_deg);
         spin += r.unwrap_or(0.0);
     }
     let (x, y) = (origin.0 + l.location.x as f64 + tx, origin.1 + l.location.y as f64 + ty);
@@ -811,7 +853,7 @@ fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opaci
             n.role = Role::Image;
             let mut name = prop_str(p, "name").unwrap_or_default();
             // ponytail: only quarter turns of chevrons are supported (the symbol renderer has no rotation).
-            let turn = p.get("transform").and_then(Value::as_array).into_iter().flatten().find_map(|t| t.get("rotate").and_then(Value::as_str)).and_then(|d| d.strip_suffix("deg").and_then(|v| v.parse::<f32>().ok())).unwrap_or(0.0);
+            let turn = p.get("transform").and_then(Value::as_array).into_iter().flatten().find_map(|t| t.get("rotate").and_then(Value::as_str)).and_then(angle_deg).unwrap_or(0.0);
             if let (Some(dir), true) = (name.strip_prefix("chevron."), turn != 0.0) {
                 let dirs = ["up", "right", "down", "left"];
                 if let Some(i) = dirs.iter().position(|d| *d == dir) {
@@ -1171,6 +1213,67 @@ mod tests {
         let (cx, cy) = label.center();
         assert_eq!(scene.hit_test(cx, cy).map(|i| scene.nodes[i].id.as_str()), Some("6"));
         assert_eq!(scene.hit_test(1.0, 400.0).map(|i| scene.nodes[i].id.as_str()), Some("2"));
+    }
+
+    #[test]
+    fn font_style_italic_on_paragraphs_and_nested_spans() {
+        let text = |id: &str, props: Value, children: Vec<Value>| json!({"kind":"rn","id":id,"component":"RCTText","props":props,"children":children});
+        let span = |id: &str, props: Value, t: &str| json!({"kind":"rn","id":id,"component":"RCTVirtualText","props":props,"children":[raw(&format!("{id}r"), t)]});
+        let tree: ViewNode = serde_json::from_value(json!({
+            "kind":"rn","id":"1","component":"RootView","props":{},"children":[
+              text("2", json!({"fontStyle":"italic"}), vec![raw("3", "all italic")]),
+              text("4", json!({"fontStyle":"italic"}), vec![raw("5", "slanted "), span("6", json!({"fontStyle":"normal"}), "upright")]),
+              text("7", json!({}), vec![raw("8", "plain "), span("9", json!({"fontStyle":"italic"}), "slanted")]),
+              text("10", json!({"fontStyle":"normal"}), vec![raw("11", "plain")])]
+        }))
+        .unwrap();
+        let dev = device(DEFAULT_DEVICE).unwrap();
+        let params = SceneParams {
+            viewport: (402.0, 874.0), device: dev, scale: 3.0, appearance: Appearance::Light, dynamic_type: Default::default(),
+            ios: Default::default(), scroll: &HashMap::new(), focus: None, overscroll: false, status_bar: false,
+            chrome: Default::default(), sheets: &HashMap::new(),
+        };
+        let scene = build_scene(&tree, &params, &mut Fonts::new());
+        let runs = |id: &str| {
+            let t = scene.nodes.iter().find(|n| n.id == id).and_then(|n| n.text.as_ref()).unwrap();
+            if t.spans.is_empty() { vec![(t.text.clone(), t.font.italic)] } else { t.spans.iter().map(|s| (s.text.clone(), s.italic || t.font.italic)).collect() }
+        };
+        assert_eq!(runs("2"), [("all italic".to_string(), true)]);
+        assert_eq!(runs("4"), [("slanted ".to_string(), true), ("upright".to_string(), false)]);
+        assert_eq!(runs("7"), [("plain ".to_string(), false), ("slanted".to_string(), true)]);
+        assert_eq!(runs("10"), [("plain".to_string(), false)]);
+    }
+
+    #[test]
+    fn explicit_line_height_measures_floor_plus_one_device_pixel() {
+        // NativeWind sizes on a 14 pt rem: lineHeight 31.5 / 24.5 / 17.5 fall between 3x pixels, 21 and 20 land on one.
+        let t = |id: &str, lh: f64| json!({"kind":"rn","id":id,"component":"RCTText","props":{"fontSize":14,"lineHeight":lh},"children":[raw(&format!("{id}r"), "Line")]});
+        let tree: ViewNode = serde_json::from_value(json!({"kind":"rn","id":"1","component":"RootView","props":{},"children":[
+            t("2", 31.5), t("3", 24.5), t("4", 17.5), t("5", 21.0), t("6", 20.0), t("7", 0.0)]}))
+        .unwrap();
+        let params = SceneParams {
+            viewport: (402.0, 874.0), device: device(DEFAULT_DEVICE).unwrap(), scale: 3.0, appearance: Appearance::Light,
+            dynamic_type: Default::default(), ios: Default::default(), scroll: &HashMap::new(), focus: None, overscroll: false,
+            status_bar: false, chrome: Default::default(), sheets: &HashMap::new(),
+        };
+        let scene = build_scene(&tree, &params, &mut Fonts::new());
+        let h = |id: &str| (scene.nodes.iter().find(|n| n.id == id).unwrap().bounds.h * 3.0).round();
+        // Between pixels: rounded up (94.5 -> 95 px). On a pixel: one more (63 -> 64 px, as measured on iOS 26.5).
+        assert_eq!([h("2"), h("3"), h("4"), h("5"), h("6")], [95.0, 74.0, 53.0, 64.0, 61.0]);
+        // lineHeight 0 is no explicit line height: the font's own (14 pt SF: 16.71 pt, 51 px with no extra pixel).
+        assert!(h("7") < 53.0, "{}", h("7"));
+    }
+
+    #[test]
+    fn transform_angles_in_degrees_and_radians() {
+        assert_eq!(angle_deg("90deg"), Some(90.0));
+        assert_eq!(angle_deg("-45deg"), Some(-45.0));
+        assert!((angle_deg("3.14159265rad").unwrap() - 180.0).abs() < 1e-3);
+        assert_eq!(angle_deg("0rad"), Some(0.0));
+        assert_eq!(angle_deg(" 1.5deg "), Some(1.5));
+        assert_eq!(angle_deg("90"), None);
+        assert_eq!(angle_deg("0.25turn"), None);
+        assert_eq!(angle_deg(""), None);
     }
 
     #[test]

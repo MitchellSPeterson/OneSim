@@ -308,7 +308,7 @@ module.exports = function createRegistry(rt, h) {
     }) },
     // DeviceInfo.Dimensions feeds RN's Dimensions / useWindowDimensions (session viewport); host `environment` updates it.
     { name: 'DeviceInfo', status: 'simulated', constants: () => ({ Dimensions: rt.dimensions() }) },
-    { name: 'Appearance', status: 'simulated', methods: { getColorScheme: () => rt.appearance, ...listener }, events: ['appearanceChanged'] },
+    { name: 'Appearance', status: 'simulated', methods: { getColorScheme: () => rt.appearance, setColorScheme: (s) => rt.setColorScheme(s), ...listener }, events: ['appearanceChanged'] },
     { name: 'SourceCode', status: 'implemented', constants: () => ({ scriptURL: rt.scriptURL }) },
     { name: 'I18nManager', status: 'implemented', constants: { isRTL: false, doLeftAndRightSwapInRTL: true, localeIdentifier: 'en_US' }, methods: { allowRTL: noop, forceRTL: noop, swapLeftAndRightInRTL: noop } },
     { name: 'StatusBarManager', status: 'implemented',
@@ -412,7 +412,12 @@ module.exports = function createRegistry(rt, h) {
     ...(android ? [{ name: 'ShareModule', status: 'unsupported', async: true, methods: all(['share']) }] : []),
     { name: 'PushNotificationManager', status: 'unsupported', async: true },
     { name: 'ImageStoreManager', status: 'unsupported', async: true },
-    { name: 'AccessibilityManager', status: 'unsupported' },
+    // iOS's AccessibilityInfo reads and announcements go through AccessibilityManager (Android's through AccessibilityInfo
+    // above): every setting off, as on a fresh simulator. Writes (setAccessibilityContentSizeMultipliers) stay diagnosed.
+    { name: 'AccessibilityManager', status: 'implemented', strict: true, methods: {
+      ...Object.fromEntries(['getCurrentBoldTextState', 'getCurrentGrayscaleState', 'getCurrentInvertColorsState', 'getCurrentReduceMotionState',
+        'getCurrentDarkerSystemColorsState', 'getCurrentPrefersCrossFadeTransitionsState', 'getCurrentReduceTransparencyState', 'getCurrentVoiceOverState'].map((n) => [n, (cb) => cb(false)])),
+      setAccessibilityFocus: noop, announceForAccessibility: noop, announceForAccessibilityWithOptions: noop } },
     { name: 'DevToolsSettingsManager', status: 'unsupported' },
     { name: 'Vibration', status: 'simulated', methods: called('Vibration', { vibrate: noop, cancel: noop }) },
     { name: 'ImageEditor', status: 'unsupported', async: true },

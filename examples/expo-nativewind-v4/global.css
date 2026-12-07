@@ -1,0 +1,15 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand: 79 70 229;
+  --surface: 244 244 245;
+  --ink: 24 24 27;
+}
+
+.dark:root {
+  --brand: 129 140 248;
+  --surface: 39 39 42;
+  --ink: 244 244 245;
+}

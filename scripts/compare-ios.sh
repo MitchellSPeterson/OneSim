@@ -534,6 +534,20 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot print-file --click Print --click "To file" --wait 500
     }
     rr_group examples/expo-communication communication rr_states_communication rn-communication-ios
+    # NativeWind v4 (react-native-css-interop) and v5 (react-native-css): tests/fixtures/ios27/rn-nativewind-ios (see its README).
+    # Light, dark, the app's own Appearance.setColorScheme toggle and a settled transition-all, per major version.
+    nw_states() {
+      rrshot "$1-home"
+      rrshot "$1-home-dark" --dark
+      rrshot "$1-theme-dark" --click "Theme: light"
+      rrshot "$1-transition" --click Transition --wait 1000
+    }
+    rr_states_nativewind_v4() { nw_states v4; }
+    rr_states_nativewind_v5() { nw_states v5; }
+    if [ "$ios" = 27.2 ]; then
+      rr_group examples/expo-nativewind-v4 nativewind-v4 rr_states_nativewind_v4 rn-nativewind-ios
+      rr_group examples/expo-nativewind-v5 nativewind-v5 rr_states_nativewind_v5 rn-nativewind-ios
+    fi
     rr_states_notifications() {
       rrshot home
       rrshot scheduled --click Request --click Allow --click Schedule --wait 300

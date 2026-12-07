@@ -415,6 +415,10 @@ to the session platform. Plain Metro uses `/index.bundle?platform=<platform>&dev
   `__simcoreStatusBarHidden` is a boolean. iOS can send `__simcoreStatusBarFrame` during a transition,
   with `opacity` (0–1), `slide` (0 to -1 bar heights), and `light` and `automatic` (tint weights, 0–1).
   iOS 27.2 on iPhone Duo draws the vertical bar until `__simcoreStatusBarVerticalDisabled` is true.
+- `__simcoreUserInterfaceStyle` (`"light"` or `"dark"`, iOS and Android) is the app's `Appearance.setColorScheme`
+  override (`UIWindow.overrideUserInterfaceStyle`, Android night mode). The host lays out the whole window, status bar
+  and chrome included, in that appearance. Absent, the session's appearance applies. The guest's `Appearance` reports
+  the override over the session's appearance and emits `appearanceChanged` when the effective scheme changes.
 - `props` is Fabric's flat attribute payload merged across clones: style keys are top level,
   colors are `processColor` numbers (`0xAARRGGBB`), functions are dropped, event handlers
   appear as `true` flags (`onClick`, `onStartShouldSetResponder`, ...).
@@ -443,7 +447,7 @@ Android dispatches `keyboardDidShow` and `keyboardDidHide` as simulated focus no
 - `{"type":"layout","frames":{"<tag>":[x,y,w,h]}}` — page frames after each layout. Answers
   `measure*` and fires `onLayout`. Optional: guest works without it (zeros).
 - `{"type":"reload"}` — full reload (fresh JS global).
-- `environment` → Appearance `appearanceChanged`, Dimensions `didUpdateDimensions`.
+- `environment` → Appearance `appearanceChanged` (unless an app override hides the change), Dimensions `didUpdateDimensions`.
 
 Unsupported native modules: stderr `OneSim: <Module> is not supported (method: <m>)` plus one
 `{"type":"error"}` per module (surfaced by `get_errors`). Nothing reports fake success.

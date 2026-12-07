@@ -212,7 +212,21 @@ class Runtime {
     this.nav = { stacks: new Map(), tabs: new Map(), providers: new Map(), headers: new Set() }; // native navigation state, see navCommit
     this.rootProps = {}; // props of the root surface (ExpoSystemUI background)
     this.window = { width: cfg.width, height: cfg.height };
-    this.appearance = cfg.appearance;
+    this.systemAppearance = cfg.appearance; // the host's light/dark
+    this.appearanceOverride = null; // Appearance.setColorScheme
+  }
+
+  // The window's effective style: the app's override, else the system's.
+  get appearance() { return this.appearanceOverride || this.systemAppearance; }
+  // Appearance.setColorScheme sets UIWindow.overrideUserInterfaceStyle (Android: the app's night mode): the whole window,
+  // status bar and native chrome included, takes it; 'auto' / 'unspecified' / null follow the system again (protocol §H).
+  setColorScheme(style) {
+    const before = this.appearance;
+    this.appearanceOverride = style === 'light' || style === 'dark' ? style : null;
+    if (this.appearanceOverride) this.rootProps.__simcoreUserInterfaceStyle = this.appearanceOverride;
+    else delete this.rootProps.__simcoreUserInterfaceStyle;
+    if (this.appearance !== before) this.emit('appearanceChanged', { colorScheme: this.appearance });
+    this.scheduleEmit();
   }
 
   guard(fn) {
@@ -585,6 +599,7 @@ class Runtime {
         if (m.phase === 'start') this.touchGone = false;
         else if (this.touchGone) break;
         this.liveTouch = m.phase === 'start' || m.phase === 'move' ? m : null;
+        this.guard(() => this.worklets.onTouch(m))(); // Reanimated CSS :active / :hover observers see every touch, like UIKit's
         const n = this.nodes.get(m.tag);
         if (!n) return log(`OneSim: touch for unknown tag ${m.tag}`);
         if (this.registry.playback?.controls?.touch(n, m)) break;
@@ -715,7 +730,11 @@ class Runtime {
       }
       case 'layout': Object.assign(this.frames, m.frames); this.nav.providers.forEach((_, t) => this.providerEvent(t)); this.fireLayouts(); break;
       case 'environment': {
-        if (m.appearance && m.appearance !== this.appearance) { this.appearance = m.appearance; this.emit('appearanceChanged', { colorScheme: this.appearance }); }
+        if (m.appearance && m.appearance !== this.systemAppearance) {
+          const before = this.appearance;
+          this.systemAppearance = m.appearance;
+          if (this.appearance !== before) this.emit('appearanceChanged', { colorScheme: this.appearance });
+        }
         if (m.viewport) { this.window = { width: m.viewport.width, height: m.viewport.height }; this.emit('didUpdateDimensions', this.dimensions()); }
         break;
       }
@@ -754,6 +773,7 @@ class Runtime {
     if (!n || this.focused === tag) return;
     if (this.focused != null) this.blur(this.focused);
     this.focused = tag;
+    this.guard(() => this.worklets.onFocus(tag, true))(); // Reanimated CSS :focus / :focus-within
     if (expoUI.isField(n.viewName)) {
       this.dispatch(n, cfg.platform === 'android' ? 'topFocusChanged' : 'topFocusChange', { value: true }, 2);
     } else this.dispatch(n, 'topFocus', { target: tag }, 2);
@@ -762,6 +782,7 @@ class Runtime {
     const n = this.nodes.get(tag);
     if (!n || this.focused !== tag) return;
     this.focused = null;
+    this.guard(() => this.worklets.onFocus(tag, false))();
     if (expoUI.isField(n.viewName)) {
       this.dispatch(n, cfg.platform === 'android' ? 'topFocusChanged' : 'topFocusChange', { value: false }, 2);
       return;
@@ -1108,6 +1129,12 @@ class Runtime {
       nativeLoggingHook: (msg, level) => log(`[${level}] ${msg}`),
       nativePerformanceNow: () => node.performance.now(),
       RN$Bridgeless: true,
+      // RN's iOS and Android hosts have Fusebox (React Native DevTools): console warnings go to the debugger, not to a
+      // yellow LogBox toast. Without a session LogBox shows an "Open debugger to view warnings." notice, which Expo Go
+      // and dev clients hide. OneSim's guest log is the console here, so report a session as attached: LogBox drops
+      // warnings as it does under DevTools, and errors still open it.
+      __FUSEBOX_HAS_FULL_CONSOLE_SUPPORT__: true,
+      __DEBUGGER_SESSION_OBSERVER__: { hasActiveSession: true, subscribers: new Set() },
       RN$registerCallableModule: (name, f) => this.callable.set(name, f),
       nativeFabricUIManager: (this.fabric = this.makeFabric()),
       // Native views the OneSim host knows (react-native-screens, safe-area-context, expo views); RN's own optional views

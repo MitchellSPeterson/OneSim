@@ -28,8 +28,8 @@ The showcase is compared against Pixel 10a emulator captures at the 2% threshold
 | [Core components](core-components.md) | 85% (11/13) | 42% (5/12) |
 | [React Native modules](react-native-modules.md) | 72% (19.5/27) | 26% (6/23) |
 | [Expo SDK](expo-sdk.md) | 73% (39.5/54) | 8% (4/51) |
-| [Navigation, animation and community libraries](libraries.md) | 46% (5.5/12) | 0% (0/12) |
-| **Total** | **71% (75.5/106)** | **15% (15/98)** |
+| [Navigation, animation and community libraries](libraries.md) | 50% (6/12) | 0% (0/12) |
+| **Total** | **72% (76/106)** | **15% (15/98)** |
 <!-- coverage:end -->
 
 Refresh with `node scripts/api-coverage.mjs`; CI runs it with `--check`, which also fails when a module in

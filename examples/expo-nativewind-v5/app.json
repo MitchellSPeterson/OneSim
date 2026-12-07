@@ -1,0 +1,10 @@
+{
+  "expo": {
+    "name": "expo-nativewind-v5",
+    "slug": "expo-nativewind-v5",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": { "supportsTablet": true }
+  }
+}
