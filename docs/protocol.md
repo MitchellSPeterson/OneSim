@@ -736,6 +736,34 @@ directory across reloads. Their forms, pickers and print options also use guest-
 - `RNGestureHandlerButton` is laid out as a View; `RNGestureHandlerDetector` (`display: contents`)
   is not emitted: its children are emitted in its place (any `display: contents` view is).
 
+### react-native-skia (issue #192)
+
+Skia runs in the guest: `RNSkiaModule.install()` sets `global.SkiaApi` to the package's CanvasKit backend
+(`JsiSkApi(CanvasKit)`, pinned in `frameworks/react-native/guest/skia/package.json`) and `global.SkiaViewApi` to the
+guest's view registry. The host only places finished bitmaps.
+- `SkiaPictureView` (`<Canvas>`) is a ViewNode with guest-added `__simcoreSkia` (`onesim_protocol::SkiaBitmap`):
+  `{path?, width, height, scale}`. `width` x `height` is the size in points it was drawn for (the frame of the last
+  `layout`, 0 x 0 before one), `scale` the device scale, `path` a PNG of `width·scale` x `height·scale` pixels (none when
+  there is nothing to draw). The host draws the PNG over the node's frame (pixel for pixel when the sizes match, scaled
+  otherwise), with a black backing when `opaque`; without `path` it draws nothing.
+- Settle round: after a `layout` whose frame for a Skia node differs from the node's drawn size, the host waits for the
+  guest's next tree (Frame Loop `Awaiting::SettleRound`, at most 8 rounds); the guest draws every canvas whose frame
+  changed and always answers. A frame equal to the drawn size sends nothing back.
+- Guest requests (synchronous, see below): `font.families` `{platform}` → the system family names (sorted, `System`
+  first; on Android the device's 34 `fonts.xml` names in its order); `font.match` `{family, weight, italic, platform}` →
+  `{data, family}` (base64 static TrueType, variable fonts instanced at `wght` / `ital`) or null. On iOS `System`, `""`,
+  `sans-serif` and `.AppleSystemUIFont` are the UI font (SF Pro, Inter in fallback), `serif` / `monospace` Times New
+  Roman / Courier New, and null means Skia's default (UI) typeface. On Android only those family names match, in any
+  case (`sans-serif`, `helvetica`, `sans-serif-medium`, `serif`, `monospace`…; the sans-serif ones are Roboto, a
+  `-thin`/`-light`/`-medium`/`-black` name pins the weight); `System`, `Roboto` and any other name are null, which the
+  guest turns into an empty typeface that draws nothing, as on the device.
+- `install()` cannot wait for the host, so these requests block the guest's JS thread: the Node guest's worker sends
+  the request with a `SharedArrayBuffer` flag and waits on it (`Atomics.wait`, 60 s) until the main thread has the
+  response. The request on the wire is an ordinary guest request.
+- Not supported (an error naming the method): `Skia.Video`, `getNativeDevice` (WebGPU) and
+  `Image.MakeImageFromViewTag` (`makeImageFromView`). Without the pinned package installed, `install()` reports
+  `RNSkiaModule` unsupported with the `npm ci` command to run.
+
 ## I. v1 additions: form controls (additive, protocol version stays 1)
 
 - `text_field` gains `"secure"?: bool` (`SecureField`): the host draws one bullet per character; `text` is still the real value.

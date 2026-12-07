@@ -1,0 +1,16 @@
+{
+  "name": "onesim-guest-skia",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pinned Skia for the OneSim React Native guest: react-native-skia's CanvasKit backend (lib/commonjs/skia/web) and canvaskit-wasm. Matches Expo SDK 58 (bundledNativeModules.json).",
+  "dependencies": {
+    "@shopify/react-native-skia": "2.14.0",
+    "canvaskit-wasm": "0.41.0"
+  },
+  "overrides": {
+    "react-native-skia-android": "file:./empty",
+    "react-native-skia-apple-ios": "file:./empty",
+    "react-native-skia-apple-macos": "file:./empty",
+    "react-native-skia-apple-tvos": "file:./empty"
+  }
+}

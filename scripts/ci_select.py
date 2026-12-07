@@ -73,6 +73,7 @@ RULES = [
     ("tests/fixtures/ios27/*", {"swiftui": PREMERGE}, "iOS 27.2 SwiftUI reference"),
     ("tests/fixtures/compose-android/*", {"compose": PREMERGE}, "Android Compose reference"),
     ("tests/fixtures/expo-android/*", {"expo": PREMERGE}, "Android Expo reference"),
+    ("tests/fixtures/expo-skia-android/*", {"expo": PREMERGE}, "Android Skia reference"),
     ("tests/fixtures/expo-ui-android/*", {"expo": PREMERGE}, "Android Expo reference"),
     ("tests/fixtures/*", {}, "iOS 26.5 reference (not gated: CI checks iOS 27.2 only)"),
     ("web/expo/*", {"web-expo": FAST}, "Expo browser host"),

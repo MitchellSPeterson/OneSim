@@ -19,6 +19,7 @@ pub mod image;
 pub use image::put as put_image;
 pub mod live;
 pub mod guest_request;
+pub mod font_instance;
 pub use live::Live;
 mod interaction;
 mod line_break;
