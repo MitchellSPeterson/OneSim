@@ -71,6 +71,8 @@ async function main() {
   stage.dataset.platform = platform; // picks the iPhone or Pixel frame in index.html
   document.body.dataset.platform = platform;
   if (vp.device.startsWith("iphone-se")) stage.dataset.classic = "true";
+  // The screen's corners come from the device profile, the same value the guest's expo-screen-corner-radius reports.
+  if (Number.isFinite(vp.dev.cornerRadius)) stage.style.setProperty("--sr", `${vp.dev.cornerRadius}px`);
 
   let dark = document.documentElement.dataset.theme === "dark";
   const applyPageTheme = (isDark) => {
@@ -253,7 +255,7 @@ async function main() {
     const env = {
       SIMCORE_PLATFORM: android ? "android" : "ios", SIMCORE_DEVICE: vp.device, SIMCORE_OS_VERSION: android ? "17" : ios,
       SIMCORE_VIEWPORT: `${vp.width}x${vp.height}`, SIMCORE_SCALE: String(vp.dev.scale), SIMCORE_APPEARANCE: dark ? "dark" : "light",
-      SIMCORE_INSETS: `${vp.dev.safeTop},${vp.dev.safeBottom}`, SIMCORE_DYNAMIC_TYPE: q.get("dynamicType") ?? "large",
+      SIMCORE_INSETS: `${vp.dev.safeTop},${vp.dev.safeBottom}`, SIMCORE_CORNER_RADIUS: String(vp.dev.cornerRadius), SIMCORE_DYNAMIC_TYPE: q.get("dynamicType") ?? "large",
       ...(q.has("metro") ? { SIMCORE_METRO_URL: q.get("metro") } : { SIMCORE_BUNDLE_URL: q.get("bundle"), SIMCORE_HMR: "0" }),
     };
     const guest = startGuest({

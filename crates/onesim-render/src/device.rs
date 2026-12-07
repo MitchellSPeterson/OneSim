@@ -54,6 +54,11 @@ pub struct Device {
     /// Android phone (Material status bar and gesture-navigation handle; `safe_top`/`safe_bottom` are the
     /// status-bar and navigation-bar insets an edge-to-edge app draws under). Units are dp.
     pub android: bool,
+    /// Radius of the display's corners (points; dp on Android), uniform on all four. iPhones use the
+    /// BezelKit value of the model (what `expo-screen-corner-radius` reports on hardware; 0 on a
+    /// home-button phone); the web phone frame rounds the screen with it and the guest gets it as
+    /// `SIMCORE_CORNER_RADIUS`.
+    pub corner_radius: f64,
 }
 
 /// iOS 27 status bar and keyboard height (above the bottom inset) of one device.
@@ -110,6 +115,7 @@ const C_17_PRO: Device = Device {
     home_indicator: None,
     ios27: None,
     android: false,
+    corner_radius: 62.0,
 };
 // iOS 27.2 reference device (tests/fixtures/ios27): the 17 Pro's screen with a narrower island and
 // a larger status bar (measured: island x 153.3..248.3, clock 63.3..96.7, battery right edge 361.7).
@@ -156,6 +162,8 @@ const C_DUO: Device = Device {
         status_bar: sb((902.5, 40.0), 17.0, (0.0, 0.0), 1.1),
         kb_base_h: 244.0,
     }),
+    // Inner (unfolded) screen; BezelKit's `iPhone19,4` entry for the 2007x2853 px display.
+    corner_radius: 55.0,
     ..C_17_PRO
 };
 const C_16: Device = Device {
@@ -277,13 +285,16 @@ const C_PIXEL_10A: Device = Device {
     home_indicator: None,
     ios27: None,
     android: true,
+    // The radius the web Pixel frame has drawn; not yet measured on the emulator (`WindowInsets.getRoundedCorner`).
+    corner_radius: 34.0,
 };
 
 /// Default device of Android sessions.
 pub const DEFAULT_ANDROID_DEVICE: &str = "pixel-10a";
 
-const fn named(name: &'static str, d: Device) -> Device {
-    Device { name, ..d }
+/// A model sharing the geometry class `d`, with its own display corner radius.
+const fn named(name: &'static str, d: Device, corner_radius: f64) -> Device {
+    Device { name, corner_radius, ..d }
 }
 
 /// iPhone profiles for iOS 26.5 and 27.2 (the default first), followed by Android profiles.
@@ -292,36 +303,36 @@ pub const DEVICES: &[Device] = &[
     C_18_PRO_MAX,
     C_DUO,
     C_17_PRO,
-    named("iphone-17", C_17_PRO),
-    named("iphone-16-pro", C_17_PRO),
-    named("iphone-17-pro-max", C_17_PRO_MAX),
-    named("iphone-16-pro-max", C_17_PRO_MAX),
-    named("iphone-air", C_AIR),
-    named("iphone-16-plus", C_16_PLUS),
-    named("iphone-15-plus", C_16_PLUS),
-    named("iphone-15-pro-max", C_16_PLUS),
-    named("iphone-14-pro-max", C_16_PLUS),
-    named("iphone-16", C_16),
-    named("iphone-15", C_16),
-    named("iphone-15-pro", C_16),
-    named("iphone-14-pro", C_16),
-    named("iphone-16e", C_16E),
-    named("iphone-17e", C_16E),
-    named("iphone-14", C_16E),
-    named("iphone-13", C_16E),
-    named("iphone-13-pro", C_16E),
-    named("iphone-12", C_16E),
-    named("iphone-12-pro", C_16E),
-    named("iphone-14-plus", C_14_PLUS),
-    named("iphone-13-pro-max", C_14_PLUS),
-    named("iphone-12-pro-max", C_14_PLUS),
-    named("iphone-13-mini", C_13_MINI),
-    named("iphone-12-mini", C_13_MINI),
-    named("iphone-11-pro", C_11_PRO),
-    named("iphone-11-pro-max", C_11_PRO_MAX),
-    named("iphone-11", C_11),
-    named("iphone-se-3", C_SE),
-    named("iphone-se-2", C_SE),
+    named("iphone-17", C_17_PRO, 62.0),
+    named("iphone-16-pro", C_17_PRO, 62.0),
+    named("iphone-17-pro-max", C_17_PRO_MAX, 62.0),
+    named("iphone-16-pro-max", C_17_PRO_MAX, 62.0),
+    named("iphone-air", C_AIR, 62.0),
+    named("iphone-16-plus", C_16_PLUS, 55.0),
+    named("iphone-15-plus", C_16_PLUS, 55.0),
+    named("iphone-15-pro-max", C_16_PLUS, 55.0),
+    named("iphone-14-pro-max", C_16_PLUS, 55.0),
+    named("iphone-16", C_16, 55.0),
+    named("iphone-15", C_16, 55.0),
+    named("iphone-15-pro", C_16, 55.0),
+    named("iphone-14-pro", C_16, 55.0),
+    named("iphone-16e", C_16E, 47.33),
+    named("iphone-17e", C_16E, 47.33),
+    named("iphone-14", C_16E, 47.33),
+    named("iphone-13", C_16E, 47.33),
+    named("iphone-13-pro", C_16E, 47.33),
+    named("iphone-12", C_16E, 47.33),
+    named("iphone-12-pro", C_16E, 47.33),
+    named("iphone-14-plus", C_14_PLUS, 53.33),
+    named("iphone-13-pro-max", C_14_PLUS, 53.33),
+    named("iphone-12-pro-max", C_14_PLUS, 53.33),
+    named("iphone-13-mini", C_13_MINI, 44.0),
+    named("iphone-12-mini", C_13_MINI, 44.0),
+    named("iphone-11-pro", C_11_PRO, 39.0),
+    named("iphone-11-pro-max", C_11_PRO_MAX, 39.0),
+    named("iphone-11", C_11, 41.5),
+    named("iphone-se-3", C_SE, 0.0),
+    named("iphone-se-2", C_SE, 0.0),
     C_PIXEL_10A,
 ];
 
@@ -340,6 +351,22 @@ mod tests {
         assert_eq!(DEVICES.iter().filter(|d| d.android).map(|d| d.name).collect::<Vec<_>>(), [DEFAULT_ANDROID_DEVICE]);
         for (i, d) in DEVICES.iter().enumerate() {
             assert!(DEVICES[..i].iter().all(|o| o.name != d.name), "duplicate {}", d.name);
+        }
+    }
+
+    #[test]
+    fn corner_radii() {
+        let r = |n| device(n).unwrap().corner_radius;
+        // BezelKit (expo-screen-corner-radius) values of the reference phones and each geometry class.
+        for (name, want) in [("iphone-18-pro", 62.0), ("iphone-17-pro", 62.0), ("iphone-18-pro-max", 62.0), ("iphone-duo", 55.0),
+            ("iphone-16", 55.0), ("iphone-17e", 47.33), ("iphone-14-plus", 53.33), ("iphone-13-mini", 44.0), ("iphone-11", 41.5),
+            ("iphone-11-pro", 39.0), ("iphone-se-3", 0.0), ("pixel-10a", 34.0)]
+        {
+            assert_eq!(r(name), want, "{name}");
+        }
+        for d in DEVICES {
+            assert!(d.corner_radius.is_finite() && d.corner_radius >= 0.0 && d.corner_radius < d.viewport.width / 2.0, "{}", d.name);
+            assert_eq!(d.corner_radius == 0.0, d.home_button, "{}: only home-button phones have square screens", d.name);
         }
     }
 }

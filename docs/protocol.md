@@ -399,6 +399,8 @@ It loads the app bundle from Metro and runs React Native's own Fabric renderer; 
 
 `SIMCORE_METRO_URL`, `SIMCORE_PLATFORM` (`ios` or `android`), `SIMCORE_VIEWPORT`, `SIMCORE_APPEARANCE`,
 `SIMCORE_SESSION_ID`, `SIMCORE_SCALE`, and `SIMCORE_INSETS=top,bottom` (Android system bars and iOS status bar height).
+`SIMCORE_CORNER_RADIUS`: the device profile's display corner radius in points (dp on Android; 0 = square screen),
+the radius the web phone frame rounds the screen with (`expo-screen-corner-radius`).
 `SIMCORE_LAUNCH_URL`: the URL the app was launched to open (`create_session` `launch_url`, iOS only; see Linking).
 Optional: `SIMCORE_HMR=1` (connect Metro `/hot`), `SIMCORE_DEBUG=1`.
 `SIMCORE_BUNDLE_URL` loads that prebuilt bundle instead (`npx expo export --platform <p> --no-bytecode`, minified or

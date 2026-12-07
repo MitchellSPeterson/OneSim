@@ -274,6 +274,9 @@ mod tests {
         assert_eq!(pixel["android"], true);
         assert!(pixel["safeTop"].as_f64().unwrap() > 50.0);
         assert!(pixel["safeBottom"].as_f64().unwrap() > 20.0);
+        assert_eq!(pixel["cornerRadius"], 34.0);
+        let iphone = devs.as_array().unwrap().iter().find(|d| d["name"] == "iphone-18-pro").unwrap();
+        assert_eq!(iphone["cornerRadius"], 62.0);
 
         let put = |t: &str| {
             let p = simcore_web_buf(t.len());

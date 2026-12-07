@@ -563,6 +563,7 @@ impl Session {
             .env("SIMCORE_PLATFORM", &self.params.platform)
             .env("SIMCORE_SCALE", env.scale.to_string())
             .env("SIMCORE_INSETS", format!("{},{}", env.device.safe_top, env.device.safe_bottom))
+            .env("SIMCORE_CORNER_RADIUS", env.device.corner_radius.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
