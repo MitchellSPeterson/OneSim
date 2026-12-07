@@ -69,6 +69,10 @@ shot effects     --click Effects
 shot paragraph   --click Paragraph --wait 500
 shot svg         --click SVG
 shot snapshot    --click Snapshot --wait 1500 # makeImageSnapshot runs 1 s after mount
+shot timing      --click Timing --wait 1000
+shot clock       --click Clock --wait 1500
+shot gesture     --click Gesture --click 292.57,354.29 --wait 500 # tap: the circle moves there and turns pink
+shot textures    --click Textures --wait 1000 # the play-once GIF ends on its last frame
 shot canvas-dark --dark
 python3 scripts/compare_ios.py "$fixtures" "$out/onesim" "$out"
 scripts/compare-expo-ui.sh android

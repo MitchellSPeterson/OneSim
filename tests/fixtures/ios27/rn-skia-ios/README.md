@@ -22,3 +22,7 @@ the T3 device tools and run `AGENT_DEVICE=<its agent-device command> capture.sh`
 | paragraph | Paragraph | system Paragraph with a bold red pushed style; `useFonts` Roboto, centred |
 | svg | SVG | `Skia.SVG.MakeFromString` drawn by `ImageSVG` at several sizes |
 | snapshot | Snapshot (wait 1.5 s) | `makeImageSnapshot` of part of a canvas (`useCanvasRef`), drawn into a second one contained and covered |
+| timing | Timing (wait 2 s) | `withTiming` on a shared value, settled: derived `cx`/`r`, `interpolateColors`, transform, `end` trim, Blur, Group opacity, stroke width, `Text` |
+| clock | Clock (wait 3 s) | `useClock` clamped at 1.2 s: `usePathInterpolation`, `useVectorInterpolation`, `usePathValue`, `usePointBuffer` (a no-op on the device: `Skia.Point` is read-only, every point stays at the origin), shader uniforms |
+| gesture | Gesture, tap the canvas at (264, 96) | `GestureDetector` Pan and Tap over a Canvas: the circle moves to the tap with `withTiming` and turns pink; the line follows (`useDerivedValue` path) |
+| textures | Textures (wait 3 s) | `useAnimatedImageValue` (a play-once GIF on its last frame, and paused on its second), `useImageAsTexture`, `usePictureAsTexture`, a derived `Picture` |

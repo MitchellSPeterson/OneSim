@@ -6,7 +6,9 @@
 // Here: the same design on one thread. The RN runtime is the worker global (where the Metro bundle runs); the UI
 // runtime is a second `vm` realm with its own globals (`_WORKLET`, requestAnimationFrame, console, the Reanimated
 // natives...). Serializables are `Ref` trees that `des()` rebuilds in the target realm, so worklets are eval'd by the
-// library's own unpackers exactly as on Hermes, closures are copies, and nothing leaks between realms.
+// library's own unpackers exactly as on Hermes, closures are copies, and nothing leaks between realms. Host objects (what
+// Worklets tells by `'REANIMATED_MAGIC_KEY' in value`: TurboModules, and every Skia object, see skia.js) are the
+// exception, as on a device: both realms get the same object.
 //
 // Reanimated's native side (what its C++ ReanimatedModuleProxy does) is the second half: animated props become an
 // overlay merged into the emitted tree (PropsRegistry), `entering` layout animations are started when their view is

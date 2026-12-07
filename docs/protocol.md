@@ -760,6 +760,9 @@ the package ships (m154), with bindings for what stock CanvasKit lacks (every im
   `layout`, 0 x 0 before one), `scale` the device scale, `path` a PNG of `width·scale` x `height·scale` pixels (none when
   there is nothing to draw). The host draws the PNG over the node's frame (pixel for pixel when the sizes match, scaled
   otherwise), with a black backing when `opaque`; without `path` it draws nothing.
+- Reanimated-driven values (shared values as props, `useClock`, `useDerivedValue` paths and pictures, buffers, animated
+  images, textures) run in the guest's UI realm: a change redraws the canvas there and the next tree carries the new
+  bitmap, the host only places it. Skia objects reach worklets by reference, as JSI host objects do natively.
 - Settle round: after a `layout` whose frame for a Skia node differs from the node's drawn size, the host waits for the
   guest's next tree (Frame Loop `Awaiting::SettleRound`, at most 8 rounds); the guest draws every canvas whose frame
   changed and always answers. A frame equal to the drawn size sends nothing back. In a React Native session the host

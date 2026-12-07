@@ -27,6 +27,14 @@ for screen in Paths Paint Text Images Gradients Shaders Filters Effects Paragrap
   tap "$screen"
   case $screen in Text | Images | Filters | Paragraph) shot "$(echo "$screen" | tr A-Z a-z)" 3 ;; *) shot "$(echo "$screen" | tr A-Z a-z)" ;; esac
 done
+# Reanimated-driven values, settled
+tap Timing; shot timing 2
+tap Clock; shot clock 3 # the clock-driven values stop at 1.2 s
+# Gesture: tap the canvas at (264, 96) dp (768, 930 px): the circle moves there and turns pink
+tap Gesture; sleep 1
+"$AGENT_DEVICE" press 768 930 >/dev/null
+shot gesture 2
+tap Textures; shot textures 3 # the play-once GIF ends on its last frame
 tap Shapes
 "$AGENT_DEVICE" settings appearance dark >/dev/null
 shot canvas-dark 2

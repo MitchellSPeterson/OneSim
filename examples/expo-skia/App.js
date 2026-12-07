@@ -5,13 +5,19 @@ import {
   DiscretePathEffect, DisplacementMap, Fill, FractalNoise, Glyphs, Group, Image, ImageSVG, ImageShader, Line, LinearGradient,
   Morphology, Offset, Oval, Paragraph, Path, Points, RadialGradient, Rect, RoundedRect, Shader, Shadow, Skia,
   SumPathEffect, SweepGradient, Text, TextAlign, TextPath, Turbulence, TwoPointConicalGradient, matchFont, rect, rrect,
-  useCanvasRef, useFont, useFonts, useImage, vec,
+  Picture, createPicture, interpolateColors, useAnimatedImageValue, useCanvasRef, useClock, useFont, useFonts, useImage,
+  useImageAsTexture, usePathInterpolation, usePathValue, usePictureAsTexture, usePointBuffer, useVectorInterpolation, vec,
 } from '@shopify/react-native-skia';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import { Easing, useDerivedValue, useSharedValue, withTiming } from 'react-native-reanimated';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, Text as RNText, View, useColorScheme } from 'react-native';
 
-const SCREENS = [['Shapes', 'Paths', 'Paint', 'Text'], ['Images', 'Gradients', 'Shaders', 'Filters'], ['Effects', 'Paragraph', 'SVG', 'Snapshot']];
+const SCREENS = [
+  ['Shapes', 'Paths', 'Paint', 'Text'], ['Images', 'Gradients', 'Shaders', 'Filters'], ['Effects', 'Paragraph', 'SVG', 'Snapshot'],
+  ['Timing', 'Clock', 'Gesture', 'Textures'],
+];
 const SIZE = 354;
 
 function Shapes({ dark }) {
@@ -378,8 +384,166 @@ function Snapshot() {
   );
 }
 
+// Reanimated-driven values. Every animation settles on a fixed end state (the reference); OneSim also checks the frames
+// on the way there (`--wait`).
+const STAR_PATH = Skia.Path.MakeFromSVGString('M 60 8 L 74 44 L 112 46 L 82 70 L 92 108 L 60 86 L 28 108 L 38 70 L 8 46 L 46 44 Z');
+const SQUARE = Skia.Path.MakeFromSVGString('M 20 20 L 100 20 L 100 100 L 20 100 Z');
+const DIAMOND = Skia.Path.MakeFromSVGString('M 60 10 L 110 60 L 60 110 L 10 60 Z');
+// SQUARE turned 22.5° about its centre (paths are immutable: a new one from its points).
+const TILTED = Skia.Path.MakeFromSVGString([[20, 20], [100, 20], [100, 100], [20, 100]].map(([x, y], i) => {
+  const a = Math.PI / 8, dx = x - 60, dy = y - 60;
+  return `${i ? 'L' : 'M'} ${60 + dx * Math.cos(a) - dy * Math.sin(a)} ${60 + dx * Math.sin(a) + dy * Math.cos(a)}`;
+}).join(' ') + ' Z');
+const PROGRESS = Skia.RuntimeEffect.Make(`
+uniform float progress;
+uniform float2 size;
+half4 main(float2 p) {
+  float2 uv = p / size;
+  float edge = smoothstep(progress - 0.02, progress + 0.02, uv.x);
+  return half4(mix(half3(0.2, 0.78, 0.35), half3(0.9, 0.9, 0.92), edge), 1.0);
+}`);
+
+function Timing() {
+  const font = sysFont({ fontSize: 22, fontWeight: '600' });
+  const p = useSharedValue(0);
+  useEffect(() => { p.value = withTiming(1, { duration: 600, easing: Easing.out(Easing.cubic) }); }, [p]);
+  const cx = useDerivedValue(() => 40 + p.value * 220);
+  const r = useDerivedValue(() => 18 + p.value * 18);
+  const color = useDerivedValue(() => interpolateColors(p.value, [0, 1], ['#FF3B30', '#007AFF']));
+  const transform = useDerivedValue(() => [{ rotate: (p.value * Math.PI) / 4 }]);
+  const blur = useDerivedValue(() => p.value * 6);
+  const opacity = useDerivedValue(() => 0.2 + 0.8 * p.value);
+  const label = useDerivedValue(() => `${Math.round(p.value * 100)}%`);
+  const strokeWidth = useDerivedValue(() => 2 + p.value * 8);
+  return (
+    <Canvas style={{ width: SIZE, height: SIZE }}>
+      <Fill color="#FFFFFF" />
+      <Circle cx={cx} cy={50} r={r} color={color} />
+      <Group transform={[{ translate: [16, 100] }]}>
+        <Path path={STAR_PATH} style="stroke" strokeWidth={strokeWidth} strokeJoin="round" color="#FF9500" end={p} />
+      </Group>
+      <Group origin={vec(230, 160)} transform={transform}>
+        <RoundedRect x={190} y={120} width={80} height={80} r={12} color="#AF52DE" />
+      </Group>
+      <Group opacity={opacity}>
+        <Rect x={16} y={250} width={150} height={80} color="#34C759">
+          <Blur blur={blur} />
+        </Rect>
+      </Group>
+      {font && <Text x={200} y={300} text={label} font={font} color="#1C1C1E" />}
+    </Canvas>
+  );
+}
+
+function Clock() {
+  const clock = useClock();
+  const t = useDerivedValue(() => Math.min(clock.value, 1200) / 1200);
+  const morph = usePathInterpolation(t, [0, 0.5, 1], [SQUARE, DIAMOND, TILTED]);
+  const pos = useVectorInterpolation(t, [0, 1], [vec(40, 260), vec(300, 300)]);
+  const cx = useDerivedValue(() => pos.value.x);
+  const cy = useDerivedValue(() => pos.value.y);
+  const uniforms = useDerivedValue(() => ({ progress: t.value * 0.7, size: [322, 60] }));
+  const transform = useDerivedValue(() => [{ rotate: t.value * Math.PI * 1.5 }]);
+  const wave = usePathValue((path) => {
+    'worklet';
+    for (let i = 0; i <= 40; i++) {
+      const x = 180 + i * 4;
+      const y = 80 + Math.sin(i / 4 + t.value * Math.PI * 2) * 30 * t.value;
+      if (i === 0) path.moveTo(x, y); else path.lineTo(x, y);
+    }
+  });
+  // Skia.Point is a read-only host object on the device: these assignments change nothing and every point stays at
+  // (0, 0), the small dot at the canvas origin (measured on iOS 27.2).
+  const dots = usePointBuffer(8, (point, i) => {
+    'worklet';
+    point.x = 40 + i * 38;
+    point.y = 200 - Math.sin((i / 7) * Math.PI) * 30 * t.value;
+  });
+  return (
+    <Canvas style={{ width: SIZE, height: SIZE }}>
+      <Fill color="#FFFFFF" />
+      <Group transform={[{ translate: [16, 16] }]}>
+        <Path path={morph} color="#5856D6" />
+      </Group>
+      <Path path={wave} style="stroke" strokeWidth={4} color="#FF2D55" />
+      <Points points={dots} mode="polygon" color="#34C759" style="stroke" strokeWidth={3} />
+      <Points points={dots} mode="points" color="#1C1C1E" style="stroke" strokeWidth={10} strokeCap="round" />
+      <Group origin={vec(300, 150)} transform={transform}>
+        <Rect x={280} y={130} width={40} height={40} color="#FF9500" />
+      </Group>
+      <Group transform={[{ translate: [16, 280] }]}>
+        <Rect x={0} y={0} width={322} height={60}>
+          <Shader source={PROGRESS} uniforms={uniforms} />
+        </Rect>
+      </Group>
+      <Circle cx={cx} cy={cy} r={20} color="#007AFF" />
+    </Canvas>
+  );
+}
+
+function Gestures() {
+  const x = useSharedValue(177), y = useSharedValue(177), start = useSharedValue([177, 177]);
+  const on = useSharedValue(0);
+  const pan = Gesture.Pan()
+    .onStart(() => { start.value = [x.value, y.value]; })
+    .onUpdate((e) => { x.value = start.value[0] + e.translationX; y.value = start.value[1] + e.translationY; });
+  // A tap moves the circle there and toggles its colour (the reference state: taps land exactly, drags don't).
+  const tap = Gesture.Tap().onEnd((e) => {
+    x.value = withTiming(e.x, { duration: 300 });
+    y.value = withTiming(e.y, { duration: 300 });
+    on.value = withTiming(on.value ? 0 : 1, { duration: 200 });
+  });
+  const color = useDerivedValue(() => interpolateColors(on.value, [0, 1], ['#007AFF', '#FF2D55']));
+  const line = useDerivedValue(() => Skia.PathBuilder.Make().moveTo(177, 177).lineTo(x.value, y.value).build());
+  return (
+    <GestureDetector gesture={Gesture.Exclusive(pan, tap)}>
+      <Canvas style={{ width: SIZE, height: SIZE }}>
+        <Fill color="#F2F2F7" />
+        <Circle cx={177} cy={177} r={6} color="#8E8E93" />
+        <Path path={line} style="stroke" strokeWidth={3} color="#8E8E93" />
+        <Circle cx={x} cy={y} r={36} color={color} />
+      </Canvas>
+    </GestureDetector>
+  );
+}
+
+function Textures() {
+  const paused = useSharedValue(true);
+  const once = useAnimatedImageValue(require('./assets/spinner.gif'));
+  const first = useAnimatedImageValue(require('./assets/spinner.gif'), paused);
+  const photo = useImageAsTexture(require('./assets/photo.png'));
+  const badge = usePictureAsTexture(
+    createPicture((c) => {
+      const p = Skia.Paint();
+      p.setColor(Skia.Color('#FF9500'));
+      c.drawCircle(40, 40, 36, p);
+      p.setColor(Skia.Color('#FFFFFF'));
+      c.drawRect(Skia.XYWHRect(22, 34, 36, 12), p);
+    }),
+    { width: 80, height: 80 },
+  );
+  const picture = useDerivedValue(() => createPicture((c) => {
+    const p = Skia.Paint();
+    p.setColor(Skia.Color('#5856D6'));
+    c.drawRRect(Skia.RRectXY(Skia.XYWHRect(0, 0, 120, 60), 12, 12), p);
+  }));
+  return (
+    <Canvas style={{ width: SIZE, height: SIZE }}>
+      <Fill color="#FFFFFF" />
+      <Image image={once} x={16} y={16} width={120} height={120} />
+      <Image image={first} x={150} y={16} width={120} height={120} />
+      <Image image={photo} x={16} y={150} width={200} height={150} fit="cover" />
+      <Image image={badge} x={240} y={160} width={80} height={80} />
+      <Group transform={[{ translate: [220, 260] }]}>
+        <Picture picture={picture} />
+      </Group>
+    </Canvas>
+  );
+}
+
 const BODIES = {
   Shapes, Paths, Paint, Text: Texts, Images, Gradients, Shaders, Filters, Effects, Paragraph: Paragraphs, SVG: Svgs, Snapshot,
+  Timing, Clock, Gesture: Gestures, Textures,
 };
 
 export default function App() {
@@ -387,6 +551,7 @@ export default function App() {
   const [screen, setScreen] = useState('Shapes');
   const Body = BODIES[screen];
   return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <View style={{ flex: 1, backgroundColor: dark ? '#000000' : '#FFFFFF', paddingTop: 72, alignItems: 'center' }}>
       <StatusBar style={dark ? 'light' : 'dark'} />
       <View style={{ gap: 8, marginBottom: 16, alignItems: 'center' }}>
@@ -403,5 +568,6 @@ export default function App() {
       </View>
       <Body dark={dark} />
     </View>
+    </GestureHandlerRootView>
   );
 }

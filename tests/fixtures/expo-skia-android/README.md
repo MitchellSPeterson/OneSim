@@ -11,4 +11,4 @@ The states are the iOS ones (`tests/fixtures/ios27/rn-skia-ios/README.md`). On A
 screens match `sans-serif` and `sans-serif-light`: Android's Skia font manager has no `System` family, so `matchFont()` with its
 default family draws nothing there (OneSim does the same, see protocol section H).
 
-`capture.sh` captures all 13 states in one pass.
+`capture.sh` captures all 17 states in one pass. The Gesture tap is (768, 930) px, canvas point (264, 96) dp.

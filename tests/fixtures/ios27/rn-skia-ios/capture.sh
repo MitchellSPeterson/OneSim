@@ -36,7 +36,7 @@ shot() { # shot <name> <settle seconds>
 "$AGENT_DEVICE" settings appearance light >/dev/null
 "$AGENT_DEVICE" open host.exp.Exponent "$url" --relaunch >/dev/null
 tap Shapes
-for state in ${STATES:-shapes paths paint text images gradients shaders filters effects paragraph svg snapshot canvas-dark}; do
+for state in ${STATES:-shapes paths paint text images gradients shaders filters effects paragraph svg snapshot canvas-dark timing clock gesture textures}; do
   case $state in
     shapes) tap Shapes; shot shapes 1 ;;
     paths) tap Paths; shot paths 1 ;;
@@ -50,6 +50,13 @@ for state in ${STATES:-shapes paths paint text images gradients shaders filters 
     paragraph) tap Paragraph; shot paragraph 3 ;; # useFonts loads its file first
     svg) tap SVG; shot svg 1 ;;
     snapshot) tap Snapshot; shot snapshot 3 ;; # the snapshot is taken 1 s after mount
-    canvas-dark) tap Shapes; "$AGENT_DEVICE" settings appearance dark >/dev/null; shot canvas-dark 2 ;;
+    canvas-dark) tap Shapes; "$AGENT_DEVICE" settings appearance dark >/dev/null; shot canvas-dark 2; "$AGENT_DEVICE" settings appearance light >/dev/null ;;
+    timing) tap Timing; shot timing 2 ;;
+    clock) tap Clock; shot clock 3 ;; # the clock-driven values stop at 1.2 s
+    gesture) # tap the canvas at (264, 96): the circle moves there and turns pink
+      tap Gesture; sleep 1
+      "$AGENT_DEVICE" press 288 344 >/dev/null
+      shot gesture 2 ;;
+    textures) tap Textures; shot textures 3 ;; # the play-once GIF ends on its last frame
   esac
 done

@@ -550,6 +550,11 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot svg         --click SVG
       rrshot snapshot    --click Snapshot --wait 1500 # makeImageSnapshot runs 1 s after mount (after the host laid the canvas out)
       rrshot canvas-dark --dark
+      # Reanimated-driven values, settled (OneSim's frames on the way: skia.test.mjs / run-skia.mjs)
+      rrshot timing      --click Timing --wait 1000
+      rrshot clock       --click Clock --wait 1500
+      rrshot gesture     --click Gesture --click 288,344 --wait 500 # tap: the circle moves there and turns pink
+      rrshot textures    --click Textures --wait 1000 # the play-once GIF ends on its last frame
     }
     [ ! -d "$fx/rn-skia-ios" ] || rr_group examples/expo-skia skia rr_states_skia rn-skia-ios # iOS 27.2 only so far
     # NativeWind v4 (react-native-css-interop) and v5 (react-native-css): tests/fixtures/ios27/rn-nativewind-ios (see its README).

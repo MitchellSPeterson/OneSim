@@ -4,7 +4,12 @@
 //   node frameworks/react-native/guest/run-skia.mjs [port]
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { root, run, startHost, startMetro, walk } from './lib.mjs';
+import { createRequire } from 'node:module';
+import { root, run, sleep, startHost, startMetro, walk } from './lib.mjs';
+
+// The drawn PNGs are read back with OneSim's CanvasKit.
+const ckDir = `${root}frameworks/react-native/guest/skia/canvaskit/out`;
+const CK = await createRequire(import.meta.url)(`${ckDir}/canvaskit.js`)({ locateFile: (f) => `${ckDir}/${f}` });
 
 const port = Number(process.argv[2]) || 8097;
 const canvases = (tree) => { const out = []; walk(tree, (v) => v.component === 'SkiaPictureView' && out.push(v)); return out; };
@@ -72,6 +77,67 @@ run(async () => {
   }
   // Shapes again draws what it drew first (same pixels); every other screen differs.
   if (pngs.size !== 12) throw new Error(`expected 12 distinct drawings, got ${pngs.size}`);
+
+  // Reanimated-driven screens (Skia objects in worklets and shared values, mapper redraws, frame callbacks, animated
+  // images, textures): each settles on its device end state. The guest's animation clock is the wall clock, so only
+  // the settled state is checked here.
+  const rgb = (x, y) => {
+    const img = CK.MakeImageFromEncoded(readFileSync(drawn(canvases(h.tree)[0])));
+    const px = img.readPixels(Math.round(x * scale), Math.round(y * scale), { width: 1, height: 1, colorType: CK.ColorType.RGBA_8888, alphaType: CK.AlphaType.Unpremul, colorSpace: CK.ColorSpace.SRGB });
+    img.delete();
+    return Array.from(px.slice(0, 3));
+  };
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 3);
+  const expect = (screen, x, y, want) => { const got = rgb(x, y); if (!near(got, want)) throw new Error(`${screen} (${x}, ${y}): ${got} instead of ${want} (${drawn(canvases(h.tree)[0])})`); };
+  // Waits until the canvas has not changed for 600 ms (the animations are over).
+  const settled = async (what) => {
+    for (let last = null, since = Date.now(), end = Date.now() + 15000; Date.now() < end; await sleep(50)) {
+      const now = drawn(canvases(h.tree)[0]);
+      if (now !== last) { last = now; since = Date.now(); } else if (now && Date.now() - since > 600) return;
+    }
+    throw new Error(`${what} did not settle`);
+  };
+  const BLUE = [0, 122, 255], PINK = [255, 45, 85], ORANGE = [255, 149, 0], INDIGO = [88, 86, 214], GREY6 = [242, 242, 247];
+  const checks = {
+    Timing: [[260, 50, BLUE]], // withTiming 0 -> 1: the circle moved, turned blue
+    // useClock past 1200 ms: the tilted square, the circle at the end of its vector interpolation; usePointBuffer's
+    // `point.x = ...` changes nothing (SkPoint is read-only natively): the points stay at the origin.
+    Clock: [[76, 76, INDIGO], [300, 300, BLUE], [2, 2, [28, 28, 30]]],
+    Gesture: [[197, 177, BLUE]],
+    // The play-once GIF ends on its last (blue) frame; the paused one stays on the frame its first callback decoded.
+    Textures: [[96, 76, BLUE], [210, 76, ORANGE], [255, 200, ORANGE], [280, 290, INDIGO]],
+  };
+  const gestures = async () => {
+    // Gesture: a pan moves the circle by exactly the drag (the line follows); a tap moves it to the tap point, pink.
+    let ts = Date.now();
+    const touch = (phase, lx, ly) => h.send({ type: 'touch', phase, tag: +tag, x: 24 + lx, y: 128 + ly, lx, ly, timestamp: (ts = Math.max(ts + 16, Date.now())) });
+    touch('start', 177, 177);
+    for (let i = 1; i <= 8; i++) touch('move', 177 + 10 * i, 177 - 7.5 * i);
+    touch('end', 257, 117);
+    await sleep(100);
+    await settled('the pan');
+    expect('Gesture after the pan', 257, 117, BLUE);
+    expect('Gesture after the pan', 197 + 30, 177 + 30, GREY6);
+    touch('start', 100, 260);
+    await sleep(50);
+    touch('end', 100, 260);
+    await sleep(100);
+    await settled('the tap');
+    expect('Gesture after the tap', 100, 260, PINK);
+  };
+  for (const screen of Object.keys(checks)) {
+    const old = tag;
+    h.tap(screen);
+    await h.until(() => canvases(h.tree).length === 1 && canvases(h.tree)[0].id !== old, `${screen} mounted`);
+    tag = canvases(h.tree)[0].id;
+    layout(354, 354);
+    await h.until(() => drawn(canvases(h.tree)[0]), `${screen} drawn`);
+    await settled(screen);
+    for (const [x, y, want] of checks[screen]) expect(screen, x, y, want);
+    pngs.add(content(canvases(h.tree)[0]));
+    if (screen === 'Gesture') await gestures();
+  }
+  if (pngs.size !== 16) throw new Error(`expected 16 distinct drawings, got ${pngs.size}`);
   if (h.errors.length) throw new Error(`errors: ${h.errors.join('\n')}`);
   console.log('PASS react-native-skia');
 }, 300000);
