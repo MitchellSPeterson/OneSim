@@ -534,6 +534,15 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot print-file --click Print --click "To file" --wait 500
     }
     rr_group examples/expo-communication communication rr_states_communication rn-communication-ios
+    # examples/expo-skia: tests/fixtures/ios27/rn-skia-ios (see its README). Needs npm ci --prefix frameworks/react-native/guest/skia.
+    rr_states_skia() {
+      rrshot shapes
+      rrshot paths       --click Paths
+      rrshot paint       --click Paint
+      rrshot text        --click Text --wait 500 # useFont loads its file first
+      rrshot canvas-dark --dark
+    }
+    [ ! -d "$fx/rn-skia-ios" ] || rr_group examples/expo-skia skia rr_states_skia rn-skia-ios # iOS 27.2 only so far
     # NativeWind v4 (react-native-css-interop) and v5 (react-native-css): tests/fixtures/ios27/rn-nativewind-ios (see its README).
     # Light, dark, the app's own Appearance.setColorScheme toggle and a settled transition-all, per major version.
     nw_states() {

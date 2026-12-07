@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare the Expo showcase with Android 17 Pixel 10a references.
+# Compare the Expo showcase and the Skia example with Android 17 Pixel 10a references.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fixtures=tests/fixtures/expo-android
@@ -14,22 +14,26 @@ fi
 
 mkdir -p "$out/onesim"
 cargo build -q -p onesim-cli
-if [ -z "$metro_url" ]; then
+metros=()
+trap 'kill "${metros[@]}" 2>/dev/null || true' EXIT
+# Serve `$1` with Metro and set metro_url, unless it is already given.
+serve() {
+  local app=$1 port
   if [ ! -d "$app/node_modules" ]; then
     echo "Run npm ci in $app before comparing Android Expo." >&2
     exit 1
   fi
   port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
   metro_url=http://localhost:$port
-  (cd "$app" && CI=1 EXPO_OFFLINE=1 EXPO_NO_TELEMETRY=1 exec node node_modules/expo/bin/cli start --port "$port") >"$out/metro.log" 2>&1 &
-  metro=$!
-  trap 'kill "$metro" 2>/dev/null || true' EXIT
+  (cd "$app" && CI=1 EXPO_OFFLINE=1 EXPO_NO_TELEMETRY=1 exec node node_modules/expo/bin/cli start --port "$port") >"$out/metro-$(basename "$app").log" 2>&1 &
+  metros+=($!)
   for _ in $(seq 60); do
     curl -fsS "$metro_url/status" >/dev/null 2>&1 && break
     sleep 1
   done
   curl -fsS "$metro_url/status" >/dev/null
-fi
+}
+[ -n "$metro_url" ] || serve "$app"
 
 shot() {
   local name=$1
@@ -45,5 +49,18 @@ shot controls-changed --click Controls --click Increment --click Alpha
 shot scroll-scrolled --click Scroll --click Jump
 shot image --click Image
 shot visuals --click Visuals
+python3 scripts/compare_ios.py "$fixtures" "$out/onesim" "$out"
+
+# react-native-skia (examples/expo-skia, issue #192): tests/fixtures/expo-skia-android. Needs
+# npm ci --prefix frameworks/react-native/guest/skia.
+fixtures=tests/fixtures/expo-skia-android
+out=target/compare/expo-skia-android
+mkdir -p "$out/onesim"
+serve examples/expo-skia
+shot shapes
+shot paths       --click Paths
+shot paint       --click Paint
+shot text        --click Text --wait 500 # useFont loads its file first
+shot canvas-dark --dark
 python3 scripts/compare_ios.py "$fixtures" "$out/onesim" "$out"
 scripts/compare-expo-ui.sh android

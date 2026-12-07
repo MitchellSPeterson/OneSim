@@ -1,6 +1,7 @@
 //! Work a guest hands to its host because it needs the host's image decoders or fonts (protocol section H,
 //! `request` / `response`): expo-image's `generateBlurhashAsync` / `generateThumbhashAsync` and expo-font's
-//! `renderToImageAsync`. The native host and the browser host both answer through [`handle`].
+//! `renderToImageAsync`, and react-native-skia's font manager (`font.match`). The native host and the browser host both
+//! answer through [`handle`].
 
 use crate::scene::{Color, Node, Rect, Scene, TextRun};
 use crate::text::{FontSpec, Fonts, TextAlign};
@@ -28,6 +29,17 @@ pub fn handle(fonts: &mut Fonts, method: &str, params: &Value) -> Result<Value, 
             Ok(json!(base64(&thumbhash(&pm))))
         }
         "text.render" => render_text(fonts, params),
+        "font.families" => Ok(json!(fonts.family_names(params.get("platform").and_then(Value::as_str) == Some("android")))),
+        "font.match" => {
+            let family = params.get("family").and_then(Value::as_str).unwrap_or("System");
+            let weight = params.get("weight").and_then(Value::as_f64).unwrap_or(400.0).round().clamp(1.0, 1000.0) as u16;
+            let italic = params.get("italic").and_then(Value::as_bool).unwrap_or(false);
+            let android = params.get("platform").and_then(Value::as_str) == Some("android");
+            Ok(match fonts.match_instance(family, weight, italic, android) {
+                Some((data, family)) => json!({ "data": base64(&data), "family": family }),
+                None => Value::Null,
+            })
+        }
         "print.pdf" => print::render(fonts, params),
         "image.decode_hash" => {
             let uri = params.get("uri").and_then(Value::as_str).ok_or("no hash uri")?;
@@ -637,6 +649,53 @@ mod tests {
         assert!(handle(&mut f, "image.blurhash", &json!({"path": "/nope.png"})).is_err());
         assert!(handle(&mut f, "image.blurhash", &json!({"path": "/nope.png", "x": 10})).unwrap_err().contains("1...9"));
         assert!(handle(&mut f, "nope", &json!({})).is_err());
+    }
+
+    #[test]
+    fn font_match_returns_static_instances() {
+        use skrifa::raw::TableProvider;
+        let mut f = Fonts::with_fallback(true);
+        let face = |f: &mut Fonts, p: Value| {
+            let r = handle(f, "font.match", &p).unwrap();
+            (unbase64(r["data"].as_str().unwrap()).unwrap(), r["family"].as_str().unwrap().to_string())
+        };
+        let (bold, family) = face(&mut f, json!({"family": "System", "weight": 700}));
+        assert_eq!(family, "Inter Variable");
+        let font = skrifa::FontRef::new(&bold).unwrap();
+        assert_eq!(font.os2().unwrap().us_weight_class(), 700);
+        // Same request, same bytes (cached); every alias of the UI font is that font.
+        for alias in ["", "system", "sans-serif", ".AppleSystemUIFont"] {
+            assert_eq!(face(&mut f, json!({"family": alias, "weight": 700})).0, bold);
+        }
+        // Android matches only the device's family names, in any case; `System` and `Roboto` are not among them.
+        let android_face = |f: &mut Fonts, family: &str, weight: u16| face(f, json!({"family": family, "weight": weight, "platform": "android"}));
+        let (sans_bold, family) = android_face(&mut f, "Helvetica", 700);
+        assert_eq!(family, "Roboto");
+        assert_eq!(skrifa::FontRef::new(&sans_bold).unwrap().os2().unwrap().us_weight_class(), 700);
+        let (medium, _) = android_face(&mut f, "sans-serif-medium", 900);
+        assert_eq!(skrifa::FontRef::new(&medium).unwrap().os2().unwrap().us_weight_class(), 500, "the family pins its weight");
+        for family in ["serif", "monospace", "cursive", "casual"] {
+            assert!(!android_face(&mut f, family, 400).0.is_empty(), "{family}");
+        }
+        for family in ["System", "", "Roboto", ".AppleSystemUIFont", "Inter Variable"] {
+            let r = handle(&mut f, "font.match", &json!({"family": family, "platform": "android"})).unwrap();
+            assert_eq!(r, Value::Null, "{family:?}");
+        }
+        // Defaults: regular System. Unknown families answer null (Skia's typeface is then the default one).
+        let regular = face(&mut f, json!({})).0;
+        assert_eq!(skrifa::FontRef::new(&regular).unwrap().os2().unwrap().us_weight_class(), 400);
+        assert_eq!(handle(&mut f, "font.match", &json!({"family": "No Such Family"})).unwrap(), Value::Null);
+        // The families a font manager lists: the UI font first, then the database's own names.
+        let families = handle(&mut f, "font.families", &json!({})).unwrap();
+        let names: Vec<&str> = families.as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert_eq!(names[0], "System");
+        assert!(names.contains(&"Inter Variable") && !names.iter().any(|n| n.starts_with('.')));
+        let android = handle(&mut f, "font.families", &json!({"platform": "android"})).unwrap();
+        let android: Vec<&str> = android.as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert_eq!((android.len(), android[0], android[33]), (34, "sans-serif", "roboto-flex"));
+        // Out-of-range weights clamp to the axis.
+        let heavy = face(&mut f, json!({"weight": 5000})).0;
+        assert_eq!(skrifa::FontRef::new(&heavy).unwrap().os2().unwrap().us_weight_class(), 900);
     }
 
     #[test]

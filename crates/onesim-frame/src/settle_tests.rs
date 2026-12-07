@@ -310,3 +310,68 @@ fn input_settle_runs_what_a_driver_refresh_left_due() {
     let step = fl.handle(Input::Settle, &mut f).unwrap();
     assert!(step.send.is_empty(), "nothing moved since");
 }
+
+/// An RN root holding a react-native-skia canvas `w` points wide, which the Guest last drew for `drawn` (none: never).
+fn skia_tree(w: f64, drawn: Option<[f64; 2]>) -> String {
+    let skia = drawn.map_or(String::new(), |[dw, dh]| format!(r#","__simcoreSkia":{{"width":{dw},"height":{dh}}}"#));
+    format!(
+        r#"{{"kind":"rn","id":"1","component":"RootView","props":{{}},"children":[{{"kind":"rn","id":"2","component":"SkiaPictureView","props":{{"width":{w},"height":100{skia}}},"children":[]}}]}}"#
+    )
+}
+
+fn rn_with(root: &str) -> (FrameLoop, Fonts, Step) {
+    let mut fl = FrameLoop::new(Framework::ReactNative, env());
+    let mut f = fonts();
+    let step = fl.handle(tree(1, root), &mut f).unwrap();
+    (fl, f, step)
+}
+
+#[test]
+fn a_skia_canvas_waits_for_the_drawing_of_its_size() {
+    // First tree: the canvas has not been drawn (the Guest says 0 x 0). Its frame goes out and the loop waits for the redrawn tree.
+    let (mut fl, mut f, step) = rn_with(&skia_tree(200.0, Some([0.0, 0.0])));
+    assert_eq!(kinds(&step), ["layout"]);
+    assert_eq!(step.awaiting, Some(Awaiting::SettleRound));
+    // Drawn for that size: nothing more to tell, the run ends.
+    let step = fl.handle(tree(2, &skia_tree(200.0, Some([200.0, 100.0]))), &mut f).unwrap();
+    assert!(step.send.is_empty() && step.awaiting.is_none());
+    assert_eq!(fl.view().settle_rounds, 0);
+    // The app resizes the canvas: the new frame goes out and the loop waits again.
+    let step = fl.handle(tree(3, &skia_tree(300.0, Some([200.0, 100.0]))), &mut f).unwrap();
+    assert_eq!((kinds(&step), step.awaiting), (vec!["layout"], Some(Awaiting::SettleRound)));
+    let step = fl.handle(tree(4, &skia_tree(300.0, Some([300.0, 100.0]))), &mut f).unwrap();
+    assert!(step.send.is_empty() && step.awaiting.is_none());
+}
+
+#[test]
+fn rn_layout_without_a_pending_canvas_does_not_wait() {
+    // A drawn canvas whose frame the Guest has not heard (a restart, say): the frame goes out without waiting.
+    let (_, _, step) = rn_with(&skia_tree(200.0, Some([200.0, 100.0])));
+    assert_eq!((kinds(&step), step.awaiting), (vec!["layout"], None));
+    // A canvas without the prop (the Guest has no Skia) has nothing to wait for.
+    let (_, _, step) = rn_with(&skia_tree(200.0, None));
+    assert_eq!((kinds(&step), step.awaiting), (vec!["layout"], None));
+    // Plain views never wait.
+    let (_, _, step) = rn_with(r#"{"kind":"rn","id":"1","component":"RootView","props":{},"children":[{"kind":"rn","id":"2","component":"RCTView","props":{"height":10},"children":[]}]}"#);
+    assert_eq!((kinds(&step), step.awaiting), (vec!["layout"], None));
+}
+
+#[test]
+fn a_silent_or_stubborn_guest_ends_the_rn_run() {
+    // No reply: the loop gives up on the round and the run ends (the frame stays sent).
+    let (mut fl, mut f, _) = rn_with(&skia_tree(200.0, Some([0.0, 0.0])));
+    let step = fl.handle(Input::NoReply, &mut f).unwrap();
+    assert!(step.send.is_empty() && step.awaiting.is_none());
+    // A canvas that resizes itself every time it is drawn stops after RN_ROUNDS rounds.
+    let (mut fl, mut f, _) = rn_with(&skia_tree(100.0, Some([0.0, 0.0])));
+    let mut rounds = 1;
+    for v in 2..40u64 {
+        let w = 100.0 + v as f64;
+        let step = fl.handle(tree(v, &skia_tree(w, Some([w - 1.0, 100.0]))), &mut f).unwrap();
+        if step.awaiting.is_none() {
+            break;
+        }
+        rounds += 1;
+    }
+    assert_eq!(rounds, RN_ROUNDS);
+}

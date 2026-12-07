@@ -18,7 +18,7 @@ pub use build::live_applies;
 pub use input::{key_allowed, DragPhase, DragSample, OpError, OpReport};
 pub use onesim_protocol::Source;
 pub use pump::{pump, LoopCell, Pumped, Replies};
-pub use settle::{COMPOSE_ROUNDS, SWIFTUI_ROUNDS};
+pub use settle::{COMPOSE_ROUNDS, RN_ROUNDS, SWIFTUI_ROUNDS};
 
 use input::Pending;
 use onesim_protocol::{

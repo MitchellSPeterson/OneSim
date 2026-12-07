@@ -8,7 +8,7 @@ use crate::layout::swiftui::{rn_nav_bar, rn_nav_height, rn_tab_bar};
 use crate::scene::{Color, Glyph, ImageRun, Node, Rect, Role, Scene, ScrollInfo, TextRun};
 use crate::text::{FontSpec, Fonts, Span, TextAlign};
 use serde_json::Value;
-use onesim_protocol::{Appearance, IosVersion, ViewKind, ViewNode, EXPO_UI_HOST, EXPO_UI_RN_HOST};
+use onesim_protocol::{Appearance, IosVersion, ViewKind, ViewNode, EXPO_UI_HOST, EXPO_UI_RN_HOST, SKIA_PROP, SKIA_VIEW};
 use std::collections::BTreeSet;
 use taffy::prelude::*;
 use taffy::compute_leaf_layout;
@@ -378,7 +378,8 @@ impl<'a, 'f> Cx<'a, 'f> {
             | "ViewManagerAdapter_ExpoVideo_VideoAirPlayButtonView" | "ViewManagerAdapter_ExpoVideo_VideoView"
             | "ViewManagerAdapter_ExpoImage" | "ViewManagerAdapter_SymbolModule" | "RNGestureHandlerButton" | "RNGestureHandlerRootView"
             | "ActivityIndicatorView" | "PullToRefreshView" | "SafeAreaView" | "ViewManagerAdapter_ExpoLinearGradient" | "ViewManagerAdapter_ExpoBlur_ExpoBlurView"
-            | "AndroidSwitch" | "AndroidProgressBar" | "AndroidHorizontalScrollView" | "AndroidHorizontalScrollContentView" | "AndroidSwipeRefreshLayout" => {}
+            | "AndroidSwitch" | "AndroidProgressBar" | "AndroidHorizontalScrollView" | "AndroidHorizontalScrollContentView" | "AndroidSwipeRefreshLayout"
+            | SKIA_VIEW => {}
             EXPO_UI_HOST | EXPO_UI_RN_HOST => {}
             // Drawn by the host from the screen's header props.
             "RNSScreenStackHeaderConfig" | "RNSScreenStackHeaderSubview" => return None,
@@ -946,6 +947,31 @@ fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opaci
                 n.glass = Some(blur_spec(tint, intensity, cx.dark));
             }
         }
+        SKIA_VIEW => {
+            // The guest draws the canvas with Skia for the size it last heard in `layout` and sends the bitmap; until
+            // that size is this frame, the settle round waits for it (protocol section H, react-native-skia).
+            n.kind = "skia";
+            n.label = a11y.clone();
+            let skia = p.get(SKIA_PROP).and_then(|s| serde_json::from_value::<onesim_protocol::SkiaBitmap>(s.clone()).ok());
+            let drawn = skia.as_ref().map(|s| [s.width, s.height]);
+            // Without the prop the guest has no Skia (it said so): there is nothing to wait for.
+            n.custom_shape = drawn.map(crate::scene::CustomShapeEval::Evaluated);
+            if p.get("opaque").and_then(Value::as_bool) == Some(true) {
+                n.fill = Some(Color::rgba(0.0, 0.0, 0.0, 1.0));
+            }
+            if let Some(path) = skia.as_ref().and_then(|s| s.path.as_deref()) {
+                match crate::image::load(path) {
+                    Some(pixmap) => {
+                        // Drawn for an older size: stretched over the frame until the new bitmap comes, as a resized
+                        // native view shows its last frame.
+                        let [dw, dh] = drawn.unwrap_or([w, h]);
+                        let exact = (dw - w).abs() < 0.01 && (dh - h).abs() < 0.01;
+                        n.image = Some(ImageRun { pixmap, dest: Rect { x, y, w, h }, rotation: cx.rot + spin, filter: if exact { 0 } else { 1 }, frames: None });
+                    }
+                    None => cx.note(format!("image_decode_failed: {path}")),
+                }
+            }
+        }
         "RCTImageView" | "ViewManagerAdapter_ExpoVideo_VideoView" | "ViewManagerAdapter_ExpoImage" => {
             n.kind = "image";
             n.role = Role::Image;
@@ -1316,6 +1342,63 @@ mod tests {
         assert_eq!(scene.nodes[n("5")].bounds.w, 402.0);
         assert!(n("5") > n("4"));
         assert_eq!(scene.hit_test(200.0, 300.0).map(|i| scene.nodes[i].id.as_str()), Some("6"));
+        let _ = std::fs::remove_file(png);
+    }
+
+    #[test]
+    fn skia_canvas_draws_the_guest_bitmap_and_waits_for_its_size() {
+        let png = std::env::temp_dir().join(format!("onesim-rn-skia-{}.png", std::process::id()));
+        let mut pm = tiny_skia::Pixmap::new(300, 150).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(0, 0, 255, 255));
+        pm.save_png(&png).unwrap();
+        let path = png.to_str().unwrap();
+        let scene_for = |skia: Option<Value>, opaque: bool| {
+            let mut props = json!({"width":100,"height":50,"nativeID":"7","accessibilityLabel":"Chart"});
+            if let Some(s) = skia { props["__simcoreSkia"] = s; }
+            if opaque { props["opaque"] = json!(true); }
+            let tree: ViewNode = serde_json::from_value(json!({"kind":"rn","id":"1","component":"RootView","props":{},"children":[
+                {"kind":"rn","id":"2","component":"SkiaPictureView","props":props,"children":[]}]})).unwrap();
+            let dev = device(DEFAULT_DEVICE).unwrap();
+            let params = SceneParams {
+                viewport: (402.0, 874.0), device: dev, scale: 3.0, appearance: Appearance::Light, dynamic_type: Default::default(),
+                ios: Default::default(), scroll: &HashMap::new(), focus: None, overscroll: false, status_bar: false,
+                chrome: Default::default(), sheets: &HashMap::new(),
+            };
+            build_scene(&tree, &params, &mut Fonts::new())
+        };
+        let node = |s: &crate::scene::Scene| s.nodes.iter().find(|n| n.id == "2").unwrap().clone();
+
+        // Drawn for this frame: placed pixel for pixel, nothing pending.
+        let s = scene_for(Some(json!({"path":path,"width":100,"height":50,"scale":3})), false);
+        assert!(s.notes.is_empty(), "{:?}", s.notes);
+        let n = node(&s);
+        assert_eq!((n.kind, n.label.as_deref(), n.fill.is_none()), ("skia", Some("Chart"), true));
+        let img = n.image.as_ref().expect("bitmap");
+        assert_eq!((img.dest.w, img.dest.h, img.filter, img.pixmap.width()), (100.0, 50.0, 0, 300));
+        assert!(s.pending_shape_frames().is_empty());
+
+        // Drawn for another size: stretched (smoothed) until the guest draws again, and the frame is pending.
+        let s = scene_for(Some(json!({"path":path,"width":200,"height":80,"scale":3})), false);
+        let n = node(&s);
+        assert_eq!((n.image.as_ref().unwrap().dest.w, n.image.as_ref().unwrap().filter), (100.0, 1));
+        assert_eq!(s.pending_shape_frames().get("2").map(|f| (f[2], f[3])), Some((100.0, 50.0)));
+
+        // Before the first layout (0 x 0, no bitmap): nothing drawn, pending; opaque gives the black backing.
+        let s = scene_for(Some(json!({"width":0,"height":0,"scale":3})), true);
+        let n = node(&s);
+        assert!(n.image.is_none());
+        assert_eq!(n.fill.map(|c| (c.r, c.g, c.b, c.a)), Some((0.0, 0.0, 0.0, 1.0)));
+        assert!(s.pending_shape_frames().contains_key("2"));
+
+        // No prop (the guest has no Skia): nothing to wait for. A bad file is a note, not a crash.
+        let s = scene_for(None, false);
+        assert!(node(&s).image.is_none() && s.pending_shape_frames().is_empty() && s.notes.is_empty());
+        let s = scene_for(Some(json!({"path":"/nonexistent/skia.png","width":100,"height":50})), false);
+        assert!(node(&s).image.is_none());
+        assert!(s.notes.iter().any(|n| n.starts_with("image_decode_failed")), "{:?}", s.notes);
+        // A malformed prop is ignored like a missing one.
+        let s = scene_for(Some(json!({"path":7})), false);
+        assert!(node(&s).image.is_none() && s.pending_shape_frames().is_empty());
         let _ = std::fs::remove_file(png);
     }
 

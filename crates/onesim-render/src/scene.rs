@@ -233,7 +233,9 @@ pub struct VectorFill {
     pub antialiased: bool,
 }
 
-/// Evaluation state of a custom SwiftUI `Shape` whose `path(in:)` runs on the guest for its laid-out bounds.
+/// Evaluation state of content the guest draws for a node's laid-out size: a custom SwiftUI `Shape` whose `path(in:)`
+/// runs on the guest, a SwiftUI `Canvas`, or a react-native-skia canvas (kind `skia`, protocol section H). `Evaluated`
+/// holds the size the guest drew for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CustomShapeEval {
     Pending,
@@ -421,7 +423,7 @@ pub struct Node {
     /// `.containerShape(_:)` carried by a layout-only container node for descendant relative/concentric shapes.
     pub container_shape: Option<Box<onesim_protocol::ContainerShapeSpec>>,
     pub swift_input: Option<Box<onesim_protocol::SwiftInputTarget>>,
-    /// Custom SwiftUI `Shape` whose `path(in:)` is evaluated by the guest for its laid-out size.
+    /// Content the guest draws for this node's laid-out size ([`CustomShapeEval`]).
     pub custom_shape: Option<CustomShapeEval>,
     pub shadow: Option<Shadow>,
     /// Liquid Glass backdrop effect painted before this node's own fill and content.
@@ -914,7 +916,7 @@ impl Scene {
             if let Some(eval) = n.custom_shape {
                 let (w, h) = (n.bounds.w, n.bounds.h);
                 let matches = matches!(eval, CustomShapeEval::Evaluated([ew, eh]) if (ew - w).abs() < 0.01 && (eh - h).abs() < 0.01);
-                if !matches && ((w > 0.0 && h > 0.0) || n.kind == "canvas") {
+                if !matches && ((w > 0.0 && h > 0.0) || n.kind == "canvas" || n.kind == "skia") {
                     out.insert(n.id.clone(), [n.bounds.x, n.bounds.y, w, h]);
                 }
             }
