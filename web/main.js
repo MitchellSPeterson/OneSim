@@ -191,16 +191,14 @@ async function main() {
     if (!pendingDragMoves.length) return;
     const list = pendingDragMoves;
     pendingDragMoves = [];
+    // One batch per frame: the app hears every sample, the scene is laid out once.
     const run = () => {
+      const samples = list.map(([x, y, t]) => ["move", x, y, t]);
       if (drag && !drag.started) {
-        sim.drag("begin", drag.x, drag.y, list[0][2]);
+        samples.unshift(["begin", drag.x, drag.y, list[0][2]]);
         drag.started = true;
       }
-      for (let i = 0; i < list.length; i++) {
-        const [x, y, t] = list[i];
-        if (i + 1 < list.length) sim.dragCoalesced(x, y, t);
-        else sim.drag("move", x, y, t);
-      }
+      sim.dragBatch(samples);
     };
     if (schedule) {
       act(run);
@@ -293,8 +291,9 @@ async function main() {
     act(() => sim.setAppearance(nextDark ? "dark" : "light"));
   });
 
-  // A hidden tab is a backgrounded app (SwiftUI scenePhase); showing it again brings the app back to the front.
-  if (!rn) document.addEventListener("visibilitychange", () => {
+  // A hidden tab is a backgrounded app (SwiftUI scenePhase, React Native AppState; every app stops taking touches);
+  // showing it again brings the app back to the front.
+  document.addEventListener("visibilitychange", () => {
     act(() => sim.setScenePhase(document.hidden ? "background" : "active"));
   });
 

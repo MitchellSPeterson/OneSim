@@ -1,5 +1,6 @@
 // OneSim driver shared by the browser (main.js) and Node (test/run.mjs): a minimal WASI shim and a
 // typed wrapper over the `simcore_web_*` exports of app.wasm. No DOM, no Node APIs.
+const DRAG_PHASES = { begin: 0, move: 1, end: 2, cancel: 4 };
 const SCENE_PHASES = ["active", "inactive", "background"];
 const DYNAMIC_TYPE = ["xSmall", "small", "medium", "large", "xLarge", "xxLarge", "xxxLarge", "accessibility1", "accessibility2", "accessibility3", "accessibility4", "accessibility5"];
 
@@ -240,24 +241,43 @@ export class OneSim {
   scroll(x, y, dx, dy) { return this.wasm.simcore_web_scroll(x, y, dx, dy) === 1; }
   /** Finger drag: phase "begin" (touch-down point) | "move" | "end" | "cancel"; points, `t` event time in ms. */
   drag(phase, x, y, t) {
-    const p = { begin: 0, move: 1, end: 2, cancel: 4 }[phase];
+    const p = DRAG_PHASES[phase];
     if (p === undefined) throw new Error(`drag phase must be begin/move/end/cancel, got ${phase}`);
     return this.wasm.simcore_web_drag(p, x, y, t) === 1;
   }
-  /** Coalesced finger-drag sample: updates drag state without rebuilding the scene. */
-  dragCoalesced(x, y, t) { return this.wasm.simcore_web_drag(3, x, y, t) === 1; }
+  /**
+   * A frame's worth of finger-drag samples `[phase, x, y, t]` (phases as `drag`), in order: every sample reaches the
+   * app (so its recognizers see each threshold crossing), and the scene is laid out once. Returns whether the frame changed.
+   */
+  dragBatch(samples) {
+    const codes = samples.map(([phase]) => {
+      const p = DRAG_PHASES[phase];
+      if (p === undefined) throw new Error(`drag phase must be begin/move/end/cancel, got ${phase}`);
+      return p;
+    });
+    if (typeof this.wasm.simcore_web_drag_batch !== "function") {   // older app.wasm: one sample at a time
+      return samples.map(([, x, y, t], i) => this.wasm.simcore_web_drag(codes[i], x, y, t) === 1).includes(true);
+    }
+    const ptr = this.wasm.simcore_web_buf(samples.length * 32); // may grow memory: view it after
+    const v = new DataView(this.mem, ptr, samples.length * 32);
+    samples.forEach(([, x, y, t], i) => [codes[i], x, y, t].forEach((f, j) => v.setFloat64(i * 32 + j * 8, f, true)));
+    return this.wasm.simcore_web_drag_batch(samples.length) === 1;
+  }
   /** Advance momentum/bounce by `ms`. True while moving: call again next frame. */
   tick(ms) { return this.wasm.simcore_web_tick(ms) === 1; }
-  /** Text typed into the focused field. Throws if none is focused. */
+  /** Text typed into the focused field, exactly as given. Throws if none is focused. */
   type(text) { return this.#key(0, text); }
-  /** Text typed by a person (physical keyboard): software-keyboard shift follows auto-capitalization. */
+  /** Text typed by a person (physical keyboard): letters typed while the software keyboard's shift is on are capitals. */
   typeByUser(text) { return this.#key(2, text); }
+  /** Dismiss the software keyboard (the focused field loses focus). Returns whether a field was focused. */
+  hideKeyboard() { return this.wasm.simcore_web_hide_keyboard?.() === 1; }
   /** Send a text field, text selection, link navigation or Android system back key. */
   key(name) { return this.#key(1, name); }
   keyIfFocused(name) { return this.#key(1, name, false); }
   #key(kind, s, requireFocus = true) {
     const r = this.wasm.simcore_web_key(kind, this.#put(s));
-    if (r < 0 && requireFocus) throw new Error("no focused text field (click a text field first)");
+    if (r === -2 && requireFocus) throw new Error(`this app does not take the key ${JSON.stringify(s)}`);
+    if (r === -1 && requireFocus) throw new Error("no focused text field (click a text field first)");
     return r === 1;
   }
   get linkFocused() { return this.wasm.simcore_web_link_focused() === 1; }
@@ -304,7 +324,7 @@ export class OneSim {
     if (mode !== "dark" && mode !== "light") throw new Error("appearance must be 'dark' or 'light'");
     return this.wasm.simcore_web_set_dark(mode === "dark" ? 1 : 0) === 0;
   }
-  /** SwiftUI scene phase: "active", "inactive" or "background" (steps through inactive, as iOS does). */
+  /** Scene phase: "active", "inactive" or "background" (steps through inactive, as iOS does; leaving active cancels touches). */
   setScenePhase(phase) {
     const i = SCENE_PHASES.indexOf(phase);
     if (i < 0) throw new Error("scene phase must be 'active', 'inactive' or 'background'");

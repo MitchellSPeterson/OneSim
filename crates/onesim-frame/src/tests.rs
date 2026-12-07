@@ -7,32 +7,32 @@ use super::*;
 use onesim_render::{DragPhase, Glyph, DEFAULT_ANDROID_DEVICE, DEFAULT_DEVICE};
 use std::cell::RefCell;
 
-fn fonts() -> Fonts {
+pub(crate) fn fonts() -> Fonts {
     Fonts::with_fallback(true)
 }
 
-fn env() -> Environment {
+pub(crate) fn env() -> Environment {
     Environment::for_device(*device(DEFAULT_DEVICE).unwrap())
 }
 
-fn swiftui() -> FrameLoop {
+pub(crate) fn swiftui() -> FrameLoop {
     FrameLoop::new(Framework::SwiftUi, env())
 }
 
-fn tree(version: u64, root: &str) -> Input {
+pub(crate) fn tree(version: u64, root: &str) -> Input {
     let message = serde_json::from_str(&format!(r#"{{"type":"tree","version":{version},"root":{root}}}"#)).expect("tree JSON");
     Input::Guest { message }
 }
 
-const TEXT: &str = r#"{"kind":"text","id":"t","text":"Hello"}"#;
+pub(crate) const TEXT: &str = r#"{"kind":"text","id":"t","text":"Hello"}"#;
 
-fn env_change(f: impl FnOnce(&mut EnvChange)) -> Input {
+pub(crate) fn env_change(f: impl FnOnce(&mut EnvChange)) -> Input {
     let mut change = EnvChange::default();
     f(&mut change);
     Input::Env { change }
 }
 
-fn node<'a>(scene: &'a Scene, id: &str) -> &'a onesim_render::Node {
+pub(crate) fn node<'a>(scene: &'a Scene, id: &str) -> &'a onesim_render::Node {
     scene.nodes.iter().find(|n| n.id == id).unwrap_or_else(|| panic!("no node {id}"))
 }
 
@@ -147,7 +147,7 @@ fn a_swiftui_refresh_spinner_turns_with_the_clock() {
     assert!(!fl.view().animating);
 }
 
-const RN_TREE: &str = r#"{"kind":"rn","id":"1","component":"RootView","props":{},"children":[
+pub(crate) const RN_TREE: &str = r#"{"kind":"rn","id":"1","component":"RootView","props":{},"children":[
     {"kind":"rn","id":"2","component":"RCTView","props":{"flex":1,"paddingTop":100},"children":[
       {"kind":"rn","id":"3","component":"RCTView","props":{"height":60,"backgroundColor":4278222079},"children":[]}]}]}"#;
 
@@ -174,11 +174,11 @@ fn react_native_layout_frames_come_from_the_laid_out_scene_and_restart_with_the_
 }
 
 #[test]
-fn react_native_always_runs_the_live_pass_and_ignores_text_focus_rules() {
+fn react_native_drops_the_focus_of_a_field_that_left_the_tree() {
     let mut fl = FrameLoop::new(Framework::ReactNative, env());
-    fl.parts().inter.focus = Some("gone".into());
+    fl.parts().inter.focus = Some("77".into());
     fl.handle(tree(1, RN_TREE), &mut fonts()).unwrap();
-    assert_eq!(fl.view().focus, Some("gone"), "React Native moves focus with its own requests");
+    assert_eq!(fl.view().focus, None, "React Native's own rule, applied by the loop on every tree (not the SwiftUI focus rules)");
 }
 
 fn compose_field(present: bool) -> String {
@@ -369,7 +369,7 @@ fn inputs_and_steps_round_trip_as_json() {
 }
 
 /// A browser-like Driver: the loop in a `RefCell`, and a Guest that answers inside `deliver`.
-struct Cell(RefCell<(FrameLoop, Fonts)>);
+pub(crate) struct Cell(pub(crate) RefCell<(FrameLoop, Fonts)>);
 
 impl LoopCell for Cell {
     fn with_loop<R>(&self, f: impl FnOnce(&mut FrameLoop, &mut Fonts) -> R) -> R {
@@ -430,15 +430,15 @@ fn pump_passes_a_refusal_through() {
 
 // ---- Ticks and the session clock ----
 
-fn tick(dt_ms: f64) -> Input {
+pub(crate) fn tick(dt_ms: f64) -> Input {
     Input::Tick { dt_ms }
 }
 
-fn schedule(after_ms: Option<f64>) -> Input {
+pub(crate) fn schedule(after_ms: Option<f64>) -> Input {
     Input::Guest { message: GuestMessage::Schedule { after_ms } }
 }
 
-fn ticks_sent(step: &Step) -> Vec<f64> {
+pub(crate) fn ticks_sent(step: &Step) -> Vec<f64> {
     step.send.iter().filter_map(|m| if let HostMessage::Tick { time } = m { Some(*time) } else { None }).collect()
 }
 
@@ -587,7 +587,7 @@ fn sync_clock_brings_only_a_lagging_swiftui_guest_up_to_time() {
     }
 }
 
-const SCROLLER: &str = r#"{"kind":"scroll","id":"scroll","child":{"kind":"rectangle","id":"rect","modifiers":[{"frame":{"height":3000}}]}}"#;
+pub(crate) const SCROLLER: &str = r#"{"kind":"scroll","id":"scroll","child":{"kind":"rectangle","id":"rect","modifiers":[{"frame":{"height":3000}}]}}"#;
 
 /// A quick upward swipe on `id`, as a Driver would feed it, leaving the scroller to coast.
 fn fling(fl: &mut FrameLoop, f: &mut Fonts, id: &str) {
@@ -661,7 +661,7 @@ fn scroll_momentum_keeps_the_driver_ticking_until_it_settles() {
     assert_eq!(fl.parts().inter.scroll["scroll"], resting);
 }
 
-const GESTURE: &str = r#"{"kind":"shape","id":"sq","shape":"rectangle","modifiers":[{"frame":{"width":100,"height":100}},{"gesture":{"key":"g","pans":true}}]}"#;
+pub(crate) const GESTURE: &str = r#"{"kind":"shape","id":"sq","shape":"rectangle","modifiers":[{"frame":{"width":100,"height":100}},{"gesture":{"key":"g","pans":true}}]}"#;
 
 fn touch_down(fl: &mut FrameLoop, f: &mut Fonts, id: &str) {
     let b = node(fl.view().scene.unwrap(), id).bounds;
@@ -672,7 +672,7 @@ fn touch_down(fl: &mut FrameLoop, f: &mut Fonts, id: &str) {
     fl.refresh(f);
 }
 
-fn gestures_sent(step: &Step) -> Vec<onesim_protocol::TouchPhase> {
+pub(crate) fn gestures_sent(step: &Step) -> Vec<onesim_protocol::TouchPhase> {
     step.send.iter().filter_map(|m| if let HostMessage::Gesture(t) = m { Some(t.phase) } else { None }).collect()
 }
 
@@ -712,7 +712,7 @@ fn a_held_finger_is_reported_after_the_guests_tick_is_answered() {
     assert_eq!(step.awaiting, Some(Awaiting::ActionReply));
 }
 
-fn rn_list() -> String {
+pub(crate) fn rn_list() -> String {
     let rows = (10..40).map(|i| format!(r#"{{"kind":"rn","id":"{i}","component":"RCTView","props":{{"height":44}},"children":[]}}"#)).collect::<Vec<_>>().join(",");
     format!(
         r#"{{"kind":"rn","id":"1","component":"RootView","props":{{}},"children":[

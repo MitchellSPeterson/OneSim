@@ -134,17 +134,22 @@ version, and an incompatible pair triggers CPU fallback.
   `simcore_web_init(w, h, scale, dark)`, which runs the Swift entry (`__main_argc_argv`: registers the app and
   *returns*; works for `_onesimRun(Root())` mains and `@main App`) and then pushes the environment, which
   makes Swift evaluate and submit the first tree. The instance stays alive; the browser is the event loop.
-- **Interaction.** `onesim_render::Interaction` is the one state machine (scroll offsets, focus, shift,
-  press target) shared with the native host. It maps a pointer/keyboard event + the scene to an `Effect`
-  (`None | Action{id,version} | TextInput{field,version,text} | Redraw`). The host sends actions and text over
-  the guest wire; `onesim-web` calls the Swift action/text callbacks directly and redraws. Label lookup
-  (`resolve_label`, the CLI's `--click LABEL`) lives next to it.
+- **Interaction.** Input goes through the Frame Loop (`onesim-frame`), as on the native host: each pointer event,
+  drag batch, key, hidden keyboard and scene phase is one operation with one report, and the loop turns
+  `onesim_render::Interaction` effects into guest messages. `onesim-web` delivers them: the Swift action, text and
+  gesture callbacks and its layout line (`tick`, `scene_phase`, `swift_input`), the Kotlin guest's imports, or React
+  Native's outbox. A linked guest answers inside the callback, so nothing is waited for. Label lookup
+  (`resolve_label`, the CLI's `--click LABEL`) lives next to the interaction.
 - **JS exports** (small, scratch-buffer based for strings): `simcore_web_pointer(kind,x,y)` (0 down, 1 up,
-  2 click; points), `simcore_web_scroll(x,y,dx,dy)`, `simcore_web_drag(phase,x,y,t_ms)` (0 begin at the
-  touch-down point, 1 move, 2 end), `simcore_web_tick(dt_ms)` (the Frame Loop's tick: a due guest tick, animations, momentum/bounce and a held finger, in
+  2 click, 3 double click, 4 long press, 5 hover, 6 cancel; points; 1 if anything changed, 0 if not, -1 if refused),
+  `simcore_web_scroll(x,y,dx,dy)`, `simcore_web_drag(phase,x,y,t_ms)` (0 begin at the touch-down point, 1 move,
+  2 end, 4 cancel), `simcore_web_drag_batch(n)` (a frame's `n` samples as little-endian f64 `[phase,x,y,t_ms]` in the
+  scratch buffer: the guest hears each one, the scene is laid out once), `simcore_web_hide_keyboard()`,
+  `simcore_web_tick(dt_ms)` (the Frame Loop's tick: a due guest tick, animations, momentum/bounce and a held finger, in
   the native host's order; 1 while anything moves or the frame changed; a negative or non-finite `dt_ms` is refused),
-  `simcore_web_key(kind,len)` (text / `backspace` / `enter`
-  from the scratch buffer; only while a field is focused), `set_viewport`, `set_dark`, `set_ios` (0 = 26.5, 1 = 27.2),
+  `simcore_web_key(kind,len)` (0 text as given, 1 a key name, 2 text a person typed; 1 applied, 0 ignored, -1 no
+  focused field, -2 a key this framework does not take), `simcore_web_set_scene_phase(phase)` (every framework),
+  `set_viewport`, `set_dark`, `set_ios` (0 = 26.5, 1 = 27.2),
   `set_dynamic_type` (index into the 12 Dynamic Type sizes), `set_scale`, `focused`,
   `inspect`, `find`, `take_diagnostics` (layout notes and missing symbols since the last call, each once, as a JSON
   array of strings), and `fb_ptr/len/width/height`. The browser page and Node harness share the `web/onesim.js` driver.

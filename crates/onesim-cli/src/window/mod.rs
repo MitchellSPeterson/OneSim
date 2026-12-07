@@ -467,8 +467,9 @@ impl App {
         self.key_event(ev);
     }
 
+    /// A key from the person at the window: typed as on the software keyboard (capitals at sentence starts).
     fn key_event(&mut self, ev: KeyboardEvent) {
-        match self.timed(|h, id| h.keyboard(id, ev)) {
+        match self.timed(|h, id| h.keyboard_from(id, ev, onesim_protocol::Source::Human)) {
             Ok(()) => {
                 self.sched.invalidate(Reason::Input);
             }

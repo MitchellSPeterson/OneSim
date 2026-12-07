@@ -1,54 +1,7 @@
-use crate::state::{dispatch, feed, set_err, update_scene, with, Rn};
+use crate::state::{feed, set_err, with, Rn};
 use onesim_frame::{Environment, FrameLoop, Framework, Input};
-use onesim_protocol::{Appearance, GuestMessage, PointerEvent, Viewport};
-use onesim_render::rn_input::{Out, RnCtx, RnInput};
-use onesim_render::{device, look, Effect, Interaction, DEFAULT_DEVICE};
-
-/// React Native mode: deliver `out` (messages to the outbox, native-control effects through `dispatch`) and update the scene.
-pub(crate) fn deliver(out: Vec<Out>) -> i32 {
-    let any = !out.is_empty();
-    for o in out {
-        match o {
-            Out::Send(m, _) => with(|s| s.rn.as_mut().map_or((), |rn| rn.outbox.push(m))),
-            Out::Effect(e) => drop(dispatch(e)),
-        }
-    }
-    with(update_scene); // scroll offsets, focus and the keyboard are host state
-    i32::from(any)
-}
-
-/// React Native mode: deliver coalesced drag output without rebuilding the scene on Redraw.
-pub(crate) fn deliver_coalesced(out: Vec<Out>) -> i32 {
-    let any = !out.is_empty();
-    for o in out {
-        match o {
-            Out::Send(m, _) => with(|s| s.rn.as_mut().map_or((), |rn| rn.outbox.push(m))),
-            Out::Effect(Effect::None | Effect::Redraw) => {}
-            Out::Effect(e) => drop(dispatch(e)),
-        }
-    }
-    i32::from(any)
-}
-
-/// Run `f` against the React Native input state, the interaction and the current scene and tree.
-/// `None` outside React Native mode or before the first tree.
-pub(crate) fn with_rn<R>(f: impl FnOnce(&mut RnInput, &mut Interaction, &RnCtx) -> R) -> Option<R> {
-    with(|s| {
-        s.rn.as_ref()?;
-        let p = s.frame.parts();
-        let (scene, tree) = (p.scene?, p.tree?);
-        let cx = RnCtx { scene, root: &tree.root, keyboard: look::keyboard_height(&p.env.device, p.env.ios) };
-        Some(f(p.rn, p.inter, &cx))
-    })
-}
-
-pub(crate) fn rn_pointer(ev: PointerEvent) -> Option<i32> {
-    if with(|s| s.rn.is_none()) {
-        return None;
-    }
-    let out = with_rn(|rn, inter, cx| rn.pointer(inter, cx, ev).2)?;
-    Some(deliver(out))
-}
+use onesim_protocol::{Appearance, GuestMessage, Viewport};
+use onesim_render::{device, DEFAULT_DEVICE};
 
 /// Switch to React Native mode and set the screen: `width` x `height` points, `scale`, `dark`, `android` (1 = the
 /// default Android device unless `simcore_web_set_device` chose one). Nothing draws until the guest's first tree
@@ -84,27 +37,6 @@ pub extern "C" fn simcore_web_rn_receive(len: usize) -> i32 {
     };
     match msg {
         Err(e) => fail(format!("bad guest message: {e}")),
-        Ok(message @ GuestMessage::Tree { .. }) => {
-            if let Err(e) = feed(Input::Guest { message }) {
-                return fail(e.to_string());
-            }
-            with(|s| s.tree_json.clear());
-            rn_requests(vec![]); // drop the focus of a field that is gone
-            1
-        }
-        Ok(
-            m @ (GuestMessage::FocusRequest { .. }
-            | GuestMessage::ScrollTo { .. }
-            | GuestMessage::JsResponder { .. }
-            | GuestMessage::TouchAnswer { .. }),
-        ) => rn_requests(vec![m]),
-        // A new guest instance (first start or reload): it knows no frames yet and has no touch in progress.
-        Ok(message @ GuestMessage::Hello { .. }) => {
-            if let Err(e) = feed(Input::Guest { message }) {
-                set_err(e.to_string());
-            }
-            0
-        }
         // Image hashes and text rendering for the guest (protocol section H): answered at once through the outbox.
         Ok(GuestMessage::Request { id, method, params }) => with(|s| {
             let (result, error) = match onesim_render::guest_request::handle(s.fonts(), &method, &params) {
@@ -116,24 +48,24 @@ pub extern "C" fn simcore_web_rn_receive(len: usize) -> i32 {
             }
             0
         }),
-        Ok(_) => 0,
-    }
-}
-
-fn rn_requests(requests: Vec<GuestMessage>) -> i32 {
-    match with_rn(|rn, inter, cx| rn.apply_requests(inter, cx, requests)) {
-        Some((true, out)) => {
-            deliver(out);
-            1
-        }
-        Some((false, out)) => {
-            if out.is_empty() {
-                0
-            } else {
-                deliver(out)
+        // Trees, focus and scroll requests, JS responders, touch answers and a new guest instance (first start or
+        // reload: it knows no frames yet and has no touch in progress) are the Frame Loop's.
+        Ok(message) => {
+            let tree = matches!(message, GuestMessage::Tree { .. });
+            match feed(Input::Guest { message }) {
+                Ok(changed) => {
+                    if tree {
+                        with(|s| s.tree_json.clear());
+                    }
+                    i32::from(changed || tree)
+                }
+                Err(e) if tree => fail(e.to_string()),
+                Err(e) => {
+                    set_err(e.to_string());
+                    0
+                }
             }
         }
-        None => 0,
     }
 }
 

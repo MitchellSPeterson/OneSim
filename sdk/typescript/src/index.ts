@@ -2,6 +2,8 @@
 
 // ---------- types ----------
 export type Framework = "expo" | "react-native" | "swiftui";
+/** Who typed: a person on the software keyboard, or a script (the default). */
+export type InputSource = "human" | "scripted";
 export type Appearance = "light" | "dark";
 export type ScenePhase = "active" | "inactive" | "background";
 export type Status = "created" | "starting" | "running" | "paused" | "stopping" | "stopped" | "failed" | "crashed";
@@ -424,7 +426,11 @@ export class Session {
   /** Resolves with the hit element id (or null). */
   async tap(t: Target): Promise<string | null> { return (await this.call("input.tap", t)).hit; }
   async press(t: Target, durationMs?: number): Promise<string | null> { return (await this.call("input.press", { ...t, durationMs })).hit; }
-  async type(text: string): Promise<void> { await this.call("input.type", { text }); }
+  /**
+   * Type into the focused field. `source: "scripted"` (default) inserts the text exactly as given; `"human"` types as a
+   * person on the software keyboard (a letter typed while shift is on, at the start of a sentence, comes out a capital).
+   */
+  async type(text: string, o: { source?: InputSource } = {}): Promise<void> { await this.call("input.type", { text, ...o }); }
   async key(key: "enter" | "backspace"): Promise<void> { await this.call("input.key", { key }); }
   /** Positive dy reveals later content. */
   async scroll(t: Target, d: { dx?: number; dy?: number }): Promise<void> { await this.call("input.scroll", { ...t, dx: d.dx ?? 0, dy: d.dy ?? 0 }); }

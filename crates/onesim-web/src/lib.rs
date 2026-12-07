@@ -170,6 +170,11 @@ mod tests {
         assert_eq!(simcore_web_scroll(200.0, 400.0, 0.0, 50.0), 0, "nothing scrollable");
         buf("hi");
         assert_eq!(simcore_web_key(0, 2), -1, "no focus");
+        assert_eq!(simcore_web_key(2, 2), -1, "no focus for a person either");
+        assert_eq!(simcore_web_key(9, 2), -2, "unknown kind");
+        buf("tab");
+        assert_eq!(simcore_web_key(1, 3), -2, "a Compose key on SwiftUI");
+        assert_eq!(simcore_web_hide_keyboard(), 0, "no keyboard to hide");
     }
 
     #[test]
@@ -343,25 +348,6 @@ mod tests {
     }
 
     #[test]
-    fn leaving_the_foreground_cancels_a_held_touch() {
-        thread_local! { static PHASES: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) }; }
-        unsafe extern "C" fn on_gesture(_: *mut c_void, phase: i32, _: f64, _: *const f64, _: usize, _: *const *const c_char, _: *const f64, _: usize) {
-            PHASES.with(|p| p.borrow_mut().push(phase));
-        }
-        let _ = simcore_web_init(200.0, 300.0, 1.0, 0);
-        simcore_runtime_set_gesture_callback(Some(on_gesture));
-        let tree = r#"{"kind":"rectangle","id":"r","modifiers":[{"frame":{"width":200.0,"height":300.0}},{"gesture":{"key":"r#g0","pans":false}}]}"#;
-        assert_eq!(unsafe { simcore_submit_tree(tree.as_ptr(), tree.len(), 1) }, 0);
-        simcore_web_drag(0, 100.0, 150.0, 0.0);
-        assert_eq!(PHASES.with(|p| p.borrow().clone()), vec![0], "the finger went down on the gesture view");
-        assert_eq!(simcore_web_set_scene_phase(2), 0);
-        assert_eq!(PHASES.with(|p| p.borrow().clone()), vec![0, 3], "the touch is cancelled");
-        assert_eq!(simcore_web_set_scene_phase(0), 0);
-        simcore_web_drag(2, 100.0, 150.0, 50.0);
-        assert_eq!(PHASES.with(|p| p.borrow().clone()), vec![0, 3], "no touch left to end");
-    }
-
-    #[test]
     fn a_linked_guest_answers_its_tick_from_inside_the_callback() {
         thread_local! { static TICKS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) }; }
         fn line(json: &str) {
@@ -409,26 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn a_finger_held_on_a_gesture_view_is_reported_on_ticks() {
-        thread_local! { static PHASES: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) }; }
-        unsafe extern "C" fn on_gesture(_: *mut c_void, phase: i32, _: f64, _: *const f64, _: usize, _: *const *const c_char, _: *const f64, _: usize) {
-            PHASES.with(|p| p.borrow_mut().push(phase));
-        }
-        let _ = simcore_web_init(200.0, 300.0, 1.0, 0);
-        simcore_runtime_set_gesture_callback(Some(on_gesture));
-        let tree = r#"{"kind":"rectangle","id":"r","modifiers":[{"frame":{"width":200.0,"height":300.0}},{"gesture":{"key":"r#g0","pans":false}}]}"#;
-        assert_eq!(unsafe { simcore_submit_tree(tree.as_ptr(), tree.len(), 1) }, 0);
-        simcore_web_drag(0, 100.0, 150.0, 0.0);
-        assert_eq!(simcore_web_tick(16.0), 1, "a held finger keeps the page ticking");
-        assert_eq!(PHASES.with(|p| p.borrow().clone()), vec![0]);
-        assert_eq!(simcore_web_tick(100.0), 1);
-        assert_eq!(PHASES.with(|p| p.borrow().clone()), vec![0, 1], "reported again while it rests");
-        simcore_web_drag(2, 100.0, 150.0, 200.0);
-        assert_eq!(simcore_web_tick(16.0), 0);
-        simcore_runtime_set_gesture_callback(None);
-    }
-
-    #[test]
     fn web_tick_redraws_final_settling_frame() {
         let _ = simcore_web_init(200.0, 200.0, 1.0, 0);
         let t1 = r#"{"kind":"rectangle","id":"r","modifiers":[{"frame":{"width":40.0,"height":40.0}}]}"#;
@@ -463,79 +429,59 @@ mod tests {
         assert!(len > 0);
         let text = std::str::from_utf8(unsafe { std::slice::from_raw_parts(ptr, len) }).unwrap();
         assert!(text.contains("\"scroll\""));
+    }
 
-        // Coalesced drag moves (phase 3) update drag state without rebuilding the scene.
-        assert_eq!(simcore_web_drag(0, 100.0, 200.0, 0.0), 0);
-        let v_before = simcore_web_frame_version();
-        assert_eq!(simcore_web_drag(3, 100.0, 170.0, 4.0), 1);
-        assert_eq!(simcore_web_drag(3, 100.0, 140.0, 8.0), 1);
-        assert_eq!(simcore_web_frame_version(), v_before, "coalesced move skips scene rebuild");
-        assert_eq!(simcore_web_drag(1, 100.0, 120.0, 12.0), 1);
-        assert_ne!(simcore_web_frame_version(), v_before, "final move rebuilds scene");
+    /// Writes drag samples `[phase, x, y, t]` into the scratch buffer as `simcore_web_drag_batch` reads them.
+    fn put_samples(samples: &[[f64; 4]]) -> usize {
+        let bytes: Vec<u8> = samples.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        unsafe { std::slice::from_raw_parts_mut(simcore_web_buf(bytes.len()), bytes.len()) }.copy_from_slice(&bytes);
+        samples.len()
     }
 
     #[test]
-    fn coalesced_gesture_move_preserves_recognition_and_defers_scene() {
+    fn a_drag_batch_reaches_the_guest_sample_by_sample_and_is_drawn_once() {
         thread_local! {
-            static EVENTS: RefCell<Vec<(i32, f64, f64)>> = const { RefCell::new(Vec::new()) };
+            static EVENTS: RefCell<Vec<(i32, f64)>> = const { RefCell::new(Vec::new()) };
             static NEXT_VER: RefCell<u64> = const { RefCell::new(2) };
         }
-        unsafe extern "C" fn on_gesture(
-            _: *mut c_void,
-            phase: i32,
-            _: f64,
-            pts: *const f64,
-            n_pts: usize,
-            _: *const *const c_char,
-            _: *const f64,
-            _: usize,
-        ) {
-            let (x, y) = if n_pts > 0 {
-                unsafe { (*pts, *pts.add(1)) }
-            } else {
-                (0.0, 0.0)
-            };
-            EVENTS.with(|e| e.borrow_mut().push((phase, x, y)));
-            // Simulate a Swift guest submitting an updated tree on every touch event.
+        const TREE: &str = r#"{"kind":"rectangle","id":"r","modifiers":[{"frame":{"width":200.0,"height":300.0}},{"gesture":{"key":"r#g0","pans":true}}]}"#;
+        unsafe extern "C" fn on_gesture(_: *mut c_void, phase: i32, _: f64, pts: *const f64, n: usize, _: *const *const c_char, _: *const f64, _: usize) {
+            let x = if n > 0 { unsafe { *pts } } else { 0.0 };
+            EVENTS.with(|e| e.borrow_mut().push((phase, x)));
+            // A Swift guest re-renders on every touch.
             let v = NEXT_VER.with(|nv| {
                 let mut nv = nv.borrow_mut();
-                let cur = *nv;
                 *nv += 1;
-                cur
+                *nv - 1
             });
-            let tree = r#"{"kind":"rectangle","id":"r","modifiers":[{"frame":{"width":200.0,"height":300.0}},{"gesture":{"key":"r#g0","pans":true}}]}"#;
-            assert_eq!(unsafe { simcore_submit_tree(tree.as_ptr(), tree.len(), v) }, 0);
+            assert_eq!(unsafe { simcore_submit_tree(TREE.as_ptr(), TREE.len(), v) }, 0);
         }
-
         let _ = simcore_web_init(200.0, 300.0, 1.0, 0);
         simcore_runtime_set_gesture_callback(Some(on_gesture));
-        let tree = r#"{"kind":"rectangle","id":"r","modifiers":[{"frame":{"width":200.0,"height":300.0}},{"gesture":{"key":"r#g0","pans":true}}]}"#;
-        assert_eq!(unsafe { simcore_submit_tree(tree.as_ptr(), tree.len(), 1) }, 0);
-        EVENTS.with(|e| e.borrow_mut().clear());
-        NEXT_VER.with(|nv| *nv.borrow_mut() = 2);
-
-        assert_eq!(simcore_web_drag(0, 100.0, 150.0, 0.0), 1);
-        let v_after_begin = simcore_web_frame_version();
-        // Excursion 20pt past start then back to 5pt within one frame: guest must see every sample
-        // so recognizers activate drag / fail tap, while scene layout is deferred until final move.
-        assert_eq!(simcore_web_drag(3, 120.0, 150.0, 4.0), 1);
-        assert_eq!(simcore_web_drag(3, 105.0, 150.0, 8.0), 1);
-        assert_eq!(
-            simcore_web_frame_version(),
-            v_after_begin,
-            "coalesced gesture moves defer scene/layout rebuild until final move"
-        );
-        assert_eq!(
-            EVENTS.with(|e| e.borrow().clone()),
-            vec![(0, 100.0, 150.0), (1, 120.0, 150.0), (1, 105.0, 150.0)],
-            "every coalesced sample must still reach the guest recognizers"
-        );
-        assert_eq!(simcore_web_drag(1, 105.0, 150.0, 12.0), 1);
-        assert_ne!(
-            simcore_web_frame_version(),
-            v_after_begin,
-            "final move flushes the deferred scene rebuild"
-        );
+        assert_eq!(unsafe { simcore_submit_tree(TREE.as_ptr(), TREE.len(), 1) }, 0);
+        let (version, layouts) = (simcore_web_frame_version(), with(|s| s.frame.view().layouts));
+        // 20 pt past the start and back within one frame: recognizers see every crossing.
+        let n = put_samples(&[[0.0, 100.0, 150.0, 0.0], [1.0, 120.0, 150.0, 4.0], [3.0, 105.0, 150.0, 8.0]]);
+        assert_eq!(simcore_web_drag_batch(n), 1);
+        assert_eq!(EVENTS.with(|e| e.borrow().clone()), [(0, 100.0), (1, 120.0), (1, 105.0)]);
+        assert_eq!(NEXT_VER.with(|v| *v.borrow()), 5, "the guest answered each sample");
+        assert_eq!(with(|s| s.frame.view().tree.unwrap().version), 4, "the newest tree is shown");
+        assert_eq!(with(|s| s.frame.view().layouts), layouts + 1, "laid out once for the batch");
+        assert_eq!(simcore_web_frame_version(), version + 1, "drawn once");
+        // Nothing, a short buffer and an unknown phase.
+        assert_eq!(simcore_web_drag_batch(0), 0);
+        put_samples(&[[1.0, 100.0, 150.0, 9.0]]);
+        assert_eq!(simcore_web_drag_batch(2), -1, "two samples need 64 bytes");
+        assert_eq!(simcore_web_drag_batch(usize::MAX), -1);
+        put_samples(&[[7.0, 100.0, 150.0, 9.0]]);
+        assert_eq!(simcore_web_drag_batch(1), -1);
+        assert_eq!(simcore_web_drag(5, 100.0, 150.0, 9.0), -1);
+        assert_eq!(EVENTS.with(|e| e.borrow().len()), 3, "refused samples reach nobody");
+        // A refused batch changed nothing: the finger lifts where it is.
         assert_eq!(simcore_web_drag(2, 105.0, 150.0, 16.0), 1);
+        assert_eq!(EVENTS.with(|e| e.borrow().last().copied()), Some((2, 105.0)));
+        put_samples(&[[0.0, f64::NAN, 150.0, 0.0]]);
+        assert_eq!(simcore_web_drag_batch(1), -1, "not a number");
+        simcore_runtime_set_gesture_callback(None);
     }
 }

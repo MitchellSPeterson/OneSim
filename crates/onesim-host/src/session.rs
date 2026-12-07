@@ -2,13 +2,10 @@
 
 use crate::events::EventLog;
 use crate::process::{build_app, is_prebuilt, onesim_home, signal, SIGCONT, SIGSTOP};
-use onesim_frame::{Awaiting, Diagnostic, Dirty, EnvChange, Environment, FrameLoop, Framework, Input, Step};
-use onesim_protocol::{
-    ApiError, Appearance, CreateSessionParams, ErrorCode, GeoBox, GuestMessage, HostMessage, ScenePhase, SessionError, ViewNode,
-};
-use onesim_render::rn_input::{focus_change, Out, Wait};
+use onesim_frame::{Awaiting, Diagnostic, Dirty, EnvChange, Environment, FrameLoop, Framework, Input, OpReport, Refused, Step};
+use onesim_protocol::{ApiError, Appearance, CreateSessionParams, ErrorCode, GeoBox, GuestMessage, HostMessage, SessionError};
 pub use onesim_render::{device, Device, DEFAULT_DEVICE, DEVICES};
-use onesim_render::{Effect, Fonts};
+use onesim_render::Fonts;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -27,8 +24,9 @@ const MAX_LOG_LINES: usize = 500;
 /// and the guest keeps committing) the oldest are dropped, so an idle session's memory stays bounded.
 const MAX_PENDING_TREES: usize = 64;
 
-/// Guest messages waiting for the Frame Loop, in arrival order: trees and `schedule`s. A tree arriving after a tick and
-/// before the Guest's `schedule` must reach the loop before the `schedule` that answers the tick.
+/// Guest messages waiting for the Frame Loop, in arrival order: trees, `schedule`s, `swift_input_answer`s and React
+/// Native requests. A tree arriving after a tick and before the Guest's `schedule` must reach the loop before the
+/// `schedule` that answers the tick; a `focus_request` must meet the tree it was sent after.
 #[derive(Default)]
 struct Inbox(VecDeque<GuestMessage>);
 
@@ -96,7 +94,7 @@ struct Inner {
     exited: bool,
     /// When the last tree or guest request arrived (settling).
     last_event: Option<Instant>,
-    /// React Native `focus_request` / `scroll_to` messages not yet applied by the host.
+    /// SwiftUI `scroll_to_id` messages not yet applied by the host.
     requests: Vec<GuestMessage>,
     /// React Native: the guest (re)started (`hello`); the next layout pass resends every frame.
     restarted: bool,
@@ -109,7 +107,8 @@ struct Inner {
     stopped_emitted: bool,
     /// Bumped on every `schedule` message: a wait for the answer to a `tick` ends on it.
     schedule_gen: u64,
-    swift_input_answer: Option<(u64, bool)>,
+    /// Bumped on every `swift_input_answer` and `touch_answer`: a wait for either ends on it.
+    answer_gen: u64,
 }
 
 impl Default for Inner {
@@ -131,7 +130,7 @@ impl Default for Inner {
             stopping: false,
             stopped_emitted: false,
             schedule_gen: 0,
-            swift_input_answer: None,
+            answer_gen: 0,
         }
     }
 }
@@ -194,8 +193,6 @@ impl Shared {
 pub struct Session {
     pub id: String,
     pub params: CreateSessionParams,
-    /// SwiftUI scene phase (`Host::set_scene_phase`); `active` from launch.
-    pub scene_phase: ScenePhase,
     /// Tree, environment, interaction, animation and the scene caches (`onesim-frame`).
     pub frame: FrameLoop,
     /// SwiftUI: last `scroll_position` target sent per scroll-node id.
@@ -209,7 +206,8 @@ pub struct Session {
     pub settle: bool,
     /// When the host last wrote to the guest: its reaction (new trees) is due within the quiet window.
     last_sent: Instant,
-    swift_input_sequence: u64,
+    /// React Native requests handed to the Frame Loop since `take_rn_requests` (settling goes on while they come).
+    rn_requests: u64,
     child: Option<Child>,
     /// Shared with the stdout reader, which answers the guest's `request`s.
     stdin: Arc<Mutex<Option<ChildStdin>>>,
@@ -239,6 +237,16 @@ fn err(code: ErrorCode, msg: impl Into<String>) -> ApiError {
     ApiError::new(code, msg)
 }
 
+/// A refused Frame Loop input as the API reports it.
+pub(crate) fn refused(e: Refused) -> ApiError {
+    let code = match &e {
+        Refused::StaleTree { .. } | Refused::Invalid { .. } => ErrorCode::BadRequest,
+        Refused::Unsupported { .. } => ErrorCode::Unsupported,
+        Refused::NoTree => ErrorCode::InvalidState,
+    };
+    err(code, e.to_string())
+}
+
 impl Session {
     pub fn new(id: String, p: CreateSessionParams, log: Arc<EventLog>, fonts: Arc<Mutex<Option<onesim_render::Fonts>>>) -> Self {
         let dev = *device(p.device.as_deref().unwrap_or(DEFAULT_DEVICE)).expect("device validated by create_session");
@@ -253,14 +261,13 @@ impl Session {
         let framework = Framework::from_name(&p.framework).expect("framework validated by create_session");
         Self {
             id,
-            scene_phase: ScenePhase::Active,
             frame: FrameLoop::new(framework, env),
             sent_positions: BTreeMap::new(),
             sent_geometry: BTreeMap::new(),
             sent_text_layouts: Vec::new(),
             settle: true,
             last_sent: Instant::now(),
-            swift_input_sequence: 0,
+            rn_requests: 0,
             params: p,
             child: None,
             stdin: Arc::new(Mutex::new(None)),
@@ -280,17 +287,20 @@ impl Session {
         self.frame.handle(input, g.get_or_insert_with(Fonts::new))
     }
 
-    /// Hand what the guest sent since the last call (trees, `schedule`s) to the Frame Loop in arrival order, and deliver
-    /// what that released.
+    /// Hand what the guest sent since the last call (trees, `schedule`s, answers, React Native requests) to the Frame
+    /// Loop in arrival order, and deliver what that released.
     pub fn drain(&mut self) -> Result<(), ApiError> {
         let step = self.feed_inbox();
-        self.deliver(step)
+        self.deliver(step).map(drop)
     }
 
     fn feed_inbox(&mut self) -> Step {
         let inbox = self.shared.lock().inbox.take();
         let mut step = Step::default();
         for message in inbox {
+            if matches!(message, GuestMessage::FocusRequest { .. } | GuestMessage::ScrollTo { .. } | GuestMessage::JsResponder { .. } | GuestMessage::TouchAnswer { .. }) {
+                self.rn_requests += 1;
+            }
             match self.feed(Input::Guest { message }) {
                 Ok(s) => step.merge(s),
                 Err(e) => self.report_once("host", e.to_string()),
@@ -299,10 +309,16 @@ impl Session {
         step
     }
 
-    /// Feed `input` and deliver what it produced. A refusal is the caller's bad request.
-    pub fn apply(&mut self, input: Input) -> Result<(), ApiError> {
+    /// Whether React Native requests reached the Frame Loop since the last call.
+    pub fn take_rn_requests(&mut self) -> bool {
+        std::mem::take(&mut self.rn_requests) > 0
+    }
+
+    /// Feed `input` and deliver what it produced, waiting for the replies it asks for. Returns the reports of the input
+    /// operations that finished. A refusal is the caller's error.
+    pub fn apply(&mut self, input: Input) -> Result<Vec<OpReport>, ApiError> {
         self.drain()?;
-        let step = self.feed(input).map_err(|e| err(ErrorCode::BadRequest, e.to_string()))?;
+        let step = self.feed(input).map_err(refused)?;
         self.deliver(step)
     }
 
@@ -325,38 +341,78 @@ impl Session {
 
     /// Change the environment; a running guest hears about it and gets `ACTION_TIMEOUT` to re-render.
     pub fn set_env(&mut self, change: EnvChange) -> Result<(), ApiError> {
-        self.apply(Input::Env { change })
+        self.apply(Input::Env { change }).map(drop)
     }
 
     /// Send a Frame Loop step's messages and wait for each reply it asks for, giving up after `ACTION_TIMEOUT`: a tree
-    /// for most, the guest's `schedule` for a tick. A paused guest (stopped by a signal) gets its messages when it resumes
-    /// and is not waited for; a guest that is not there hears nothing (it reads the environment when it launches).
-    pub fn deliver(&mut self, mut step: Step) -> Result<(), ApiError> {
+    /// for most, the guest's `schedule` for a tick, its answer for a `swift_input` or a `touch_ask`, and for a quiet wait
+    /// a first tree, then until trees stop. A paused guest (stopped by a signal) gets its messages when it resumes and is
+    /// not waited for; a guest that is not there hears nothing (it reads the environment when it launches). Live viewers
+    /// (`settle` off) never wait for React Native. Returns the reports of the input operations that finished.
+    pub fn deliver(&mut self, mut step: Step) -> Result<Vec<OpReport>, ApiError> {
+        let mut done = Vec::new();
         loop {
             self.report(&step.diagnostics);
+            done.append(&mut step.done);
             let state = self.state();
-            let (generation, schedules) = {
+            let (generation, schedules, answers) = {
                 let g = self.shared.lock();
-                (g.generation, g.schedule_gen)
+                (g.generation, g.schedule_gen, g.answer_gen)
             };
             if matches!(state, State::Running | State::Paused) {
                 for m in &step.send {
                     self.send(m)?;
                 }
             }
-            let Some(awaiting) = step.awaiting else { return Ok(()) };
+            let Some(awaiting) = step.awaiting else { return Ok(done) };
+            let replies = self.frame.view().replies;
+            let live = !self.settle;
             if state == State::Running {
                 let g = self.shared.lock();
                 drop(match awaiting {
                     Awaiting::TickSchedule => self.shared.wait_while(g, ACTION_TIMEOUT, |i| i.schedule_gen == schedules),
+                    Awaiting::ActionReply if live && self.is_rn() => g,
                     Awaiting::EnvironmentReply | Awaiting::ActionReply => self.shared.wait_generation(g, generation, ACTION_TIMEOUT),
+                    Awaiting::TouchAnswer if live => g,
+                    Awaiting::InputAnswer | Awaiting::TouchAnswer => self.shared.wait_while(g, ACTION_TIMEOUT, |i| i.answer_gen == answers),
+                    Awaiting::Quiet if live => g,
+                    Awaiting::Quiet => {
+                        drop(g);
+                        self.wait_settled(generation);
+                        self.shared.lock()
+                    }
                 });
             }
             let mut next = self.feed_inbox();
-            if self.frame.view().awaiting.is_some() {
+            // Give up only on the reply waited for: an answer may have released a message that waits in turn.
+            if self.frame.view().replies == replies {
                 next.merge(self.feed(Input::NoReply).expect("NoReply is never refused"));
             }
+            next.awaiting = self.frame.view().awaiting;
             step = next;
+        }
+    }
+
+    /// A quiet wait: the guest's first tree after `generation` (up to `ACTION_TIMEOUT`), then more while they keep coming
+    /// (quiet for 200 ms, the tail capped at `SETTLE_TAIL`). React Native commits a press in several trees: the state
+    /// update, then Pressability's delayed `pressOut` (130 ms minimum press duration); a whole gesture animates.
+    fn wait_settled(&self, generation: u64) {
+        let g = self.shared.wait_generation(self.shared.lock(), generation, ACTION_TIMEOUT);
+        if g.generation == generation {
+            return;
+        }
+        let deadline = Instant::now() + SETTLE_TAIL;
+        let mut g = g;
+        loop {
+            let seen = g.generation;
+            let left = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(200));
+            if left.is_zero() || g.exited {
+                return;
+            }
+            g = self.shared.wait_generation(g, seen, left);
+            if g.generation == seen {
+                return;
+            }
         }
     }
 
@@ -402,10 +458,6 @@ impl Session {
         self.shared.lock().modules.clone()
     }
 
-    /// The tree the Frame Loop laid out last (call `refresh` first for the newest).
-    pub fn tree(&self) -> Option<(u64, Arc<ViewNode>)> {
-        self.frame.view().tree.map(|t| (t.version, t.root.clone()))
-    }
 
     /// Record a host-side error once per distinct `(origin, message)` atomically.
     pub fn report_once(&self, origin: &str, message: String) {
@@ -427,15 +479,6 @@ impl Session {
             State::Running => Ok(()),
             s => Err(err(ErrorCode::InvalidState, format!("session {} is {}", self.id, s.as_str()))),
         }
-    }
-
-    /// Touches and keys reach only an app in front: running and, for SwiftUI, in the `active` scene phase.
-    pub fn require_input(&self) -> Result<(), ApiError> {
-        self.require_running()?;
-        if self.scene_phase != ScenePhase::Active {
-            return Err(err(ErrorCode::InvalidState, format!("the app is {} and gets no input; set the scene phase to active first", self.scene_phase.as_str())));
-        }
-        Ok(())
     }
 
     fn fail(&mut self, e: ApiError) -> ApiError {
@@ -465,7 +508,6 @@ impl Session {
             }
             g.state = State::Starting;
         }
-        self.scene_phase = ScenePhase::Active;
         let cmd = if self.is_rn() && !self.params.prebuilt {
             // No build step: node runs the Expo/Metro bundle (frameworks/react-native/guest/host.js).
             let mut c = Command::new("node");
@@ -558,14 +600,24 @@ impl Session {
                         }
                         sh.log.render_updated(version);
                     }
-                    Ok(m @ (GuestMessage::FocusRequest { .. } | GuestMessage::ScrollTo { .. } | GuestMessage::ScrollToId { .. } | GuestMessage::JsResponder { .. } | GuestMessage::TouchAnswer { .. })) => {
+                    Ok(m @ GuestMessage::ScrollToId { .. }) => {
                         let mut g = sh.lock();
                         g.requests.push(m);
                         g.last_event = Some(Instant::now());
                         sh.cv.notify_all();
                     }
-                    Ok(GuestMessage::SwiftInputAnswer { sequence, handled }) => {
-                        sh.lock().swift_input_answer = Some((sequence, handled));
+                    // The Frame Loop's, in arrival order with the trees.
+                    Ok(m @ (GuestMessage::FocusRequest { .. } | GuestMessage::ScrollTo { .. } | GuestMessage::JsResponder { .. })) => {
+                        let mut g = sh.lock();
+                        g.inbox.push(m);
+                        g.last_event = Some(Instant::now());
+                        sh.cv.notify_all();
+                    }
+                    Ok(m @ (GuestMessage::TouchAnswer { .. } | GuestMessage::SwiftInputAnswer { .. })) => {
+                        let mut g = sh.lock();
+                        g.inbox.push(m);
+                        g.answer_gen += 1;
+                        g.last_event = Some(Instant::now());
                         sh.cv.notify_all();
                     }
                     Ok(m @ GuestMessage::Schedule { .. }) => {
@@ -666,22 +718,9 @@ impl Session {
         self.shared.lock().generation
     }
 
-    /// Guest `focus_request` / `scroll_to` messages since the last call.
+    /// Guest `scroll_to_id` messages since the last call.
     pub fn take_requests(&self) -> Vec<GuestMessage> {
         std::mem::take(&mut self.shared.lock().requests)
-    }
-
-    pub fn send_swift_input(&mut self, event: onesim_protocol::SwiftInputEvent) -> Result<bool, ApiError> {
-        self.swift_input_sequence += 1;
-        let sequence = self.swift_input_sequence;
-        self.send(&HostMessage::SwiftInput { sequence, event })?;
-        let g = self.shared.cv.wait_timeout_while(self.shared.lock(), ACTION_TIMEOUT, |i| {
-            !i.exited && i.swift_input_answer.is_none_or(|(answer, _)| answer != sequence)
-        }).unwrap_or_else(|e| e.into_inner()).0;
-        match g.swift_input_answer {
-            Some((answer, handled)) if answer == sequence => Ok(handled),
-            _ => Err(err(ErrorCode::RuntimeError, "SwiftUI guest did not acknowledge input")),
-        }
     }
 
     /// Block until nothing has arrived from (or been sent to) the guest for `quiet`, at most `max`.
@@ -701,80 +740,6 @@ impl Session {
         }
     }
 
-    /// React Native: tell the guest the focused text input changed from `before` to the current focus.
-    pub fn sync_focus(&mut self, before: Option<String>) -> Result<(), ApiError> {
-        let keyboard = self.keyboard_height();
-        let out = focus_change(self.frame.parts().inter, before, keyboard);
-        self.send_out(out)
-    }
-
-    /// React Native: height of the software keyboard while shown.
-    pub fn keyboard_height(&self) -> f64 {
-        let env = self.env();
-        onesim_render::look::keyboard_height(&env.device, env.ios)
-    }
-
-    /// React Native: deliver messages from `onesim_render::rn_input` in order, waiting as each says.
-    pub fn send_out(&mut self, out: Vec<Out>) -> Result<(), ApiError> {
-        for o in out {
-            match o {
-                Out::Send(m, Wait::None) => self.send(&m)?,
-                Out::Send(m, Wait::Settle) => drop(self.send_and_settle(&m)?),
-                Out::Effect(e) => self.send_effect(e)?,
-            }
-        }
-        Ok(())
-    }
-
-    /// Deliver an interaction effect to the guest (no-op for `None`/`Redraw`).
-    pub fn send_effect(&mut self, e: Effect) -> Result<(), ApiError> {
-        match e {
-            Effect::Action { id, version } => {
-                let m = HostMessage::Action { id, version };
-                if self.is_rn() && !self.settle { self.send(&m) } else { self.send_and_wait_tree(&m).map(drop) }
-            }
-            Effect::TextInput { field, version, text } => {
-                let m = HostMessage::TextInput { field, version, text };
-                if self.is_rn() { self.send_and_settle(&m).map(drop) } else { self.send_and_wait_tree(&m).map(drop) }
-            }
-            Effect::TextClick { id, version, offset } => {
-                self.send_and_wait_tree(&HostMessage::TextClick { id, version, offset }).map(drop)
-            }
-            // The guest answers every touch event with a tree. A whole synthesized gesture waits for the trees to stop.
-            Effect::Gesture(touches) => {
-                let n = touches.len();
-                for (i, t) in touches.into_iter().enumerate() {
-                    let m = HostMessage::Gesture(t);
-                    if i + 1 < n {
-                        self.send(&m)?;
-                    } else if n > 1 {
-                        self.send_and_settle(&m)?;
-                    } else {
-                        self.send_and_wait_tree(&m)?;
-                    }
-                }
-                Ok(())
-            }
-            // Each back event is answered with a tree; a whole swipe waits for the trees to stop (the guest animates).
-            Effect::Back(events) => {
-                let n = events.len();
-                for (i, e) in events.into_iter().enumerate() {
-                    let ends = matches!(e.phase, onesim_protocol::BackPhase::Commit | onesim_protocol::BackPhase::Cancel);
-                    let m = HostMessage::Back(e);
-                    if i + 1 < n {
-                        self.send(&m)?;
-                    } else if n > 1 || ends {
-                        self.send_and_settle(&m)?;
-                    } else {
-                        self.send_and_wait_tree(&m)?;
-                    }
-                }
-                Ok(())
-            }
-            Effect::None | Effect::Redraw => Ok(()),
-        }
-    }
-
     /// Send `msg`, then wait up to `ACTION_TIMEOUT` for the guest's next tree.
     /// Returns whether a new tree arrived.
     pub fn send_and_wait_tree(&mut self, msg: &HostMessage) -> Result<bool, ApiError> {
@@ -788,27 +753,14 @@ impl Session {
     /// at `ACTION_TIMEOUT`). React Native commits a press in several trees: the state update, then
     /// Pressability's delayed `pressOut` (130 ms minimum press duration), so the first tree is not final.
     pub fn send_and_settle(&mut self, msg: &HostMessage) -> Result<bool, ApiError> {
-        if !self.settle {
-            self.send(msg)?;
-            return Ok(false);
+        let before = self.shared.lock().generation;
+        self.send(msg)?;
+        if self.settle {
+            // Trees may keep coming (an endless animation): the tail after the first tree is bounded, long enough for a
+            // 350 ms navigation transition and Pressability's delayed `pressOut`.
+            self.wait_settled(before);
         }
-        let changed = self.send_and_wait_tree(msg)?;
-        // Trees may keep coming (an endless animation): the tail after the first tree is bounded, long
-        // enough for a 350 ms navigation transition and Pressability's delayed `pressOut`.
-        let deadline = Instant::now() + SETTLE_TAIL;
-        let mut g = self.shared.lock();
-        loop {
-            let seen = g.generation;
-            let left = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(200));
-            if left.is_zero() || g.exited {
-                break;
-            }
-            g = self.shared.wait_generation(g, seen, left);
-            if g.generation == seen {
-                break;
-            }
-        }
-        Ok(changed)
+        Ok(self.shared.lock().generation != before)
     }
 
     /// Full JS reload (React Native): returns once the reloaded app submits its first tree.

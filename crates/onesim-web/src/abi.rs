@@ -23,7 +23,7 @@ pub extern "C" fn simcore_runtime_set_text_callback(on_text: TextCb) {
     STATE.with(|s| s.borrow_mut().on_text = on_text);
 }
 
-/// Optional section L gesture callback (same ctx as the action callback); `dispatch` calls it for touch effects.
+/// Optional section L gesture callback (same ctx as the action callback): touches for gesture views.
 #[no_mangle]
 pub extern "C" fn simcore_runtime_set_gesture_callback(on_gesture: GestureCb) {
     STATE.with(|s| s.borrow_mut().on_gesture = on_gesture);
@@ -39,8 +39,8 @@ pub extern "C" fn simcore_runtime_set_layout_callback(on_layout: LayoutCb) {
 #[no_mangle]
 pub extern "C" fn simcore_runtime_set_wake(_fd: i32, _on_wake: WakeCb) {}
 
-/// Guest JSON line (`scroll_to_id` dropped; `schedule` updates the animation tick deadline; `pasteboard` is kept
-/// for `simcore_web_take_pasteboard`).
+/// Guest JSON line (`scroll_to_id` dropped; `schedule` and `swift_input_answer` go to the Frame Loop; `pasteboard` is
+/// kept for `simcore_web_take_pasteboard`).
 ///
 /// # Safety
 /// `line` must be NUL-terminated or null.
@@ -49,8 +49,8 @@ pub unsafe extern "C" fn simcore_send_line(line: *const c_char) -> i32 {
     if !line.is_null() {
         if let Ok(text) = CStr::from_ptr(line).to_str() {
             match serde_json::from_str::<GuestMessage>(text.trim()) {
-                // A wake-up request, or the answer to a tick: the Frame Loop's.
-                Ok(message @ GuestMessage::Schedule { .. }) => {
+                // A wake-up request or the answer to a tick, and the answer to a `swift_input`: the Frame Loop's.
+                Ok(message @ (GuestMessage::Schedule { .. } | GuestMessage::SwiftInputAnswer { .. })) => {
                     if let Err(e) = crate::state::feed(Input::Guest { message }) {
                         set_err(e.to_string());
                     }

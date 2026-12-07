@@ -38,12 +38,12 @@ Mismatched major version → `protocol_version` error.
 | `get_session_status` | `{"session_id"}` | `{"session_id","state","framework","platform","app_path","viewport","scale","appearance","tree_version","scene_phase"}` |
 | `set_viewport` | `{"session_id","width","height"}` | `{}` |
 | `set_appearance` | `{"session_id","mode":"light"\|"dark"}` | `{}` |
-| `set_scene_phase` | `{"session_id","phase":"active"\|"inactive"\|"background"}` | `{"scene_phase"}` (SwiftUI, section V; React Native: AppState, section H) |
+| `set_scene_phase` | `{"session_id","phase":"active"\|"inactive"\|"background"}` | `{"scene_phase"}` (every framework, section V; SwiftUI scenes; React Native: AppState, section H) |
 | `open_url` | `{"session_id","url"}` | `{"scene_phase"}` (SwiftUI, section V; iOS React Native: Linking, section H) |
 | `continue_user_activity` | `{"session_id","activityType","attributes"?:{...}}` | `{"scene_phase"}` (SwiftUI, section Y) |
 | `send_pointer_event` | `{"session_id","event":{"kind":"down"\|"up"\|"click","x","y"}}` | `{"hit": <node id or null>, "action": <bool>}` |
 | `send_drag_phase` | `{"session_id","phase":"begin"\|"move"\|"end","x","y","time_ms"?:f64}` | `{"changed": <bool>}` (incremental finger drag; `time_ms` defaults to `clock_ms`) |
-| `send_keyboard_event` | `{"session_id","event":{...}}` | `{}` (text editing in section D and SwiftUI physical keys in section Z) |
+| `send_keyboard_event` | `{"session_id","event":{...,"source"?:"human"\|"scripted"}}` | `{}` (text editing in section D and SwiftUI physical keys in section Z) |
 | `send_pencil_event` | `{"session_id","x","y","phase","pose"?}` | `{"handled":bool}` (SwiftUI, section Z) |
 | `tick` | `{"session_id","dt_ms":f64}` | `{"clock_ms":f64,"animating":bool}` (advance deterministic clock by one step) |
 | `wait` | `{"session_id","ms":f64}` | `{"clock_ms":f64,"animating":bool}` (advance clock in 16 ms frames) |
@@ -222,6 +222,7 @@ Text styles and weights follow Apple's iOS Dynamic Type "Large" defaults (body 1
 - Pointer event kind `"scroll"`: `{"kind":"scroll","x","y","dx","dy"}` in points. Scrolls the innermost scroll or list under the point, clamped.
 - Tapping a `text_field` focuses it. The host tracks focus by node ID. A SwiftUI field with a `FocusState` binding publishes `"focused": bool` and versioned `"focus_action"` and `"blur_action"` callback IDs. On a new tree the host applies the focused field, if any. A tap that moves focus invokes the destination's focus action or the previous field's blur action. The destination's action also clears the other bindings.
 - `send_keyboard_event` is now supported: `{"kind":"text","text":"abc"}` inserts at the end, and `{"kind":"key","key":"backspace"|"enter"}` deletes the last grapheme or performs the Return behavior below. It returns `unsupported` only for unknown keys, and `invalid_state` when nothing is focused.
+- An event may carry `"source"` beside `kind`: `"scripted"` (the default, left out when serialized) inserts the text exactly as given; `"human"` types it as a person tapping the software keyboard does: a letter typed while Shift is on (the start of a sentence or line, per the field's auto-capitalization; never in a secure field) comes out a capital. Either way Shift then follows the field's auto-capitalization for what comes next. The CLI window sends `human`; `onesim run --type` and the API default to `scripted`.
 - Guest wire, host → guest: `{"type":"text_input","field": u64, "version": u64, "text": "<full new text>"}`. The guest sets the bound String, re-evaluates, and sends a tree. It is version-gated like `action`.
 
 SwiftUI text fields accept optional flat keys on `text_field`. `input_style` is
@@ -1329,12 +1330,15 @@ label style) build and change nothing on iPhone.
   delivers a URL to a foregrounding scene. A `launch_url` is sent as `open_url` right after the first tree. A URL
   must have a scheme (`letter (letter | digit | + - .)* :`), no surrounding whitespace and no control characters,
   else `bad_request`. Leaving `active` cancels the touches in progress (a gesture gets `cancel`, a scroll or sheet
-  drag settles as if lifted). Pointer and keyboard input on an app that is not `active` is `invalid_state`. Other
-  frameworks answer `unsupported`.
+  drag settles as if lifted; React Native's guest cancels its own JS touches, the host forgets them). Pointer, drag,
+  keyboard and Pencil input on an app that is not `active` is `invalid_state`; hiding the keyboard and phase changes
+  are not. Every framework keeps the phase: React Native hears each step (AppState, section H); the Compose guest is
+  sent the steps without waiting for an answer (it ignores the type) and gets no input while not `active`.
 - CLI: `--scene-phase active|inactive|background` and `--open-url URL` are ordered steps like `--click`;
   `--launch-url URL` launches the app to open it.
-- Web: `simcore_web_set_scene_phase(0 active | 1 inactive | 2 background)` steps the same way through the layout
-  callback, and `simcore_web_scene_phase()` reads it; the page maps a hidden tab to `background`.
+- Web: `simcore_web_set_scene_phase(0 active | 1 inactive | 2 background)` steps the same way (the Swift guest hears
+  each step through the layout callback, React Native through the outbox), and `simcore_web_scene_phase()` reads it;
+  the page maps a hidden tab to `background` for every framework.
 
 ## W. v1 additions for SwiftUI popovers, context menus, sharing and the pasteboard
 
