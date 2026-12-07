@@ -171,14 +171,19 @@ fn scroll_to_id_reaches_into_deeply_nested_scroll_views() {
     for depth in (0..12).rev() {
         root = format!(r#"{{"kind":"scroll","id":"s{depth}","child":{root}}}"#);
     }
-    let (mut fl, mut f, _) = swiftui_with(&root);
-    let y = |fl: &FrameLoop, id: &str| fl.view().scene.unwrap().nodes.iter().find(|n| n.id == id).unwrap().bounds.y;
-    let content = y(&fl, "r9") - y(&fl, "s0");
-    fl.handle(scroll_to_id("s0", "row9"), &mut f).unwrap();
-    let step = fl.handle(tree(2, &root), &mut f).unwrap();
-    assert_eq!(offset(&fl, "s0"), content, "row9 at the top of the outermost scroll view");
-    assert_eq!(y(&fl, "r9"), y(&fl, "s0"));
-    assert!(step.send.is_empty());
+    // Debug layout frames are large: 12 nested scrolls overflow the 2 MB test thread on macOS, so this runs on a
+    // main-thread-sized stack, where the Drivers lay out (as onesim-render's `deep_nesting_is_fast` does).
+    let run = move || {
+        let (mut fl, mut f, _) = swiftui_with(&root);
+        let y = |fl: &FrameLoop, id: &str| fl.view().scene.unwrap().nodes.iter().find(|n| n.id == id).unwrap().bounds.y;
+        let content = y(&fl, "r9") - y(&fl, "s0");
+        fl.handle(scroll_to_id("s0", "row9"), &mut f).unwrap();
+        let step = fl.handle(tree(2, &root), &mut f).unwrap();
+        assert_eq!(offset(&fl, "s0"), content, "row9 at the top of the outermost scroll view");
+        assert_eq!(y(&fl, "r9"), y(&fl, "s0"));
+        assert!(step.send.is_empty());
+    };
+    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(run).unwrap().join().unwrap();
 }
 
 #[test]
