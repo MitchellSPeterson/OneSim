@@ -20,7 +20,7 @@ Tabs (default template, light unless noted):
 |---|---|---|
 | tabs-home | launch, wait 3 s | (none) |
 | tabs-explore | press Explore tab (244,822) | `--click Explore` (or `--click 244,822`) |
-| tabs-explore-expanded | from Explore, press first collapsible header "File-based routing" (100,389) | `--click Explore --click "File-based routing"` (or `--click 244,822 --click 100,389`) |
+| tabs-explore-expanded | from Explore, press first collapsible header "File-based routing" (100,389) | `--click Explore --click "File-based routing" --wait 300` (or `--click 244,822 --click 100,389 --wait 300`; the wait lets the 200 ms FadeIn settle) |
 | tabs-home-dark | dark appearance, Home tab | `--dark` |
 | tabs-explore-dark | dark appearance, press Explore (244,822) | `--dark --click Explore` |
 
