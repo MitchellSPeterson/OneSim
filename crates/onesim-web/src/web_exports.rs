@@ -1,13 +1,11 @@
-use crate::rn::{deliver, deliver_coalesced, rn_pointer, with_rn};
-use crate::state::{dispatch, feed, page_framework, send_layout, set_env, set_err, submit, sync_guest_clock, update_scene, with};
+use crate::state::{feed, input, page_framework, send_layout, set_env, set_err, submit, update_scene, with};
 #[cfg(all(target_family = "wasm", not(feature = "js-guest")))]
 use crate::state::__main_argc_argv;
 #[cfg(all(target_family = "wasm", feature = "js-guest"))]
 use crate::state::on_init;
-use onesim_frame::{EnvChange, FrameLoop, Input};
-use onesim_protocol::{Appearance, DynamicTypeSize, HostMessage, IosVersion, KeyboardEvent, PointerEvent, PointerKind, ScenePhase, Viewport};
-use onesim_render::{device, resolve_label, DragPhase, Effect, DEVICES};
-use std::ffi::{c_void, CString};
+use onesim_frame::{DragPhase, DragSample, EnvChange, FrameLoop, Input, OpReport, Source};
+use onesim_protocol::{Appearance, DynamicTypeSize, IosVersion, KeyboardEvent, PointerEvent, PointerKind, ScenePhase, Viewport};
+use onesim_render::{device, resolve_label, DEVICES};
 
 /// Device list as JSON `[{name,width,height,scale,safeTop,safeBottom,android}]` in the scratch buffer (usable before init).
 #[no_mangle]
@@ -119,38 +117,24 @@ pub extern "C" fn simcore_web_set_dynamic_type(index: i32) -> i32 {
     set_env(EnvChange { dynamic_type: Some(DynamicTypeSize::from_index(index.max(0) as usize)), ..Default::default() })
 }
 
-/// SwiftUI scene phase: 0 active, 1 inactive, 2 background (e.g. the page became hidden or visible). Steps
-/// through `inactive` as iOS does; each step goes to the guest as a `scene_phase` line, which answers with a tree.
-/// Returns 0, or -1 for an unknown phase.
+/// Scene phase: 0 active, 1 inactive, 2 background (e.g. the page became hidden or visible), for every framework.
+/// Steps through `inactive` as iOS does, one `scene_phase` message per step; leaving active cancels the touches in
+/// progress. Returns 0, or -1 for an unknown phase.
 #[no_mangle]
 pub extern "C" fn simcore_web_set_scene_phase(phase: i32) -> i32 {
-    let Some(&to) = usize::try_from(phase).ok().and_then(|i| ScenePhase::ALL.get(i)) else { return -1 };
-    if with(|s| s.scene_phase) == ScenePhase::Active && to != ScenePhase::Active {
-        // iOS cancels the app's touches as it resigns active.
-        if let Some(e) = with(|s| {
-            let p = s.frame.parts();
-            p.scene.map(|sc| p.inter.cancel_touches(sc))
-        }) {
-            dispatch(e);
-        }
-    }
-    for step in with(|s| s.scene_phase.steps_to(to)) {
-        let (ctx, cb) = with(|s| {
-            s.scene_phase = step;
-            (s.ctx, s.on_layout)
-        });
-        let line = serde_json::to_string(&HostMessage::ScenePhase { phase: step }).expect("serialize");
-        if let (Some(cb), Ok(msg)) = (cb, CString::new(line)) {
-            unsafe { cb(ctx as *mut c_void, msg.as_ptr()) };
-        }
-    }
+    let Some(&phase) = usize::try_from(phase).ok().and_then(|i| ScenePhase::ALL.get(i)) else {
+        set_err(format!("unknown scene phase {phase}"));
+        return -1;
+    };
+    // Not gated on the phase and never refused once the phase is known.
+    drop(input(Input::ScenePhase { phase }));
     0
 }
 
 /// The scene phase as `simcore_web_set_scene_phase` numbers it.
 #[no_mangle]
 pub extern "C" fn simcore_web_scene_phase() -> i32 {
-    let p = with(|s| s.scene_phase);
+    let p = with(|s| s.frame.view().scene_phase);
     ScenePhase::ALL.iter().position(|&q| q == p).unwrap_or(0) as i32
 }
 
@@ -174,7 +158,22 @@ pub extern "C" fn simcore_web_set_scale(scale: f64) {
     set_env(EnvChange { scale: Some(scale.clamp(1.0, 4.0)), ..Default::default() });
 }
 
-/// kind: 0 down, 1 up, 2 click, 3 hover, 4 cancel. x, y in points. Returns 1 if the interaction changed anything.
+/// 1 if an operation acted or changed anything, 0 if not (a miss, or the app is not active), -1 if it was refused
+/// (no tree yet, a value that is not finite; the reason is `simcore_last_error`).
+fn changed(report: Option<OpReport>) -> i32 {
+    match report {
+        Some(r) => {
+            if let Some(e) = &r.error {
+                set_err(e.to_string());
+            }
+            i32::from(r.error.is_none() && (r.acted || r.changed))
+        }
+        None => -1,
+    }
+}
+
+/// kind: 0 down, 1 up, 2 click, 3 double click, 4 long press (1 s), 5 hover, 6 cancel; anything else a click. x, y in
+/// points. Returns 1 if the interaction changed anything, 0 if not, -1 if refused (see [`changed`]).
 #[no_mangle]
 pub extern "C" fn simcore_web_pointer(kind: i32, x: f64, y: f64) -> i32 {
     let kind = match kind {
@@ -186,72 +185,81 @@ pub extern "C" fn simcore_web_pointer(kind: i32, x: f64, y: f64) -> i32 {
         6 => PointerKind::Cancel,
         _ => PointerKind::Click,
     };
-    rn_pointer(PointerEvent::new(kind, x, y)).unwrap_or_else(|| {
-        sync_guest_clock();
-        let e = with(|s| {
-            let p = s.frame.parts();
-            p.scene.map(|sc| p.inter.pointer(sc, PointerEvent::new(kind, x, y)))
-        });
-        e.map_or(0, dispatch)
+    changed(input(Input::Pointer { event: PointerEvent::new(kind, x, y) }))
+}
+
+/// Scroll the scroller under (x, y) by (dx, dy) points; positive dy reveals later content. Returns as
+/// `simcore_web_pointer`.
+#[no_mangle]
+pub extern "C" fn simcore_web_scroll(x: f64, y: f64, dx: f64, dy: f64) -> i32 {
+    changed(input(Input::Pointer { event: PointerEvent::moved(PointerKind::Scroll, x, y, dx, dy) }))
+}
+
+/// A drag phase as the page numbers it: 0 begin (at the touch-down point), 1 move, 2 end (lift), 4 cancel (lost
+/// pointer capture). 3 is a move too (it once marked a coalesced one; batches replace it).
+fn drag_phase(phase: f64) -> Option<DragPhase> {
+    if phase.fract() != 0.0 {
+        return None; // not a whole number (NaN included)
+    }
+    Some(match phase as i64 {
+        0 => DragPhase::Begin,
+        1 | 3 => DragPhase::Move,
+        2 => DragPhase::End,
+        4 => DragPhase::Cancel,
+        _ => return None,
     })
 }
 
-/// Scroll the scroller under (x, y) by (dx, dy) points; positive dy reveals later content.
-#[no_mangle]
-pub extern "C" fn simcore_web_scroll(x: f64, y: f64, dx: f64, dy: f64) -> i32 {
-    let ev = PointerEvent::moved(PointerKind::Scroll, x, y, dx, dy);
-    if let Some(r) = rn_pointer(ev) {
-        return r;
-    }
-    let e = with(|s| {
-        let p = s.frame.parts();
-        p.scene.map(|sc| p.inter.pointer(sc, ev))
-    });
-    e.map_or(0, dispatch)
+fn drag(samples: Vec<DragSample>) -> i32 {
+    changed(input(Input::Drag { samples }))
 }
 
-/// Touch drag (finger scrolling). phase: 0 begin (at the touch-down point), 1 move, 2 end (lift),
-/// 3 coalesced move (defers scene rebuild), 4 cancel (lost pointer capture).
-/// x, y in points; `t` is the event time in ms. Returns 1 if the frame changed. After an end,
-/// call `simcore_web_tick` every frame while it returns 1 (momentum, bounce).
+/// One touch drag (finger scrolling) sample: `phase` as [`drag_phase`], x, y in points, `t` the event time in ms.
+/// Returns 1 if the frame changed, 0 if not, -1 if refused (an unknown phase too). After an end, call
+/// `simcore_web_tick` every frame while it returns 1 (momentum, bounce).
 #[no_mangle]
 pub extern "C" fn simcore_web_drag(phase: i32, x: f64, y: f64, t: f64) -> i32 {
-    let coalesced = phase == 3;
-    let cancelled = phase == 4;
-    let phase = match phase {
-        0 => DragPhase::Begin,
-        1 | 3 => DragPhase::Move,
-        _ => DragPhase::End,
-    };
-    if let Some(out) = with_rn(|rn, inter, cx| rn.drag(inter, cx, phase, x, y, t)) {
-        return if coalesced { deliver_coalesced(out) } else { deliver(out) };
+    match drag_phase(f64::from(phase)) {
+        Some(phase) => drag(vec![DragSample { phase, x, y, t_ms: t }]),
+        None => {
+            set_err(format!("unknown drag phase {phase}"));
+            -1
+        }
     }
-    sync_guest_clock();
-    let e = with(|s| {
-        let p = s.frame.parts();
-        p.scene.map(|sc| if cancelled { p.inter.cancel_touches(sc) } else { p.inter.drag(sc, phase, x, y, t) })
+}
+
+/// A batch of `n` drag samples (a frame's coalesced pointer events, in order) in the scratch buffer as little-endian
+/// f64 quadruples `[phase, x, y, t]` (as `simcore_web_drag` takes them). Every sample reaches the interaction and the
+/// guest; the scene is laid out once, after the batch. Returns as `simcore_web_drag`; -1 also for a buffer shorter than
+/// `n` samples. An empty batch does nothing (0).
+#[no_mangle]
+pub extern "C" fn simcore_web_drag_batch(n: usize) -> i32 {
+    let samples = with(|s| {
+        let need = n.checked_mul(32).filter(|&need| need <= s.buf.len()).ok_or(format!("{n} drag samples need {} bytes", n.saturating_mul(32)))?;
+        s.buf[..need]
+            .as_chunks::<32>()
+            .0
+            .iter()
+            .map(|c| {
+                let f = |i: usize| f64::from_le_bytes(c[i * 8..i * 8 + 8].try_into().unwrap());
+                let phase = drag_phase(f(0)).ok_or(format!("unknown drag phase {}", f(0)))?;
+                Ok(DragSample { phase, x: f(1), y: f(2), t_ms: f(3) })
+            })
+            .collect::<Result<Vec<_>, String>>()
     });
-    if coalesced {
-        return match e {
-            Some(Effect::None) | None => 0,
-            Some(Effect::Redraw) => 1,
-            Some(other) => {
-                // Deliver every coalesced sample to the guest so recognizers observe threshold
-                // crossings (e.g. moving past drag slop and back within one frame), while
-                // deferring layout/scene rebuilds until the frame's final move.
-                with(|s| s.defer_scene = true);
-                let rc = dispatch(other);
-                with(|s| s.defer_scene = false);
-                rc
-            }
-        };
+    match samples {
+        Ok(samples) => drag(samples),
+        Err(e) => {
+            set_err(e);
+            -1
+        }
     }
-    let rc = e.map_or(0, dispatch);
-    if crate::state::flush_deferred() {
-        send_layout();
-        return 1;
-    }
-    rc
+}
+
+/// Dismiss the software keyboard: the focused field loses focus. Returns 1 if a field was focused, else 0.
+#[no_mangle]
+pub extern "C" fn simcore_web_hide_keyboard() -> i32 {
+    changed(input(Input::HideKeyboard))
 }
 
 /// Advance the clock by `dt_ms` (the Frame Loop's `Tick`): a due SwiftUI guest tick, animations, scroll momentum, and a
@@ -277,40 +285,31 @@ pub extern "C" fn simcore_web_tick(dt_ms: f64) -> i32 {
 }
 
 /// Keyboard input for the focused field; the payload is `len` UTF-8 bytes in the scratch buffer.
-/// kind 0: text to append (programmatic, like native `--type`: shift untouched); kind 1: key name
-/// (`backspace`, `enter`, or `back` for Android system back); kind 2: text typed by a person on a physical keyboard (shift then
-/// follows iOS auto-capitalization, as when tapping keys). Returns 1 if applied,
-/// 0 if ignored, -1 if no field is focused.
+/// kind 0: text to append as given (scripted, like native `--type`); kind 1: key name (`backspace`, `enter`, `back` for
+/// Android system back, `copy`, `select_all`, and for Compose `tab`, `shift_tab`, `escape`, `space`); kind 2: text typed
+/// by a person on a physical keyboard (letters typed while the software keyboard's shift is on are capitals, as when
+/// tapping keys). Returns 1 if applied, 0 if ignored, -1 if no field is focused (or the app is not active, or there is
+/// no tree yet), -2 for a key name this framework does not know.
 #[no_mangle]
 pub extern "C" fn simcore_web_key(kind: i32, len: usize) -> i32 {
     let payload = with(|s| String::from_utf8_lossy(&s.buf[..len.min(s.buf.len())]).into_owned());
-    let ev = match (kind, payload.as_str()) {
-        (0 | 2, _) => KeyboardEvent::Text { text: payload },
-        (1, "backspace" | "enter" | "back") => KeyboardEvent::Key { key: payload },
-        (1, "copy" | "select_all" | "tab" | "shift_tab" | "space" | "escape") if cfg!(feature = "js-guest") => {
-            KeyboardEvent::Key { key: payload }
+    let (event, source) = match kind {
+        0 => (KeyboardEvent::Text { text: payload }, Source::Scripted),
+        2 => (KeyboardEvent::Text { text: payload }, Source::Human),
+        1 => (KeyboardEvent::Key { key: payload }, Source::Scripted),
+        _ => {
+            set_err(format!("unknown key kind {kind}"));
+            return -2;
         }
-        _ => return 0,
     };
-    if with(|s| s.rn.is_some()) {
-        return match with_rn(|rn, inter, cx| rn.keyboard(inter, cx, ev)) {
-            Some(Ok(out)) => deliver(out),
-            _ => -1,
-        };
-    }
-    sync_guest_clock();
-    let e = with(|s| {
-        let p = s.frame.parts();
-        let sc = p.scene.ok_or("no scene")?;
-        let r = p.inter.keyboard(sc, ev);
-        if let (2, Ok(Effect::TextInput { text, .. })) = (kind, &r) {
-            p.inter.shift = onesim_render::autocap(text);
+    match input(Input::Key { event, source }) {
+        Some(OpReport { error: Some(e), .. }) => {
+            set_err(e.to_string());
+            -1
         }
-        r
-    });
-    match e {
-        Ok(e) => dispatch(e),
-        Err(_) => -1,
+        Some(r) => i32::from(r.acted || r.changed),
+        None if with(|s| s.frame.view().tree.is_none()) => -1,
+        None => -2,
     }
 }
 

@@ -41,6 +41,7 @@ impl FrameLoop {
             self.target = None;
             return;
         };
+        self.layouts += 1;
         let mut scene = lay_out_once(tree, &self.env, &self.inter, &mut self.layout_cache, fonts);
         if self.framework != Framework::ReactNative && self.inter.sync_text_focus(&scene, tree.version) {
             scene = lay_out_once(tree, &self.env, &self.inter, &mut self.layout_cache, fonts);

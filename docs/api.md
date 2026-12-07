@@ -86,7 +86,7 @@ SwiftUI never waits, so the flag changes nothing there. Keep the default for det
 |---|---|---|
 | `input.tap` | target | `{"hit": <id or null>}` |
 | `input.press` | target + `"durationMs"?` (default 500) | `{"hit"}` (down, wait, up) |
-| `input.type` | `{"sessionId","text"}` (focused text field) | `{}` |
+| `input.type` | `{"sessionId","text","source"?:"scripted"\|"human"}` (focused text field; `scripted`, the default, inserts the text as given, `human` types it as a person on the software keyboard: a letter typed while Shift is on is a capital) | `{}` |
 | `input.key` | `{"sessionId","key":"enter"\|"backspace"}` | `{}` |
 | `input.scroll` | target + `{"dx","dy"}` points (positive dy reveals later content) | `{}` |
 | `input.swipe` | `{"sessionId","from":{x,y},"to":{x,y},"durationMs"?}` | `{}` (v0.2: delivered as a scroll of `from - to` at `from`) |

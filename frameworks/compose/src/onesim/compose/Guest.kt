@@ -262,11 +262,13 @@ object Guest {
         }
     }
 
-    /** One `gesture` message (protocol section L): touches on the pointer input targets it names; a `back` message
-     * (section X) arriving on the same channel (the web bridge) goes to [dispatchBack]. */
+    /** One `gesture` message (protocol section L): touches on the pointer input targets it names. On the web bridge
+     * other host messages share the channel: `back` (section X) goes to [dispatchBack]; one this guest does not take
+     * (`scene_phase`) is ignored, as the JVM guest ignores it. */
     fun dispatchGesture(json: String) {
         val m = Json.parse(json) as? Map<*, *> ?: return
         if (m["type"] == "back") return dispatchBack(m)
+        if (m["type"] != "gesture") return
         val phase = m["phase"] as? String ?: return
         val time = ((m["time"] as? Double) ?: 0.0).toLong()
         val points = (m["points"] as? List<*>).orEmpty().mapNotNull { p ->

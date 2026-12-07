@@ -186,6 +186,9 @@ struct TypeP {
     #[serde(default)]
     session_id: String,
     text: Option<String>,
+    /// `human` types as a person on the software keyboard; `scripted` (default) inserts the text as given.
+    #[serde(default)]
+    source: onesim_protocol::Source,
 }
 
 #[derive(Deserialize)]
@@ -364,7 +367,7 @@ impl Entry {
             "device": display_name(s.env().device.name), "osVersion": s.os_version(), "viewport": s.env().viewport, "scale": s.env().scale,
             "appearance": s.env().appearance, "status": s.state().as_str(), "treeVersion": s.tree_version().unwrap_or(0),
             "metroUrl": s.params.metro_url, "appPath": (!s.params.app_path.is_empty()).then_some(&s.params.app_path),
-            "scenePhase": (s.is_swiftui() || s.is_rn()).then_some(s.scene_phase.as_str()),
+            "scenePhase": s.frame.view().scene_phase.as_str(),
         });
         let v = Value::Object(v.as_object().expect("object").iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect());
         *lock(&self.info) = v.clone();
@@ -770,7 +773,7 @@ fn session_call(srv: &Server, method: &str, p: &Value) -> R {
             let a: TypeP = args(p)?;
             let en = srv.entry(&a.session_id)?;
             let text = a.text.ok_or_else(|| bad("text required"))?;
-            en.with_ro(|h| h.keyboard(&en.id, KeyboardEvent::Text { text })).map(|_| json!({}))
+            en.with_ro(|h| h.keyboard_from(&en.id, KeyboardEvent::Text { text }, a.source)).map(|_| json!({}))
         }
         "input.key" => {
             let a: KeyP = args(p)?;

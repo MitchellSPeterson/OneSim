@@ -3,7 +3,6 @@
 use crate::session::State;
 use crate::Host;
 use onesim_protocol::{ApiError, GeoBox, GuestMessage, HostMessage};
-use onesim_render::rn_input::RnCtx;
 use onesim_render::{scroll_anchor_offset, Node, Scene};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -152,7 +151,8 @@ impl Host {
             }
             let generation = self.get(id)?.generation();
             let out = self.build(id)?;
-            let acted = self.rn_apply_requests(id, &out.0);
+            // The guest's focus and scroll requests reach the Frame Loop with its trees (in `build`).
+            let acted = self.get(id)?.take_rn_requests();
             let s = self.get(id)?;
             let sent = s.sync_layout();
             let animating = !acted && !sent && start.elapsed() >= anim;
@@ -187,22 +187,6 @@ impl Host {
             session.sent_text_layouts = layouts;
         }
         self.build(id)
-    }
-
-    /// Apply the guest's `focus_request` / `scroll_to` messages and drop focus on a vanished field.
-    /// Returns whether the interaction state changed (the scene must be rebuilt).
-    fn rn_apply_requests(&mut self, id: &str, scene: &Scene) -> bool {
-        let Some(s) = self.sessions.get_mut(id) else { return false };
-        let Some((_, root)) = s.tree() else { return false };
-        let cx = RnCtx { scene, root: &root, keyboard: s.keyboard_height() };
-        let requests = s.take_requests();
-        let p = s.frame.parts();
-        let (changed, out) = p.rn.apply_requests(p.inter, &cx, requests);
-        if changed {
-            s.invalidate_scene();
-        }
-        let _ = s.send_out(out);
-        changed
     }
 
     /// Running SwiftUI: at most 4 builds. `scroll_to_id` rebuilds without waiting. Geometry and

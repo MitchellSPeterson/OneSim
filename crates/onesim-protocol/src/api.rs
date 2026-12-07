@@ -186,7 +186,7 @@ pub enum PointerKind {
     DoubleClick,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PointerEvent {
     pub kind: PointerKind,
     pub x: f64,
@@ -233,10 +233,37 @@ pub enum KeyboardEvent {
     },
 }
 
+/// Who produced keyboard input. A person types as on the software keyboard: a letter typed while shift is on (at the
+/// start of a sentence or line, per the field's auto-capitalization) comes out capitalized. A script's text goes in
+/// exactly as given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    Human,
+    #[default]
+    Scripted,
+}
+
+impl Source {
+    pub fn is_scripted(&self) -> bool {
+        *self == Source::Scripted
+    }
+}
+
+/// A [`KeyboardEvent`] with its optional `source` (`"human"` | `"scripted"`, default scripted) beside `kind`:
+/// `{"kind":"text","text":"hi","source":"human"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyboardInput {
+    #[serde(flatten)]
+    pub event: KeyboardEvent,
+    #[serde(default, skip_serializing_if = "Source::is_scripted")]
+    pub source: Source,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct KeyboardParams {
     pub session_id: String,
-    pub event: KeyboardEvent,
+    pub event: KeyboardInput,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -423,6 +450,22 @@ pub struct SessionError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_keyboard_event_carries_an_optional_source_beside_its_kind() {
+        let p: KeyboardParams =
+            serde_json::from_str(r#"{"session_id":"s","event":{"kind":"text","text":"hi","source":"human"}}"#).unwrap();
+        assert_eq!(p.event, KeyboardInput { event: KeyboardEvent::Text { text: "hi".into() }, source: Source::Human });
+        // Without one it is scripted, and scripted is not written out.
+        let p: KeyboardParams = serde_json::from_str(r#"{"session_id":"s","event":{"kind":"key","key":"enter"}}"#).unwrap();
+        assert_eq!(p.event.source, Source::Scripted);
+        assert_eq!(serde_json::to_value(&p.event).unwrap(), serde_json::json!({"kind": "key", "key": "enter"}));
+        let press = r#"{"kind":"press","key":"a","phase":"down","source":"human"}"#;
+        let i: KeyboardInput = serde_json::from_str(press).unwrap();
+        assert!(matches!(i.event, KeyboardEvent::Press { ref key, .. } if key == "a"));
+        assert_eq!(serde_json::from_str::<KeyboardInput>(&serde_json::to_string(&i).unwrap()).unwrap(), i);
+        assert!(serde_json::from_str::<KeyboardInput>(r#"{"kind":"text","text":"x","source":"robot"}"#).is_err());
+    }
 
     #[test]
     fn request_response() {

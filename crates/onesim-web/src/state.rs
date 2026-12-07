@@ -1,10 +1,9 @@
-use onesim_frame::{pump, Diagnostic, Dirty, EnvChange, Environment, FrameLoop, Framework, Input, LoopCell, Refused, Replies};
-use onesim_protocol::{Appearance, GuestMessage, HostMessage, ScenePhase, ViewNode, Viewport};
+use onesim_frame::{pump, Diagnostic, Dirty, EnvChange, Environment, FrameLoop, Framework, Input, LoopCell, OpReport, Refused, Replies};
+use onesim_protocol::{Appearance, GuestMessage, HostMessage, ViewNode, Viewport};
 #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
 use onesim_protocol::TouchPhase;
 use onesim_render::display::DisplayList;
-use onesim_render::rn_input::effect_messages;
-use onesim_render::{device, render_reusing, Builder, Effect, Fonts, Scene, DEFAULT_DEVICE};
+use onesim_render::{device, render_reusing, Builder, Fonts, Scene, DEFAULT_DEVICE};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::{c_char, c_void, CString};
@@ -44,12 +43,9 @@ pub(crate) struct State {
     pub(crate) fonts: Option<Fonts>,
     /// Items the app last put on the pasteboard (section W), until JS takes them (`simcore_web_take_pasteboard`).
     pub(crate) pasteboard_out: Option<Vec<String>>,
-    /// SwiftUI scene phase (`simcore_web_set_scene_phase`).
-    pub(crate) scene_phase: ScenePhase,
-    /// When true (during coalesced drag samples), guest submits keep the newest tree in `deferred_tree` without laying
-    /// it out until the frame's final move or render.
-    pub(crate) defer_scene: bool,
-    pub(crate) deferred_tree: Option<GuestMessage>,
+    /// The reports of the input operations that finished, in order (a Guest answering inside a callback finishes an
+    /// operation in a nested `feed`). Each input export takes the last one.
+    pub(crate) reports: Vec<OpReport>,
     /// Layout notes and missing symbols, until JS takes them (`simcore_web_take_diagnostics`).
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) initialized: bool,
@@ -111,8 +107,7 @@ thread_local! {
     // ponytail: thread-local state; protocol says single-threaded.
     pub(crate) static STATE: RefCell<State> = RefCell::new(State {
         ctx: 0, on_action: None, on_env: None, on_text: None, on_gesture: None, on_layout: None, in_layout: false,
-        frame: FrameLoop::new(page_framework(), default_env()), fonts: None, pasteboard_out: None, scene_phase: ScenePhase::Active,
-        defer_scene: false, deferred_tree: None, diagnostics: Vec::new(), initialized: false, tree_json: String::new(), fb: Vec::new(), fb_size: (0, 0), frame_version: 0, frame_dirty: false,
+        frame: FrameLoop::new(page_framework(), default_env()), fonts: None, pasteboard_out: None, reports: Vec::new(), diagnostics: Vec::new(), initialized: false, tree_json: String::new(), fb: Vec::new(), fb_size: (0, 0), frame_version: 0, frame_dirty: false,
         #[cfg(all(target_family = "wasm", feature = "js-guest"))]
         sent_text_layouts: Vec::new(),
         output: 0, builder: Builder::new(), dl: Vec::new(), unread: None, buf: Vec::new(), rn: None,
@@ -168,6 +163,7 @@ pub(crate) fn feed(input: Input) -> Result<bool, Refused> {
     let step = pump(&Page, Replies::Inline, input, deliver)?;
     with(|s| {
         s.diagnostics.extend(step.diagnostics);
+        s.reports.extend(step.done);
         if step.scene_changed {
             after_layout(s);
         }
@@ -189,19 +185,76 @@ pub(crate) fn set_env(change: EnvChange) -> i32 {
     }
 }
 
-/// One message for the guest, through whichever channel it listens on.
+/// One message for the guest, through whichever channel it listens on: React Native's outbox; the Swift guest's action,
+/// text and gesture callbacks and its layout line; the Kotlin guest's imports.
 fn deliver(m: &HostMessage) {
     if with(|s| s.rn.as_mut().map(|rn| rn.outbox.push(m.clone())).is_some()) {
         return;
     }
+    #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
+    let (ctx, on_action, on_text, on_layout) = with(|s| (s.ctx as *mut c_void, s.on_action, s.on_text, s.on_layout));
     match m {
         HostMessage::Environment { .. } => drop(deliver_environment()),
         HostMessage::Gesture(t) => deliver_touches(std::slice::from_ref(t)),
-        other => {
-            let (cb, ctx) = with(|s| (s.on_layout, s.ctx));
-            if let (Some(cb), Ok(line)) = (cb, CString::new(serde_json::to_string(other).unwrap_or_default())) {
-                unsafe { cb(ctx as *mut c_void, line.as_ptr()) };
+        #[cfg(all(target_family = "wasm", feature = "js-guest"))]
+        HostMessage::Action { id, .. } => unsafe { on_action(*id as f64) },
+        #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
+        HostMessage::Action { id, .. } => {
+            if let Some(cb) = on_action {
+                unsafe { cb(ctx, *id) };
             }
+        }
+        #[cfg(all(target_family = "wasm", feature = "js-guest"))]
+        HostMessage::TextInput { field, text, .. } => unsafe { on_text(*field as f64, text.as_ptr(), text.len()) },
+        #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
+        HostMessage::TextInput { field, text, .. } => {
+            if let (Some(cb), Ok(t)) = (on_text, CString::new(text.replace('\0', ""))) {
+                unsafe { cb(ctx, *field, t.as_ptr()) };
+            }
+        }
+        // Text links (Compose `LinkAnnotation`) are the Kotlin guest's alone. Android system back (section X) and the
+        // scene phase share its gesture channel (the `type` tells; it ignores the scene phase, as on the JVM).
+        #[cfg(all(target_family = "wasm", feature = "js-guest"))]
+        HostMessage::TextClick { id, offset, .. } => unsafe { on_text_click(*id as f64, *offset) },
+        #[cfg(all(target_family = "wasm", feature = "js-guest"))]
+        typed @ (HostMessage::Back(_) | HostMessage::ScenePhase { .. }) => {
+            if let Ok(json) = serde_json::to_string(typed) {
+                unsafe { on_gesture(json.as_ptr(), json.len()) };
+            }
+        }
+        #[cfg(all(target_family = "wasm", feature = "js-guest"))]
+        _ => {}
+        #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
+        HostMessage::TextClick { .. } | HostMessage::Back(_) => {}
+        // Ticks, scene phases, `swift_input`… as one JSON line.
+        #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
+        other => {
+            if let (Some(cb), Ok(line)) = (on_layout, CString::new(serde_json::to_string(other).unwrap_or_default())) {
+                unsafe { cb(ctx, line.as_ptr()) };
+            }
+        }
+    }
+}
+
+/// Feed an input operation and return its report (`None` if it was refused: the reason is `simcore_last_error`). What
+/// the app copied or asked to read aloud goes to the Kotlin guest's page, and size-dependent drawing to the guest.
+pub(crate) fn input(input: Input) -> Option<OpReport> {
+    with(|s| s.reports.clear());
+    let fed = feed(input);
+    #[cfg(all(target_family = "wasm", feature = "js-guest"))]
+    if let Some(output) = with(|s| s.frame.parts().inter.take_selection_output()) {
+        let (kind, text) = match output {
+            onesim_render::SelectionOutput::Copy(text) => (0, text),
+            onesim_render::SelectionOutput::ReadAloud(text) => (1, text),
+        };
+        unsafe { on_selection_output(kind, text.as_ptr(), text.len()) };
+    }
+    send_layout();
+    match fed {
+        Ok(_) => with(|s| s.reports.pop()),
+        Err(e) => {
+            set_err(e.to_string());
+            None
         }
     }
 }
@@ -261,19 +314,7 @@ pub(crate) fn invalidate_frame(s: &mut State) {
     s.frame_dirty = true;
 }
 
-/// Lay out a tree that arrived during coalesced drag samples. Returns whether there was one.
-pub(crate) fn flush_deferred() -> bool {
-    let Some(message) = with(|s| s.deferred_tree.take()) else { return false };
-    if let Err(e) = feed(Input::Guest { message }) {
-        set_err(e.to_string());
-    }
-    true
-}
-
 pub(crate) fn render_frame() {
-    if flush_deferred() {
-        send_layout();
-    }
     with(|s| {
         if s.frame.view().dirty != Dirty::Clean {
             refresh(s);
@@ -314,34 +355,12 @@ pub(crate) fn with_frame<T>(f: impl FnOnce(&mut State) -> T) -> T {
     with(f)
 }
 
-/// The newest tree version the page has seen (laid out or deferred).
-fn known_version(s: &State) -> Option<u64> {
-    let deferred = match &s.deferred_tree {
-        Some(GuestMessage::Tree { version, .. }) => Some(*version),
-        _ => None,
-    };
-    deferred.or(s.frame.view().tree.map(|t| t.version))
-}
-
 pub(crate) fn submit(json: &[u8], version: u64) -> Result<(), String> {
     let text = std::str::from_utf8(json).map_err(|e| format!("tree is not UTF-8: {e}"))?;
     let root: ViewNode = serde_json::from_str(text).map_err(|e| format!("tree is not valid ViewNode JSON: {e}"))?;
-    let message = GuestMessage::Tree { version, root: Box::new(root) };
-    let deferred = with(|s| {
-        s.tree_json.clear();
-        if let Some(have) = known_version(s).filter(|&have| version <= have) {
-            return Err(Refused::StaleTree { got: version, have }.to_string());
-        }
-        if s.defer_scene {
-            s.deferred_tree = Some(message.clone());
-            return Ok(true);
-        }
-        Ok(false)
-    })?;
-    if !deferred {
-        feed(Input::Guest { message }).map_err(|e| e.to_string())?;
-        send_layout();
-    }
+    feed(Input::Guest { message: GuestMessage::Tree { version, root: Box::new(root) } }).map_err(|e| e.to_string())?;
+    with(|s| s.tree_json.clear());
+    send_layout();
     Ok(())
 }
 
@@ -410,93 +429,6 @@ pub(crate) fn send_pasteboard(items: &[String]) -> i32 {
     0
 }
 
-/// Apply an interaction effect: guest callbacks for actions/text, a redraw otherwise.
-/// Returns 1 if anything happened.
-pub(crate) fn dispatch(e: Effect) -> i32 {
-    #[cfg(all(target_family = "wasm", feature = "js-guest"))]
-    if let Some(output) = with(|s| s.frame.parts().inter.take_selection_output()) {
-        let (kind, text) = match output {
-            onesim_render::SelectionOutput::Copy(text) => (0, text),
-            onesim_render::SelectionOutput::ReadAloud(text) => (1, text),
-        };
-        unsafe { on_selection_output(kind, text.as_ptr(), text.len()); }
-    }
-    #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
-    let (ctx, on_action, on_text) = with(|s| (s.ctx, s.on_action, s.on_text));
-    if !matches!(e, Effect::None | Effect::Redraw) && with(|s| s.rn.is_some()) {
-        return with(|s| {
-            if let Some(rn) = s.rn.as_mut() {
-                rn.outbox.extend(effect_messages(e));
-            }
-            update_scene(s); // focus/press state may have changed; the guest's answer arrives as a new tree
-            1
-        });
-    }
-    // Focus, shift or press state may change with the effect: lay out again unless the guest answers with a tree.
-    let stale = || with(|s| s.frame.invalidate(Dirty::Layout));
-    match e {
-        Effect::None => return 0,
-        Effect::Redraw => with(update_scene),
-        Effect::Action { id, .. } => {
-            stale();
-            #[cfg(all(target_family = "wasm", feature = "js-guest"))]
-            unsafe {
-                on_action(id as f64);
-            }
-            #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
-            if let Some(cb) = on_action {
-                unsafe { cb(ctx as *mut c_void, id) };
-            }
-        }
-        Effect::TextInput { field, text, .. } => {
-            stale();
-            #[cfg(all(target_family = "wasm", feature = "js-guest"))]
-            unsafe {
-                on_text(field as f64, text.as_ptr(), text.len());
-            }
-            #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
-            if let (Some(cb), Ok(t)) = (on_text, CString::new(text.replace('\0', ""))) {
-                unsafe { cb(ctx as *mut c_void, field, t.as_ptr()) };
-            }
-        }
-        Effect::TextClick { id, offset, .. } => {
-            stale();
-            #[cfg(all(target_family = "wasm", feature = "js-guest"))]
-            unsafe {
-                on_text_click(id as f64, offset);
-            }
-            #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
-            let _ = (id, offset);
-        }
-        Effect::Gesture(touches) => {
-            stale();
-            deliver_touches(&touches);
-        }
-        // Android system back (section X): the Kotlin/Wasm guest takes it on the gesture channel (its `type` tells).
-        Effect::Back(events) => {
-            stale();
-            #[cfg(all(target_family = "wasm", feature = "js-guest"))]
-            for e in events {
-                if let Ok(json) = serde_json::to_string(&HostMessage::Back(e)) {
-                    unsafe { on_gesture(json.as_ptr(), json.len()) };
-                }
-            }
-            #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
-            drop(events);
-        }
-    }
-    // The callback re-submits only if the guest state changed; focus/shift may have.
-    if !with(|s| s.defer_scene) {
-        with(|s| {
-            if s.frame.view().dirty != Dirty::Clean {
-                update_scene(s);
-            }
-        });
-        send_layout();
-    }
-    1
-}
-
 /// Touches for gesture views (protocol section L): the Swift guest's gesture callback, or the Kotlin guest's.
 fn deliver_touches(touches: &[onesim_protocol::GestureTouch]) {
     #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
@@ -520,14 +452,6 @@ fn deliver_touches(touches: &[onesim_protocol::GestureTouch]) {
         if let Ok(json) = serde_json::to_string(&HostMessage::Gesture(t.clone())) {
             unsafe { on_gesture(json.as_ptr(), json.len()) };
         }
-    }
-}
-
-/// Synchronize the SwiftUI guest's clock with `clock_ms` before an input starts new timers (the Frame Loop's
-/// `SyncClock`; the linked guest answers inside the call).
-pub(crate) fn sync_guest_clock() {
-    if let Err(e) = feed(Input::SyncClock) {
-        set_err(e.to_string());
     }
 }
 

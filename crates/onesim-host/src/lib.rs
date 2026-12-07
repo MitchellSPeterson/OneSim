@@ -14,8 +14,7 @@ mod v1;
 mod ws;
 
 use onesim_protocol::*;
-use onesim_render::rn_input::{Out, RnCtx};
-use onesim_frame::{EnvChange, Input};
+use onesim_frame::{DragSample, EnvChange, Input, OpError, OpReport};
 use onesim_render::{Fonts, Scene};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -159,42 +158,25 @@ impl Host {
         Ok(())
     }
 
-    /// The SwiftUI app's scene phase.
+    /// The app's scene phase.
     pub fn scene_phase(&mut self, id: &str) -> Result<ScenePhase, ApiError> {
-        Ok(self.get(id)?.scene_phase)
+        Ok(self.get(id)?.frame.view().scene_phase)
     }
 
     fn require_scenes(&mut self, id: &str) -> Result<&mut Session, ApiError> {
         let s = self.get(id)?;
         if !(s.is_swiftui() || s.is_rn()) {
-            return Err(err(ErrorCode::Unsupported, format!("scene phases and URLs exist only for swiftui and react-native sessions, not {}", s.params.framework)));
+            return Err(err(ErrorCode::Unsupported, format!("URLs exist only for swiftui and react-native sessions, not {}", s.params.framework)));
         }
         s.require_running()?;
         Ok(s)
     }
 
-    /// Move the app to `phase` the way iOS does: through `inactive` between `active` and `background`, one
-    /// guest message and tree per step. The same phase again does nothing.
+    /// Move the app to `phase` the way iOS does: through `inactive` between `active` and `background`, one guest message
+    /// per step (SwiftUI and React Native answer each with a tree). Leaving `active` cancels the touches in progress. The
+    /// same phase again does nothing. Every framework hears it.
     pub fn set_scene_phase(&mut self, id: &str, phase: ScenePhase) -> Result<(), ApiError> {
-        let s = self.require_scenes(id)?;
-        // React Native: AppState follows (`appStateDidChange`); the guest cancels its own touches as it resigns.
-        if s.scene_phase == ScenePhase::Active && phase != ScenePhase::Active && s.is_swiftui() {
-            // iOS cancels the app's touches as it resigns active; the input gate would otherwise strand them.
-            let (scene, version, _) = self.scene(id)?;
-            let s = self.get(id)?;
-            let inter = s.frame.parts().inter;
-            inter.version = version;
-            let effect = inter.cancel_touches(&scene);
-            s.invalidate_scene();
-            s.send_effect(effect)?;
-        }
-        let s = self.get(id)?;
-        for step in s.scene_phase.steps_to(phase) {
-            s.send_and_wait_tree(&HostMessage::ScenePhase { phase: step })?;
-            s.scene_phase = step;
-        }
-        s.invalidate_scene();
-        Ok(())
+        self.op(id, Input::ScenePhase { phase }).map(drop)
     }
 
     /// The system opens `url` in the app. An app not in front comes forward first and gets the URL while
@@ -207,8 +189,9 @@ impl Host {
             return Err(err(ErrorCode::Unsupported, "open_url exists only for iOS react-native sessions"));
         }
         let s = self.require_scenes(id)?;
-        let foreground = s.scene_phase != ScenePhase::Active;
-        if s.scene_phase == ScenePhase::Background {
+        let phase = s.frame.view().scene_phase;
+        let foreground = phase != ScenePhase::Active;
+        if phase == ScenePhase::Background {
             self.set_scene_phase(id, ScenePhase::Inactive)?;
         }
         let s = self.get(id)?;
@@ -237,8 +220,9 @@ impl Host {
             return Err(err(ErrorCode::Unsupported, "activities require a SwiftUI session"));
         }
         s.require_running()?;
-        let foreground = s.scene_phase != ScenePhase::Active;
-        if s.scene_phase == ScenePhase::Background {
+        let phase = s.frame.view().scene_phase;
+        let foreground = phase != ScenePhase::Active;
+        if phase == ScenePhase::Background {
             self.set_scene_phase(id, ScenePhase::Inactive)?;
         }
         let s = self.get(id)?;
@@ -273,7 +257,7 @@ impl Host {
             "device": env.device.name, "os_version": s.os_version(), "safe_area": {"top": env.device.safe_top, "bottom": env.device.safe_bottom},
             "focus": s.frame.view().focus, "island": env.device.island.map(|(x, y, w, h)| json!({"x": x, "y": y, "width": w, "height": h})),
             "scale": env.scale, "appearance": env.appearance, "tree_version": s.tree_version(),
-            "scene_phase": s.scene_phase.as_str(),
+            "scene_phase": s.frame.view().scene_phase.as_str(),
         }))
     }
 
@@ -302,11 +286,6 @@ impl Host {
         Ok(())
     }
 
-    /// The tree a React Native input is interpreted against (`RnCtx::root`).
-    fn rn_root(s: &Session) -> Result<Arc<ViewNode>, ApiError> {
-        s.tree().map(|t| t.1).ok_or_else(|| err(ErrorCode::InvalidState, "no tree"))
-    }
-
     /// The presented scene of the current tree, its version and the device scale, brought up to date (new trees, layout
     /// after interaction, animation frames) without settling with the guest.
     pub(crate) fn build(&mut self, id: &str) -> Result<(Arc<Scene>, u64, f64), ApiError> {
@@ -319,96 +298,35 @@ impl Host {
         }
     }
 
-    /// Keep the SwiftUI guest's monotonic clock aligned with host `clock_ms` before an input
-    /// starts new timers, animators, or completion callbacks (the Frame Loop's `SyncClock`).
-    fn sync_guest_clock(&mut self, id: &str) -> Result<(), ApiError> {
-        self.get(id)?.apply(Input::SyncClock)
-    }
-
-    /// Returns `(hit node id, action dispatched)`. `click` = down + up. A hit on a text field
-    /// focuses it (action = false); any other click unfocuses. `scroll` hits the scroller and
-    /// never reaches the guest. The state machine is `onesim_render::Interaction`.
-    pub fn pointer(&mut self, id: &str, ev: PointerEvent) -> Result<(Option<String>, bool), ApiError> {
-        self.get(id)?.require_input()?;
-        self.sync_guest_clock(id)?;
-        let (scene, version, _) = self.scene(id)?;
-        // A double tap off gesture views is two clicks.
-        if ev.kind == PointerKind::DoubleClick && (self.get(id)?.is_rn() || !scene.gesture_touch_at(ev.x, ev.y)) {
-            let click = PointerEvent { kind: PointerKind::Click, ..ev };
-            let first = self.pointer(id, click)?;
-            let second = self.pointer(id, click)?;
-            return Ok((second.0.or(first.0), first.1 || second.1));
-        }
+    /// Run one input operation in the Frame Loop and wait for the replies it asks for: settle first (the input meets the
+    /// Scene the app shows), and React Native settles again after (its trees and layout frames). The loop syncs the
+    /// SwiftUI guest's clock first and refuses input unless the app is active.
+    fn op(&mut self, id: &str, input: Input) -> Result<OpReport, ApiError> {
+        self.get(id)?.require_running()?;
+        self.scene(id)?;
+        let reports = self.get(id)?.apply(input)?;
         if self.get(id)?.is_rn() {
-            if ev.kind == PointerKind::Drag && scene.scroll_target(ev.x, ev.y).is_some_and(|i| scene.nodes[i].tag.is_some()) {
-                return self.rn_whole_drag(id, &scene, ev);
-            }
-            return self.rn_pointer(id, &scene, version, ev);
+            self.scene(id)?;
         }
-        let s = self.get(id)?;
-        let input = s.is_swiftui().then(|| swift_pointer(&scene, ev)).flatten();
-        let inter = s.frame.parts().inter;
-        inter.version = version;
-        let effect = inter.pointer(&scene, ev);
-        let out = (inter.hit.clone(), inter.acted);
-        s.invalidate_scene();
-        s.send_effect(effect)?;
-        if let Some(input) = input {
-            s.send_swift_input(input)?;
+        let report = reports.into_iter().last().unwrap_or_default();
+        match report.error {
+            Some(e @ (OpError::Inactive { .. } | OpError::Rejected { .. })) => Err(err(ErrorCode::InvalidState, e.to_string())),
+            Some(e @ OpError::Unanswered) => Err(err(ErrorCode::RuntimeError, e.to_string())),
+            None => Ok(report),
         }
-        Ok(out)
     }
 
+    /// Returns `(hit node id, action dispatched)`. `click` = down + up; a double click off gesture views is two clicks.
+    /// A hit on a text field focuses it (action = false); any other click unfocuses. `scroll` hits the scroller and
+    /// never reaches the guest. The state machine is `onesim_render::Interaction` (React Native: `rn_input`).
+    pub fn pointer(&mut self, id: &str, ev: PointerEvent) -> Result<(Option<String>, bool), ApiError> {
+        let r = self.op(id, Input::Pointer { event: ev })?;
+        Ok((r.hit, r.acted))
+    }
+
+    /// An Apple Pencil double tap or squeeze at (x, y). Returns whether the SwiftUI view under it handled it.
     pub fn pencil(&mut self, id: &str, x: f64, y: f64, phase: PencilPhase, pose: Option<PencilPose>) -> Result<bool, ApiError> {
-        let s = self.get(id)?;
-        s.require_input()?;
-        if !s.is_swiftui() {
-            return Err(err(ErrorCode::Unsupported, "Pencil events require a SwiftUI session"));
-        }
-        self.sync_guest_clock(id)?;
-        let (scene, _, _) = self.scene(id)?;
-        let hit = scene.hit_where(x, y, |n| n.swift_input.as_ref().is_some_and(|t| {
-            if phase == PencilPhase::DoubleTap { t.pencil_tap } else { t.pencil_squeeze }
-        }));
-        let Some(target) = hit.and_then(|i| scene.nodes[i].swift_input.as_ref()) else { return Ok(false) };
-        let s = self.get(id)?;
-        s.send_swift_input(SwiftInputEvent::Pencil { target: target.id.clone(), phase, pose })
-    }
-
-    /// A whole `drag` on a React Native scroll view, run as live phases (each settles first): JS gets the touch and
-    /// a move inside the slop, so a PanResponder around the list can claim it, before the scroll view takes it at the
-    /// slop. Lifted at rest (no fling); the content lags the finger by the slop, as on iOS.
-    fn rn_whole_drag(&mut self, id: &str, scene: &Scene, ev: PointerEvent) -> Result<(Option<String>, bool), ApiError> {
-        use onesim_render::DragPhase;
-        let hit = scene.hit_test(ev.x, ev.y).map(|i| scene.nodes[i].id.clone());
-        let (x, y, len) = (ev.x, ev.y, ev.dx.hypot(ev.dy));
-        let mut t = self.get(id)?.frame.view().clock.clock_ms;
-        self.drag(id, DragPhase::Begin, x, y, t)?;
-        // Inside the slop, just past it, then on to the end in 16 ms steps.
-        let mut stops = vec![5.0, 11.0];
-        stops.extend((1..=8).map(|i| len * f64::from(i) / 8.0));
-        for d in stops.into_iter().filter(|d| *d <= len) {
-            t += 16.0;
-            let f = d / len;
-            self.drag(id, DragPhase::Move, x + ev.dx * f, y + ev.dy * f, t)?;
-        }
-        self.drag(id, DragPhase::End, x + ev.dx, y + ev.dy, t + 1000.0)?;
-        let _ = self.scene(id)?;
-        Ok((hit, false))
-    }
-
-    /// React Native pointer input (`onesim_render::rn_input`), then settle and push the new layout.
-    fn rn_pointer(&mut self, id: &str, scene: &Scene, version: u64, ev: PointerEvent) -> Result<(Option<String>, bool), ApiError> {
-        let s = self.get(id)?;
-        let root = Self::rn_root(s)?;
-        let cx = RnCtx { scene, root: &root, keyboard: s.keyboard_height() };
-        let p = s.frame.parts();
-        p.inter.version = version;
-        let (hit, acted, out) = p.rn.pointer(p.inter, &cx, ev);
-        s.invalidate_scene();
-        s.send_out(out)?;
-        let _ = self.scene(id);
-        Ok((hit, acted))
+        Ok(self.op(id, Input::Pencil { x, y, phase, pose })?.acted)
     }
 
     /// Live viewers (native window): lay out the current tree and hand the scene, the shared fonts and the tree
@@ -489,107 +407,25 @@ impl Host {
     /// with its release velocity (see [`Host::tick`]); sheets follow too. Returns whether the scene changed.
     /// React Native receives each phase on the same Fabric target and supplies its own gesture behavior.
     pub fn drag(&mut self, id: &str, phase: onesim_render::DragPhase, x: f64, y: f64, t_ms: f64) -> Result<bool, ApiError> {
-        self.get(id)?.require_input()?;
-        self.sync_guest_clock(id)?;
-        let (scene, version, _) = self.scene(id)?;
-        let s = self.get(id)?;
-        s.frame.parts().inter.version = version;
-        // React Native: touches go to the touched Fabric view, scrolls to the host; later trees arrive through
-        // render.updated, so the live caller never waits for a commit.
-        if s.is_rn() {
-            let root = Self::rn_root(s)?;
-            let cx = RnCtx { scene: &scene, root: &root, keyboard: s.keyboard_height() };
-            let p = s.frame.parts();
-            let out = p.rn.drag(p.inter, &cx, phase, x, y, t_ms);
-            let changed = out.iter().any(|o| matches!(o, Out::Effect(e) if *e != onesim_render::Effect::None));
-            s.invalidate_scene();
-            s.send_out(out)?;
-            return Ok(changed);
-        }
-        let effect = s.frame.parts().inter.drag(&scene, phase, x, y, t_ms);
-        let changed = effect != onesim_render::Effect::None;
-        if changed {
-            s.invalidate_scene();
-        }
-        s.send_effect(effect)?;
-        Ok(changed)
+        self.drag_samples(id, vec![DragSample { phase: phase.into(), x, y, t_ms }])
     }
 
-    /// Keyboard input for the focused text field. The host computes the new text and sends it
-    /// to the guest as `text_input`.
+    /// A batch of live drag samples, in order (one layout for the batch; a cancel settles the touch). Returns whether the
+    /// scene changed.
+    pub fn drag_samples(&mut self, id: &str, samples: Vec<DragSample>) -> Result<bool, ApiError> {
+        Ok(self.op(id, Input::Drag { samples })?.changed)
+    }
+
+    /// Keyboard input for the focused text field, as a script types it (exactly as given). The host computes the new
+    /// text and sends it to the guest as `text_input`.
     pub fn keyboard(&mut self, id: &str, ev: KeyboardEvent) -> Result<(), ApiError> {
-        self.get(id)?.require_input()?;
-        self.sync_guest_clock(id)?;
-        let ev = match ev {
-            KeyboardEvent::Press { key, characters, modifiers, phase } => {
-                return self.swift_key(id, key, characters, modifiers, phase);
-            }
-            ev => ev,
-        };
-        let session = self.get(id)?;
-        if let KeyboardEvent::Key { key } = &ev {
-            let standard = matches!(key.as_str(), "backspace" | "enter" | "back" | "copy" | "select_all");
-            let compose = session.is_compose() && matches!(key.as_str(), "tab" | "shift_tab" | "escape" | "space");
-            if !standard && !compose {
-                return Err(err(ErrorCode::Unsupported, format!("unknown key {key:?}")));
-            }
-        }
-        let (scene, version, _) = self.scene(id)?;
-        let s = self.get(id)?;
-        s.frame.parts().inter.version = version;
-        if s.is_rn() {
-            let root = Self::rn_root(s)?;
-            let cx = RnCtx { scene: &scene, root: &root, keyboard: s.keyboard_height() };
-            let p = s.frame.parts();
-            let out = p.rn.keyboard(p.inter, &cx, ev).map_err(|m| err(ErrorCode::InvalidState, m))?;
-            s.invalidate_scene();
-            s.send_out(out)?;
-            self.scene(id)?;
-            return Ok(());
-        }
-        let effect = s.frame.parts().inter.keyboard(&scene, ev).map_err(|m| err(ErrorCode::InvalidState, m))?;
-        s.invalidate_scene();
-        s.send_effect(effect)
+        self.keyboard_from(id, ev, Source::Scripted)
     }
 
-    fn swift_key(&mut self, id: &str, key: String, characters: String, modifiers: u32, phase: KeyPhase) -> Result<(), ApiError> {
-        if !self.get(id)?.is_swiftui() {
-            return Err(err(ErrorCode::Unsupported, "key presses require a SwiftUI session"));
-        }
-        let (scene, _, _) = self.scene(id)?;
-        let start = scene.nodes.iter().rposition(|n| n.kind == "scrim").unwrap_or(0);
-        let hooks = || scene.nodes[start..].iter().filter_map(|n| n.swift_input.as_ref());
-        let targets: Vec<_> = hooks().filter(|t| t.keyboard).map(|t| t.id.clone()).collect();
-        let focusable: Vec<_> = hooks().filter(|t| t.focus).map(|t| t.id.clone()).collect();
-        if !targets.is_empty() || !focusable.is_empty() {
-            let s = self.get(id)?;
-            let text_focus = s.frame.view().focus.map(str::to_owned);
-            if s.send_swift_input(SwiftInputEvent::Key {
-                key: key.clone(), characters: characters.clone(), modifiers, phase, text_focus, targets, focusable,
-            })? {
-                return Ok(());
-            }
-        }
-        if phase == KeyPhase::Up {
-            return Ok(());
-        }
-        // Prefer the existing text editing path for unhandled hardware events.
-        const CONTROL_OR_COMMAND: u32 = (1 << 2) | (1 << 4);
-        let editing = match key.as_str() {
-            "\u{8}" | "\u{7f}" => Some("backspace"),
-            "\r" => Some("enter"),
-            "a" | "A" if modifiers & CONTROL_OR_COMMAND != 0 => Some("select_all"),
-            "c" | "C" if modifiers & CONTROL_OR_COMMAND != 0 => Some("copy"),
-            _ => None,
-        };
-        let ev = if let Some(key) = editing {
-            KeyboardEvent::Key { key: key.into() }
-        } else if modifiers & CONTROL_OR_COMMAND == 0 && !characters.is_empty() && !characters.chars().any(char::is_control) {
-            KeyboardEvent::Text { text: characters }
-        } else {
-            return Ok(());
-        };
-        self.keyboard(id, ev)
+    /// Keyboard input typed by `source`: a person's letters typed while shift is on come out capitalized, as on the
+    /// software keyboard.
+    pub fn keyboard_from(&mut self, id: &str, event: KeyboardEvent, source: Source) -> Result<(), ApiError> {
+        self.op(id, Input::Key { event, source }).map(drop)
     }
 
     /// A copy or speech request from the simulated selection toolbar.
@@ -642,27 +478,9 @@ impl Host {
         s.set_env(EnvChange { device: Some(dev.name.into()), viewport: Some(dev.viewport), scale: Some(dev.scale), ..Default::default() })
     }
 
-    /// Hide the software keyboard by blurring the focused field.
+    /// Hide the software keyboard by blurring the focused field (nothing happens without one).
     pub fn hide_keyboard(&mut self, id: &str) -> Result<(), ApiError> {
-        let s = self.get(id)?;
-        s.require_running()?;
-        if s.is_swiftui() {
-            self.sync_guest_clock(id)?;
-            let (scene, version, _) = self.scene(id)?;
-            let s = self.get(id)?;
-            let inter = s.frame.parts().inter;
-            inter.version = version;
-            let effect = inter.blur_text(&scene);
-            s.invalidate_scene();
-            return s.send_effect(effect);
-        }
-        let before = s.frame.parts().inter.focus.take();
-        s.invalidate_scene();
-        if s.is_rn() {
-            s.sync_focus(before)?;
-            self.scene(id)?;
-        }
-        Ok(())
+        self.op(id, Input::HideKeyboard).map(drop)
     }
 
     /// React Native native-module inventory reported by the guest (empty until it has booted).
@@ -697,39 +515,3 @@ impl Host {
     }
 }
 
-fn swift_pointer(scene: &Scene, ev: PointerEvent) -> Option<SwiftInputEvent> {
-    if ev.kind == PointerKind::Hover && scene.nodes.iter().any(|n| n.swift_input.as_ref().is_some_and(|t| t.hover)) {
-        let mut targets = Vec::new();
-        let mut hit = scene.hit_where(ev.x, ev.y, |n| {
-            n.swift_input.as_ref().is_some_and(|t| t.hover) || n.field.is_some() || n.action.is_some()
-        });
-        while let Some(i) = hit {
-            let node = &scene.nodes[i];
-            if let Some(target) = node.swift_input.as_ref().filter(|t| t.hover) {
-                targets.push(HoverTarget { id: target.id.clone(), x: ev.x - node.bounds.x, y: ev.y - node.bounds.y });
-            }
-            hit = node.parent;
-        }
-        return Some(SwiftInputEvent::Hover { x: ev.x, y: ev.y, targets });
-    }
-    if !matches!(ev.kind, PointerKind::Click | PointerKind::Up)
-        || !scene.nodes.iter().any(|n| n.swift_input.as_ref().is_some_and(|t| t.focus)) {
-        return None;
-    }
-    let mut hit = scene.hit_where(ev.x, ev.y, |n| {
-        n.swift_input.as_ref().is_some_and(|t| t.focus) || n.field.is_some() || n.action.is_some()
-            || n.kind == "keyboard" || n.role == onesim_render::Role::Key
-    });
-    while let Some(i) = hit {
-        let node = &scene.nodes[i];
-        if node.role == onesim_render::Role::Key || node.kind == "keyboard" {
-            return None;
-        }
-        if node.field.is_some() { break; }
-        if let Some(target) = node.swift_input.as_ref().filter(|t| t.focus) {
-            return Some(SwiftInputEvent::Focus { target: Some(target.id.clone()) });
-        }
-        hit = node.parent;
-    }
-    Some(SwiftInputEvent::Focus { target: None })
-}

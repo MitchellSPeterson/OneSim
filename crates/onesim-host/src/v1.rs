@@ -145,7 +145,7 @@ impl Host {
             }
             "send_keyboard_event" => {
                 let a: KeyboardParams = p(params)?;
-                self.keyboard(&a.session_id, a.event)?;
+                self.keyboard_from(&a.session_id, a.event.event, a.event.source)?;
                 ok(json!({}))
             }
             "tick" => {

@@ -371,6 +371,43 @@ impl RnInput {
         out
     }
 
+    /// The touch in progress was cancelled (the browser lost the pointer, the system took the touch) at (x, y) and
+    /// `t_ms` (now when `None`): JS hears a `cancel` (never an `end`, which would fire a press), and a scroll the host
+    /// owns settles as if lifted at rest.
+    pub fn cancel(&mut self, inter: &mut Interaction, cx: &RnCtx, x: f64, y: f64, t_ms: Option<f64>) -> Vec<Out> {
+        let scene = cx.scene;
+        let t_ms = t_ms.unwrap_or_else(now_ms);
+        let mut out = vec![];
+        if matches!(self.drag, DragOwner::Native | DragOwner::Scroll) {
+            out.push(Out::Effect(inter.cancel_touches(scene)));
+            out.extend(self.scrolled(inter, scene));
+            if let Some(n) = self.scroller.take().and_then(|id| scene.nodes.iter().find(|n| n.id == id)) {
+                let off = inter.scroll.get(&n.id).copied().or(n.scroll.map(|i| i.offset)).unwrap_or_default();
+                out.extend(scroll_message(n, ScrollPhase::End, off));
+            }
+        }
+        if let Some(n) = self.touch.take().and_then(|t| scene.nodes.iter().find(|n| n.tag == Some(t))) {
+            out.push(Out::Send(touch_message(TouchPhase::Cancel, n, x, y, t_ms), Wait::None));
+        }
+        self.drag = DragOwner::None;
+        self.scroller = None;
+        out
+    }
+
+    /// The app resigned active: the guest cancels its own touches, so the host forgets the one in progress (a later
+    /// lift must not end a touch JS already cancelled). A scroll the host owns settles at rest.
+    pub fn forget_touches(&mut self, inter: &mut Interaction, scene: &Scene) -> Vec<Out> {
+        let mut out = vec![];
+        if matches!(self.drag, DragOwner::Native | DragOwner::Scroll) {
+            out.push(Out::Effect(inter.cancel_touches(scene)));
+            out.extend(self.scrolled(inter, scene));
+        }
+        self.touch = None;
+        self.drag = DragOwner::None;
+        self.scroller = None;
+        out
+    }
+
     /// Settle a pending drag (the guest's answer, or none in time): JS keeps the touch when a recognizer `captured`
     /// it, a blocking JS responder contains the scroller (RCTScrollView's `_shouldDisableScrollInteraction`) or the
     /// scroller is gone; otherwise the scroller takes the pan from where the finger passed the slop (the content lags
@@ -425,9 +462,6 @@ impl RnInput {
     pub fn keyboard(&mut self, inter: &mut Interaction, cx: &RnCtx, ev: onesim_protocol::KeyboardEvent) -> Result<Vec<Out>, &'static str> {
         let before = inter.focus.clone();
         let effect = inter.keyboard(cx.scene, ev)?;
-        if let Effect::TextInput { text, .. } = &effect {
-            inter.shift = autocap(text); // typed text drops (or raises) shift like the real keyboard
-        }
         let mut out = vec![Out::Effect(effect)];
         match before {
             Some(b) if inter.focus.is_none() => out.extend(submit(inter, cx.root, &b)),

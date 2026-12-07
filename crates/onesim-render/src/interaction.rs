@@ -1340,6 +1340,27 @@ impl Interaction {
         action.map_or(Effect::Redraw, |id| Effect::Action { id, version: self.version })
     }
 
+    /// `text` as a person typing it on the software keyboard enters it: a letter typed while shift is on comes out
+    /// capitalized, and shift then follows the field's auto-capitalization (sentence starts, newlines, the field's
+    /// `autocapitalization`; never in a secure field), as tapping the keys does. Unchanged without a focused field.
+    pub fn typed_by_hand(&self, scene: &Scene, text: &str) -> String {
+        let Some(node) = self.focused_field(scene) else { return text.to_string() };
+        let mut value = node.value.clone().unwrap_or_default();
+        let mut shift = self.shift;
+        let mut out = String::with_capacity(text.len());
+        for c in text.chars() {
+            let start = out.len();
+            if shift && c.is_alphabetic() {
+                out.extend(c.to_uppercase());
+            } else {
+                out.push(c);
+            }
+            value.push_str(&out[start..]);
+            shift = input_shift(node, &value);
+        }
+        out
+    }
+
     fn focused_field<'a>(&self, scene: &'a Scene) -> Option<&'a crate::Node> {
         self.focus.as_ref().and_then(|f| scene.nodes.iter().find(|n| &n.id == f && n.field.is_some() && !n.disabled))
     }

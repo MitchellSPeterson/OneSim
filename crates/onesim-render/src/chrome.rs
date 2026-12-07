@@ -111,7 +111,7 @@ impl Keypad {
 
 /// Auto-capitalization: start of text, or after sentence punctuation plus a space.
 pub fn autocap(text: &str) -> bool {
-    text.is_empty() || [". ", "! ", "? "].iter().any(|p| text.ends_with(p))
+    text.is_empty() || text.ends_with('\n') || [". ", "! ", "? "].iter().any(|p| text.ends_with(p))
 }
 
 fn c(r: u8, g: u8, b: u8, a: f32) -> Color {
