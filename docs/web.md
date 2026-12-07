@@ -141,7 +141,8 @@ version, and an incompatible pair triggers CPU fallback.
   (`resolve_label`, the CLI's `--click LABEL`) lives next to it.
 - **JS exports** (small, scratch-buffer based for strings): `simcore_web_pointer(kind,x,y)` (0 down, 1 up,
   2 click; points), `simcore_web_scroll(x,y,dx,dy)`, `simcore_web_drag(phase,x,y,t_ms)` (0 begin at the
-  touch-down point, 1 move, 2 end), `simcore_web_tick(dt_ms)` (advance momentum/bounce; 1 while moving),
+  touch-down point, 1 move, 2 end), `simcore_web_tick(dt_ms)` (the Frame Loop's tick: a due guest tick, animations, momentum/bounce and a held finger, in
+  the native host's order; 1 while anything moves or the frame changed; a negative or non-finite `dt_ms` is refused),
   `simcore_web_key(kind,len)` (text / `backspace` / `enter`
   from the scratch buffer; only while a field is focused), `set_viewport`, `set_dark`, `set_ios` (0 = 26.5, 1 = 27.2),
   `set_dynamic_type` (index into the 12 Dynamic Type sizes), `set_scale`, `focused`,

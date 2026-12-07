@@ -362,6 +362,73 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_guest_answers_its_tick_from_inside_the_callback() {
+        thread_local! { static TICKS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) }; }
+        fn line(json: &str) {
+            let c = std::ffi::CString::new(json).unwrap();
+            unsafe { simcore_send_line(c.as_ptr()) };
+        }
+        // Like the Swift runtime: on a tick, commit a tree with the time on it, then ask for the next tick.
+        unsafe extern "C" fn guest(_: *mut c_void, l: *const c_char) {
+            let msg: serde_json::Value = serde_json::from_str(&std::ffi::CStr::from_ptr(l).to_string_lossy()).unwrap();
+            if msg["type"] == "tick" {
+                let time = msg["time"].as_f64().unwrap();
+                let n = TICKS.with(|t| {
+                    t.borrow_mut().push(time);
+                    t.borrow().len() as u64
+                });
+                let tree = format!(r#"{{"kind":"text","id":"t","text":"at {time}"}}"#);
+                assert_eq!(simcore_submit_tree(tree.as_ptr(), tree.len(), n + 1), 0);
+                line(if n < 2 { r#"{"type":"schedule","afterMs":16}"# } else { r#"{"type":"schedule"}"# });
+            }
+        }
+        let _ = simcore_web_init(200.0, 200.0, 1.0, 0);
+        simcore_runtime_set_layout_callback(Some(guest));
+        let tree = r#"{"kind":"text","id":"t","text":"start"}"#;
+        assert_eq!(unsafe { simcore_submit_tree(tree.as_ptr(), tree.len(), 1) }, 0);
+        line(r#"{"type":"schedule","afterMs":16}"#);
+        assert_eq!(simcore_web_tick(10.0), 1, "a guest tick is coming: keep ticking");
+        assert!(TICKS.with(|t| t.borrow().is_empty()));
+        assert_eq!(simcore_web_tick(10.0), 1);
+        assert_eq!(TICKS.with(|t| t.borrow().clone()), [20.0]);
+        assert_eq!(with(|s| (s.frame.view().tree.unwrap().version, s.frame.view().clock.guest_due_ms)), (2, Some(36.0)));
+        assert!(with(|s| s.frame.view().awaiting.is_none()), "answered inside the callback");
+        assert_eq!(simcore_web_tick(16.0), 1, "the guest's tree from inside the tick is a new frame");
+        assert_eq!(TICKS.with(|t| t.borrow().clone()), [20.0, 36.0]);
+        // The guest asked for nothing more: at rest.
+        assert_eq!(simcore_web_tick(16.0), 0);
+        assert_eq!(with(|s| s.frame.view().clock.guest_due_ms), None);
+        // Before an input, a guest that lags the clock hears the time first.
+        simcore_web_pointer(2, 5.0, 5.0);
+        assert_eq!(TICKS.with(|t| t.borrow().clone()), [20.0, 36.0, 52.0]);
+        // A bad duration moves nothing.
+        assert_eq!(simcore_web_tick(-1.0), 0);
+        assert_eq!(simcore_web_tick(f64::NAN), 0);
+        assert_eq!(with(|s| s.frame.view().clock.clock_ms), 52.0);
+        simcore_runtime_set_layout_callback(None);
+    }
+
+    #[test]
+    fn a_finger_held_on_a_gesture_view_is_reported_on_ticks() {
+        thread_local! { static PHASES: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) }; }
+        unsafe extern "C" fn on_gesture(_: *mut c_void, phase: i32, _: f64, _: *const f64, _: usize, _: *const *const c_char, _: *const f64, _: usize) {
+            PHASES.with(|p| p.borrow_mut().push(phase));
+        }
+        let _ = simcore_web_init(200.0, 300.0, 1.0, 0);
+        simcore_runtime_set_gesture_callback(Some(on_gesture));
+        let tree = r#"{"kind":"rectangle","id":"r","modifiers":[{"frame":{"width":200.0,"height":300.0}},{"gesture":{"key":"r#g0","pans":false}}]}"#;
+        assert_eq!(unsafe { simcore_submit_tree(tree.as_ptr(), tree.len(), 1) }, 0);
+        simcore_web_drag(0, 100.0, 150.0, 0.0);
+        assert_eq!(simcore_web_tick(16.0), 1, "a held finger keeps the page ticking");
+        assert_eq!(PHASES.with(|p| p.borrow().clone()), vec![0]);
+        assert_eq!(simcore_web_tick(100.0), 1);
+        assert_eq!(PHASES.with(|p| p.borrow().clone()), vec![0, 1], "reported again while it rests");
+        simcore_web_drag(2, 100.0, 150.0, 200.0);
+        assert_eq!(simcore_web_tick(16.0), 0);
+        simcore_runtime_set_gesture_callback(None);
+    }
+
+    #[test]
     fn web_tick_redraws_final_settling_frame() {
         let _ = simcore_web_init(200.0, 200.0, 1.0, 0);
         let t1 = r#"{"kind":"rectangle","id":"r","modifiers":[{"frame":{"width":40.0,"height":40.0}}]}"#;

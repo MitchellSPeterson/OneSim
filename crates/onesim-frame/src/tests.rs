@@ -4,7 +4,7 @@
 #![allow(unused_must_use)]
 
 use super::*;
-use onesim_render::{Glyph, DEFAULT_ANDROID_DEVICE, DEFAULT_DEVICE};
+use onesim_render::{DragPhase, Glyph, DEFAULT_ANDROID_DEVICE, DEFAULT_DEVICE};
 use std::cell::RefCell;
 
 fn fonts() -> Fonts {
@@ -138,8 +138,8 @@ fn a_swiftui_refresh_spinner_turns_with_the_clock() {
     assert!(live_applies(Framework::SwiftUi, fl.view().target.unwrap()));
     assert!(fl.view().animating, "a spinning refresh control needs ticks");
     let first = spinner_step(fl.view().scene.unwrap());
-    fl.parts().clock.clock_ms += onesim_render::live::SPINNER_STEP_MS;
-    assert!(fl.refresh(&mut f), "the clock moved the spinner without a layout");
+    let step = fl.handle(tick(onesim_render::live::SPINNER_STEP_MS), &mut f).unwrap();
+    assert!(step.scene_changed, "the clock moved the spinner without a layout");
     assert_ne!(spinner_step(fl.view().scene.unwrap()), first);
     assert!(!fl.refresh(&mut f), "same clock: nothing to redraw");
     // Refreshing ends: the live pass stops.
@@ -426,4 +426,375 @@ fn pump_passes_a_refusal_through() {
     let cell = Cell(RefCell::new((swiftui(), fonts())));
     pump(&cell, Replies::Inline, tree(2, TEXT), |_| {}).unwrap();
     assert_eq!(pump(&cell, Replies::Inline, tree(1, TEXT), |_| panic!("nothing to deliver")), Err(Refused::StaleTree { got: 1, have: 2 }));
+}
+
+// ---- Ticks and the session clock ----
+
+fn tick(dt_ms: f64) -> Input {
+    Input::Tick { dt_ms }
+}
+
+fn schedule(after_ms: Option<f64>) -> Input {
+    Input::Guest { message: GuestMessage::Schedule { after_ms } }
+}
+
+fn ticks_sent(step: &Step) -> Vec<f64> {
+    step.send.iter().filter_map(|m| if let HostMessage::Tick { time } = m { Some(*time) } else { None }).collect()
+}
+
+#[test]
+fn a_tick_moves_the_clock_and_a_bad_duration_is_refused() {
+    let mut fl = swiftui();
+    let mut f = fonts();
+    fl.handle(tree(1, TEXT), &mut f).unwrap();
+    fl.handle(tick(0.0), &mut f).unwrap();
+    assert_eq!(fl.view().clock.clock_ms, 0.0);
+    fl.handle(tick(16.5), &mut f).unwrap();
+    assert_eq!(fl.view().clock.clock_ms, 16.5);
+    for bad in [-1.0, -0.0001, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(matches!(fl.handle(tick(bad), &mut f), Err(Refused::Invalid { .. })), "{bad}");
+    }
+    assert_eq!(fl.view().clock.clock_ms, 16.5, "a refused tick moves nothing");
+    // Before any tree, the clock still runs.
+    let mut empty = swiftui();
+    let step = empty.handle(tick(100.0), &mut f).unwrap();
+    assert!(!step.scene_changed && step.send.is_empty());
+    assert_eq!(empty.view().clock.clock_ms, 100.0);
+}
+
+#[test]
+fn a_due_guest_tick_goes_out_once_and_waits_for_the_guests_schedule() {
+    let mut fl = swiftui();
+    let mut f = fonts();
+    fl.handle(tree(1, &animated_box(50, None, "0")), &mut f).unwrap();
+    fl.handle(schedule(Some(16.0)), &mut f).unwrap();
+    assert_eq!(fl.view().clock.guest_due_ms, Some(16.0));
+    assert!(fl.view().animating, "a due guest tick keeps the Driver ticking");
+    assert!(fl.handle(tick(10.0), &mut f).unwrap().send.is_empty(), "not due yet");
+    let step = fl.handle(tick(6.0), &mut f).unwrap();
+    assert_eq!(ticks_sent(&step), [16.0]);
+    assert_eq!(step.awaiting, Some(Awaiting::TickSchedule));
+    assert_eq!(fl.view().clock.guest_clock_ms, 16.0);
+    // The Guest re-renders on its tick: the tree is laid out, but the tick is answered only by the schedule.
+    let step = fl.handle(tree(2, &animated_box(50, None, "1")), &mut f).unwrap();
+    assert!(step.scene_changed);
+    assert_eq!(step.awaiting, Some(Awaiting::TickSchedule));
+    let step = fl.handle(schedule(None), &mut f).unwrap();
+    assert_eq!(step.awaiting, None);
+    assert_eq!(fl.view().clock.guest_due_ms, None);
+    assert!(!fl.view().animating);
+    assert!(fl.handle(tick(1000.0), &mut f).unwrap().send.is_empty(), "no tick asked for, none sent");
+}
+
+#[test]
+fn a_tick_of_zero_still_delivers_a_guest_tick_that_is_due_now() {
+    let mut fl = swiftui();
+    let mut f = fonts();
+    fl.handle(tree(1, TEXT), &mut f).unwrap();
+    // Negative and NaN delays mean "now"; an infinite one never comes due.
+    for now in [Some(0.0), Some(-5.0), Some(f64::NAN)] {
+        fl.handle(schedule(now), &mut f).unwrap();
+        let step = fl.handle(tick(0.0), &mut f).unwrap();
+        assert_eq!(ticks_sent(&step).len(), 1, "{now:?}");
+        fl.handle(Input::NoReply, &mut f).unwrap();
+    }
+    fl.handle(schedule(Some(f64::INFINITY)), &mut f).unwrap();
+    assert!(fl.handle(tick(3_600_000.0), &mut f).unwrap().send.is_empty());
+}
+
+#[test]
+fn a_silent_guest_is_given_up_on_and_not_ticked_again_until_it_asks() {
+    let mut fl = swiftui();
+    let mut f = fonts();
+    fl.handle(tree(1, TEXT), &mut f).unwrap();
+    fl.handle(schedule(Some(16.0)), &mut f).unwrap();
+    assert_eq!(ticks_sent(&fl.handle(tick(16.0), &mut f).unwrap()).len(), 1);
+    let step = fl.handle(Input::NoReply, &mut f).unwrap();
+    assert!(step.awaiting.is_none() && step.send.is_empty());
+    for _ in 0..10 {
+        let step = fl.handle(tick(16.0), &mut f).unwrap();
+        assert!(step.send.is_empty() && step.awaiting.is_none());
+    }
+    // Its late schedule is still heard.
+    fl.handle(schedule(Some(0.0)), &mut f).unwrap();
+    assert_eq!(ticks_sent(&fl.handle(tick(16.0), &mut f).unwrap()).len(), 1);
+}
+
+#[test]
+fn an_hour_long_tick_finishes_animations_and_ticks_the_guest_once() {
+    let mut fl = swiftui();
+    let mut f = fonts();
+    fl.handle(tree(1, &animated_box(50, None, "0")), &mut f).unwrap();
+    fl.handle(tree(2, &animated_box(150, Some(2), "0")), &mut f).unwrap();
+    fl.handle(schedule(Some(16.0)), &mut f).unwrap();
+    let step = fl.handle(tick(3_600_000.0), &mut f).unwrap();
+    assert_eq!(ticks_sent(&step), [3_600_000.0], "one tick at the new time, not one per missed frame");
+    let target = node(fl.view().target.unwrap(), "b").bounds;
+    let shown = node(fl.view().scene.unwrap(), "b").bounds;
+    assert_eq!((shown.x, shown.w), (target.x, target.w), "the animation ended on its target without overshooting");
+    fl.handle(schedule(Some(16.0)), &mut f).unwrap();
+    assert_eq!(fl.view().clock.guest_due_ms, Some(3_600_016.0), "the Guest's next deadline counts from the new time");
+}
+
+#[test]
+fn a_tick_waits_behind_an_environment_reply_while_animations_move_on() {
+    let mut fl = swiftui();
+    let mut f = fonts();
+    fl.handle(tree(1, &animated_box(50, None, "0")), &mut f).unwrap();
+    fl.handle(tree(2, &animated_box(150, Some(2), "0")), &mut f).unwrap();
+    fl.handle(schedule(Some(16.0)), &mut f).unwrap();
+    let step = fl.handle(env_change(|c| c.appearance = Some(Appearance::Dark)), &mut f).unwrap();
+    assert_eq!(step.awaiting, Some(Awaiting::EnvironmentReply));
+    let before = node(fl.view().scene.unwrap(), "b").bounds.w;
+    let step = fl.handle(tick(100.0), &mut f).unwrap();
+    assert!(step.send.is_empty(), "the tick waits for the environment reply");
+    assert!(step.scene_changed);
+    assert_ne!(node(fl.view().scene.unwrap(), "b").bounds.w, before, "the animation did not wait");
+    // The re-render answers the environment and lets the tick out, stamped with the time it came due.
+    let step = fl.handle(tree(3, &animated_box(150, None, "0")), &mut f).unwrap();
+    assert_eq!(ticks_sent(&step), [100.0]);
+    assert_eq!(step.awaiting, Some(Awaiting::TickSchedule));
+    // And the other way round: an environment change waits for the tick's schedule.
+    let step = fl.handle(env_change(|c| c.appearance = Some(Appearance::Light)), &mut f).unwrap();
+    assert!(step.send.is_empty());
+    let step = fl.handle(schedule(None), &mut f).unwrap();
+    assert!(matches!(step.send[..], [HostMessage::Environment { appearance: Appearance::Light, .. }]));
+    assert_eq!(step.awaiting, Some(Awaiting::EnvironmentReply));
+}
+
+#[test]
+fn sync_clock_brings_only_a_lagging_swiftui_guest_up_to_time() {
+    let mut f = fonts();
+    let mut fl = swiftui();
+    fl.handle(tree(1, TEXT), &mut f).unwrap();
+    assert!(fl.handle(Input::SyncClock, &mut f).unwrap().send.is_empty(), "already in step");
+    fl.handle(tick(50.0), &mut f).unwrap();
+    let step = fl.handle(Input::SyncClock, &mut f).unwrap();
+    assert_eq!((ticks_sent(&step), step.awaiting), (vec![50.0], Some(Awaiting::TickSchedule)));
+    fl.handle(schedule(None), &mut f).unwrap();
+    assert!(fl.handle(Input::SyncClock, &mut f).unwrap().send.is_empty());
+
+    // Compose and React Native Guests keep no clock of their own: no tick, no barrier, a `schedule` is not theirs.
+    let android = Environment::for_device(*device(DEFAULT_ANDROID_DEVICE).unwrap());
+    for mut fl in [FrameLoop::new(Framework::Compose, android), FrameLoop::new(Framework::ReactNative, env())] {
+        let step = fl.handle(schedule(Some(0.0)), &mut f).unwrap();
+        assert_eq!(step.unhandled.len(), 1);
+        assert_eq!(fl.view().clock.guest_due_ms, None);
+        for input in [tick(50.0), Input::SyncClock] {
+            let step = fl.handle(input, &mut f).unwrap();
+            assert!(step.send.is_empty() && step.awaiting.is_none());
+        }
+    }
+}
+
+const SCROLLER: &str = r#"{"kind":"scroll","id":"scroll","child":{"kind":"rectangle","id":"rect","modifiers":[{"frame":{"height":3000}}]}}"#;
+
+/// A quick upward swipe on `id`, as a Driver would feed it, leaving the scroller to coast.
+fn fling(fl: &mut FrameLoop, f: &mut Fonts, id: &str) {
+    let b = node(fl.view().scene.unwrap(), id).bounds;
+    let (x, y) = (b.x + b.w / 2.0, b.y + b.h * 0.8);
+    for (phase, dy, t) in [(DragPhase::Begin, 0.0, 0.0), (DragPhase::Move, -100.0, 16.0), (DragPhase::Move, -200.0, 32.0), (DragPhase::End, -200.0, 40.0)] {
+        let p = fl.parts();
+        let scene = p.scene.unwrap();
+        p.inter.drag(scene, phase, x, y + dy, t);
+        fl.invalidate(Dirty::Layout);
+        fl.refresh(f);
+    }
+}
+
+
+/// Drift #20: the web ran scroll *instead of* the animator, and spinners only when nothing else moved. One tick moves
+/// them all.
+#[test]
+fn one_tick_moves_the_animation_scroll_momentum_and_spinners_together() {
+    let mut f = fonts();
+    let mut fl = swiftui();
+    let with = |w: u32, token: Option<u64>| {
+        let animation = token.map(|t| format!(r#","modifiers":[{{"animation":{{"curve":"linear","duration":0.6,"token":{t}}}}}]"#)).unwrap_or_default();
+        format!(
+            r#"{{"kind":"vstack","id":"s"{animation},"children":[{{"kind":"rectangle","id":"b","modifiers":[{{"frame":{{"width":{w},"height":20}}}}]}},
+            {{"kind":"vstack","id":"half","modifiers":[{{"frame":{{"height":300}}}}],"children":[{SCROLLER}]}},{REFRESHING}]}}"#
+        )
+    };
+    fl.handle(tree(1, &with(50, None)), &mut f).unwrap();
+    fl.handle(tree(2, &with(150, Some(2))), &mut f).unwrap();
+    fling(&mut fl, &mut f, "scroll");
+    assert!(fl.parts().inter.scrolling());
+    let w0 = node(fl.view().scene.unwrap(), "b").bounds.w;
+    let spin0 = spinner_step(fl.view().scene.unwrap());
+    let y0 = fl.parts().inter.scroll.get("scroll").map_or(0.0, |o| o.1);
+    let step = fl.handle(tick(onesim_render::live::SPINNER_STEP_MS), &mut f).unwrap();
+    assert!(step.scene_changed);
+    let target_w = node(fl.view().target.unwrap(), "b").bounds.w;
+    let w1 = node(fl.view().scene.unwrap(), "b").bounds.w;
+    assert!(w1 > w0 && w1 < target_w, "the animation moved: {w0} → {w1} (target {target_w})");
+    assert!(fl.parts().inter.scroll["scroll"].1 > y0, "momentum carried the scroller on");
+    assert_ne!(spinner_step(fl.view().scene.unwrap()), spin0, "the spinner turned in the same tick");
+    // Ticking on, everything comes to rest except the spinner, which turns as long as the list refreshes.
+    for _ in 0..600 {
+        fl.handle(tick(16.0), &mut f).unwrap();
+        if !fl.parts().inter.scrolling() && !fl.parts().anim.is_animating() {
+            break;
+        }
+    }
+    assert!(!fl.parts().inter.scrolling() && !fl.parts().anim.is_animating(), "momentum and the animation end");
+    assert!(fl.view().animating, "the refresh spinner still needs ticks");
+}
+
+#[test]
+fn scroll_momentum_keeps_the_driver_ticking_until_it_settles() {
+    let mut f = fonts();
+    let mut fl = swiftui();
+    fl.handle(tree(1, SCROLLER), &mut f).unwrap();
+    assert!(!fl.view().animating);
+    fling(&mut fl, &mut f, "scroll");
+    assert!(fl.view().animating, "a fling needs ticks");
+    let mut frames = 0;
+    while fl.view().animating {
+        let step = fl.handle(tick(16.0), &mut f).unwrap();
+        assert!(step.scene_changed);
+        frames += 1;
+        assert!(frames < 600, "comes to rest");
+    }
+    let resting = fl.parts().inter.scroll["scroll"];
+    assert!(!fl.handle(tick(16.0), &mut f).unwrap().scene_changed, "at rest: nothing to redraw");
+    assert_eq!(fl.parts().inter.scroll["scroll"], resting);
+}
+
+const GESTURE: &str = r#"{"kind":"shape","id":"sq","shape":"rectangle","modifiers":[{"frame":{"width":100,"height":100}},{"gesture":{"key":"g","pans":true}}]}"#;
+
+fn touch_down(fl: &mut FrameLoop, f: &mut Fonts, id: &str) {
+    let b = node(fl.view().scene.unwrap(), id).bounds;
+    let p = fl.parts();
+    let scene = p.scene.unwrap();
+    assert!(matches!(p.inter.drag(scene, DragPhase::Begin, b.x + b.w / 2.0, b.y + b.h / 2.0, 1000.0), onesim_render::Effect::Gesture(_)));
+    fl.invalidate(Dirty::Layout);
+    fl.refresh(f);
+}
+
+fn gestures_sent(step: &Step) -> Vec<onesim_protocol::TouchPhase> {
+    step.send.iter().filter_map(|m| if let HostMessage::Gesture(t) = m { Some(t.phase) } else { None }).collect()
+}
+
+#[test]
+fn a_finger_resting_on_a_gesture_view_is_reported_again_while_held() {
+    let mut f = fonts();
+    let mut fl = swiftui();
+    fl.handle(tree(1, GESTURE), &mut f).unwrap();
+    touch_down(&mut fl, &mut f, "sq");
+    assert!(fl.view().animating, "a held finger needs ticks");
+    assert!(gestures_sent(&fl.handle(tick(16.0), &mut f).unwrap()).is_empty(), "not every frame");
+    let step = fl.handle(tick(40.0), &mut f).unwrap();
+    assert_eq!(gestures_sent(&step), [onesim_protocol::TouchPhase::Move]);
+    assert_eq!(step.awaiting, Some(Awaiting::ActionReply));
+    let step = fl.handle(tree(2, GESTURE), &mut f).unwrap();
+    assert!(step.awaiting.is_none(), "the Guest's tree answers the touch");
+    // Lifted: no more reports, nothing left to tick.
+    let p = fl.parts();
+    let scene = p.scene.unwrap();
+    p.inter.drag(scene, DragPhase::End, 0.0, 0.0, 2000.0);
+    assert!(gestures_sent(&fl.handle(tick(1000.0), &mut f).unwrap()).is_empty());
+    assert!(!fl.view().animating);
+}
+
+#[test]
+fn a_held_finger_is_reported_after_the_guests_tick_is_answered() {
+    let mut f = fonts();
+    let mut fl = swiftui();
+    fl.handle(tree(1, GESTURE), &mut f).unwrap();
+    touch_down(&mut fl, &mut f, "sq");
+    fl.handle(schedule(Some(0.0)), &mut f).unwrap();
+    let step = fl.handle(tick(100.0), &mut f).unwrap();
+    assert_eq!(ticks_sent(&step), [100.0]);
+    assert!(gestures_sent(&step).is_empty(), "the touch waits for the tick's schedule");
+    let step = fl.handle(schedule(None), &mut f).unwrap();
+    assert_eq!(gestures_sent(&step), [onesim_protocol::TouchPhase::Move]);
+    assert_eq!(step.awaiting, Some(Awaiting::ActionReply));
+}
+
+fn rn_list() -> String {
+    let rows = (10..40).map(|i| format!(r#"{{"kind":"rn","id":"{i}","component":"RCTView","props":{{"height":44}},"children":[]}}"#)).collect::<Vec<_>>().join(",");
+    format!(
+        r#"{{"kind":"rn","id":"1","component":"RootView","props":{{}},"children":[
+            {{"kind":"rn","id":"2","component":"RCTScrollView","props":{{"flex":1}},"children":[
+              {{"kind":"rn","id":"3","component":"RCTScrollContentView","props":{{}},"children":[{rows}]}}]}}]}}"#
+    )
+}
+
+#[test]
+fn react_native_hears_where_a_tick_moved_its_scrollers() {
+    let mut f = fonts();
+    let mut fl = FrameLoop::new(Framework::ReactNative, env());
+    fl.handle(tree(1, &rn_list()), &mut f).unwrap();
+    let id = fl.view().scene.unwrap().nodes.iter().find(|n| n.tag == Some(2)).unwrap().id.clone();
+    // A swipe through React Native input, as the Drivers send it; JS lets the scroller have it when asked.
+    let b = node(fl.view().scene.unwrap(), &id).bounds;
+    let (x, y) = (b.x + b.w / 2.0, b.y + b.h * 0.8);
+    for i in 0..=11 {
+        let (phase, t) = match i {
+            0 => (DragPhase::Begin, 0.0),
+            11 => (DragPhase::End, 160.0),
+            i => (DragPhase::Move, 16.0 * f64::from(i)),
+        };
+        let dy = -200.0 * f64::from(i.min(10)) / 10.0;
+        let p = fl.parts();
+        let cx = onesim_render::rn_input::RnCtx { scene: p.scene.unwrap(), root: &p.tree.unwrap().root, keyboard: 0.0 };
+        let out = p.rn.drag(p.inter, &cx, phase, x, y + dy, t);
+        let ask = out.iter().find_map(|o| match o {
+            onesim_render::rn_input::Out::Send(HostMessage::TouchAsk { ask }, _) => Some(*ask),
+            _ => None,
+        });
+        if let Some(ask) = ask {
+            let reply = vec![GuestMessage::JsResponder { tag: None }, GuestMessage::TouchAnswer { ask, captured: false }];
+            p.rn.apply_requests(p.inter, &cx, reply);
+        }
+        fl.invalidate(Dirty::Layout);
+        fl.refresh(&mut f);
+    }
+    assert!(fl.view().animating, "the fling coasts");
+    let step = fl.handle(tick(16.0), &mut f).unwrap();
+    let scrolls: Vec<_> = step.send.iter().filter_map(|m| if let HostMessage::Scroll { tag, phase, y, .. } = m { Some((*tag, *phase, *y)) } else { None }).collect();
+    assert!(matches!(scrolls[..], [(2, onesim_protocol::ScrollPhase::Scroll, y)] if y > 0.0), "{scrolls:?}");
+    assert!(step.awaiting.is_none(), "scroll events need no answer");
+    let mut ended = false;
+    for _ in 0..600 {
+        let step = fl.handle(tick(16.0), &mut f).unwrap();
+        ended |= step.send.iter().any(|m| matches!(m, HostMessage::Scroll { phase: onesim_protocol::ScrollPhase::MomentumEnd, .. }));
+        if !fl.view().animating {
+            break;
+        }
+    }
+    assert!(ended, "the fling's end is reported once it stops");
+}
+
+#[test]
+fn pump_lets_an_inline_guest_answer_its_tick_from_inside_delivery() {
+    let cell = Cell(RefCell::new((swiftui(), fonts())));
+    pump(&cell, Replies::Inline, tree(1, TEXT), |_| {}).unwrap();
+    pump(&cell, Replies::Inline, schedule(Some(16.0)), |_| {}).unwrap();
+    let mut delivered = Vec::new();
+    let done = pump(&cell, Replies::Inline, tick(16.0), |m| {
+        delivered.push(m.clone());
+        // A linked Swift guest handles the tick at once: a tree, then its next schedule.
+        pump(&cell, Replies::Inline, tree(2, TEXT), |_| {}).unwrap();
+        pump(&cell, Replies::Inline, schedule(Some(16.0)), |_| {}).unwrap();
+    })
+    .unwrap();
+    assert_eq!(delivered, [HostMessage::Tick { time: 16.0 }]);
+    assert!(done.awaiting.is_none());
+    assert_eq!(cell.with_loop(|fl, _| fl.view().clock.guest_due_ms), Some(32.0));
+    // A guest that says nothing is given up on in the same call.
+    let done = pump(&cell, Replies::Inline, tick(16.0), |_| {}).unwrap();
+    assert!(done.awaiting.is_none());
+    assert_eq!(cell.with_loop(|fl, _| fl.view().clock.guest_due_ms), None);
+}
+
+#[test]
+fn tick_inputs_round_trip_as_json() {
+    for input in [tick(16.5), Input::SyncClock] {
+        let json = serde_json::to_string(&input).unwrap();
+        assert_eq!(serde_json::from_str::<Input>(&json).unwrap(), input);
+    }
+    assert_eq!(serde_json::to_value(tick(1.0)).unwrap(), serde_json::json!({"input": "tick", "dt_ms": 1.0}));
+    assert_eq!(serde_json::to_value(Awaiting::TickSchedule).unwrap(), "tick_schedule");
 }
