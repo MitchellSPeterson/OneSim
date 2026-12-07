@@ -10,8 +10,8 @@ crate-type = ["staticlib", "rlib"]
 
 [features]
 default = ["font-inter", "font-roboto"]
-font-inter = ["onesim-render/font-inter"]
-font-roboto = ["onesim-render/font-roboto"]
+font-inter = ["onesim-render/font-inter", "onesim-frame/font-inter"]
+font-roboto = ["onesim-render/font-roboto", "onesim-frame/font-roboto"]
 # Standalone browser module for JS-hosted guests (Kotlin/Wasm Compose, React Native in a Worker): no linked Swift
 # main; guest callbacks are Wasm imports from `"onesim_guest"` (unused in React Native mode).
 js-guest = []
@@ -19,4 +19,5 @@ js-guest = []
 [dependencies]
 onesim-protocol = { path = "../onesim-protocol" }
 onesim-render = { path = "../onesim-render", default-features = false }
+onesim-frame = { path = "../onesim-frame", default-features = false }
 serde_json.workspace = true

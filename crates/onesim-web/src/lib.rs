@@ -73,7 +73,7 @@ mod tests {
         assert_eq!(simcore_web_pointer(2, 1.0, 1.0), 0, "miss");
         let (x, y) = STATE.with(|s| {
             let s = s.borrow();
-            let b = s.scene.as_ref().unwrap().nodes.iter().find(|n| n.action == Some(1)).unwrap().bounds;
+            let b = s.scene().unwrap().nodes.iter().find(|n| n.action == Some(1)).unwrap().bounds;
             (b.x + b.w / 2.0, b.y + b.h / 2.0)
         });
         assert_eq!(simcore_web_pointer(2, x, y), 1);
@@ -139,9 +139,9 @@ mod tests {
                 simcore_web_set_viewport(320.0, 568.0);
                 simcore_web_set_scale(2.0);
             }
-            let v = version as u64 + 1;
             for out in [0, 1] {
-                with(|s| s.version = Some(v - 1));
+                // The same tree again, as a newer version (it is drawn once per output).
+                let v = version as u64 * 2 + out as u64 + 1;
                 assert_eq!(unsafe { simcore_submit_tree(tree.as_ptr(), tree.len(), v) }, 0, "{name}");
                 // Switching resets the builder and redraws: the list carries every resource it uses.
                 assert_eq!(simcore_web_set_output(out), 0);
@@ -217,10 +217,41 @@ mod tests {
     }
 
     #[test]
+    fn a_swiftui_refresh_spinner_turns_with_the_browser_clock() {
+        let list = r#"{"kind":"list","id":"list","style":"plain","sections":[{"rows":[{"kind":"text","id":"row","text":"Row"}]}],
+            "modifiers":[{"scrollRefresh":{"action":7,"refreshing":true}}]}"#;
+        assert_eq!(unsafe { simcore_submit_tree(list.as_ptr(), list.len(), 1) }, 0);
+        let before = simcore_web_frame_version();
+        assert_eq!(simcore_web_tick(onesim_render::live::SPINNER_STEP_MS), 1, "the spinner keeps the page ticking");
+        assert_ne!(simcore_web_frame_version(), before, "and redraws without a new tree");
+    }
+
+    #[test]
+    fn layout_diagnostics_reach_the_page_once() {
+        let image = r#"{"kind":"image","id":"i","systemName":"no.such.symbol.xyz"}"#;
+        for version in [1, 2] {
+            assert_eq!(unsafe { simcore_submit_tree(image.as_ptr(), image.len(), version) }, 0);
+        }
+        assert_eq!(simcore_web_take_diagnostics(), 1);
+        let lines: Vec<String> = with(|s| serde_json::from_slice(&s.buf).unwrap());
+        assert!(lines[0].contains("no.such.symbol.xyz"), "{lines:?}");
+        assert_eq!(simcore_web_take_diagnostics(), 0, "taken");
+    }
+
+    #[test]
+    fn an_environment_change_before_any_guest_is_kept_for_the_launch() {
+        assert_eq!(simcore_web_set_dynamic_type(11), 0, "no guest registered yet: nothing to tell, nothing held");
+        assert_eq!(simcore_web_set_dark(1), 0);
+        let env = with(|s| s.env());
+        assert_eq!((env.dynamic_type, env.appearance), (onesim_protocol::DynamicTypeSize::Accessibility5, onesim_protocol::Appearance::Dark));
+        assert!(with(|s| s.frame.view().awaiting.is_none()));
+    }
+
+    #[test]
     fn changing_ios_redraws_the_loaded_scene() {
         assert_eq!(simcore_web_set_ios(0), 0);
         assert_eq!(unsafe { simcore_submit_tree(TREE.as_ptr(), TREE.len(), 1) }, 0);
-        let rendered_ios = || with(|s| s.scene.as_ref().unwrap().ios);
+        let rendered_ios = || with(|s| s.scene().unwrap().ios);
         assert_eq!(rendered_ios(), IosVersion::Ios26);
         let before = with_frame(|s| s.fb.clone());
         let ptr = simcore_web_fb_ptr();

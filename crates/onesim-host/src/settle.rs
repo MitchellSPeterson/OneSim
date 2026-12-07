@@ -154,7 +154,7 @@ impl Host {
             let out = self.build(id)?;
             let acted = self.rn_apply_requests(id, &out.0);
             let s = self.get(id)?;
-            let sent = s.sync_layout(&out.0);
+            let sent = s.sync_layout();
             let animating = !acted && !sent && start.elapsed() >= anim;
             let done = !acted && !sent && s.generation() == generation;
             // Live: no waiting, but a host-side change (`scroll_to`, focus) still needs one rebuild,
@@ -196,7 +196,8 @@ impl Host {
         let Some((_, root)) = s.tree() else { return false };
         let cx = RnCtx { scene, root: &root, keyboard: s.keyboard_height() };
         let requests = s.take_requests();
-        let (changed, out) = s.rn.apply_requests(&mut s.inter, &cx, requests);
+        let p = s.frame.parts();
+        let (changed, out) = p.rn.apply_requests(p.inter, &cx, requests);
         if changed {
             s.invalidate_scene();
         }
@@ -252,7 +253,7 @@ impl Host {
             if prev.is_none_or(|p| offset_changed(p, off)) {
                 changed = true;
             }
-            s.inter.scroll.insert(scroll, off);
+            s.frame.parts().inter.scroll.insert(scroll, off);
         }
         if changed {
             s.invalidate_scene();
@@ -264,7 +265,8 @@ impl Host {
     fn dispatch_geometry(&mut self, id: &str, scene: &Scene) -> Result<Option<bool>, ApiError> {
         let changed = {
             let s = self.get(id)?;
-            geometry_changes(scene, s.device.safe_top, s.device.safe_bottom, &s.sent_geometry)
+            let device = s.env().device;
+            geometry_changes(scene, device.safe_top, device.safe_bottom, &s.sent_geometry)
         };
         if changed.is_empty() {
             return Ok(None);
