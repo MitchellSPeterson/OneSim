@@ -415,8 +415,9 @@ impl FrameLoop {
         let input = (self.framework == Framework::SwiftUi).then(|| swift_pointer(&scene, ev)).flatten();
         let effect = self.inter.pointer(&scene, ev);
         (r.hit, r.acted, r.changed) = (self.inter.hit.clone(), self.inter.acted, effect != Effect::None);
-        // Hovering changes nothing unless the interaction says so (the browser sends one per mouse move).
-        if ev.kind != PointerKind::Hover || r.changed {
+        // Lay out again only when the interaction says something changed: a hover per mouse move or a scroll that goes
+        // nowhere presents no new frame.
+        if r.changed {
             self.invalidate(Dirty::Layout);
         }
         let mut next = sends(self.effect_messages(effect));

@@ -223,6 +223,20 @@ fn an_input_released_by_a_reply_or_by_giving_up_leaves_the_scene_laid_out() {
     }
 }
 
+#[test]
+fn a_pointer_that_changes_nothing_lays_nothing_out() {
+    let (mut fl, mut f) = loop_with(Framework::SwiftUi, SCROLLER);
+    let at = center(&fl, "scroll");
+    let layouts = fl.view().layouts;
+    for event in [PointerEvent::moved(PointerKind::Scroll, at.0, at.1, 0.0, 0.0), PointerEvent::new(PointerKind::Hover, at.0, at.1)] {
+        let step = fl.handle(Input::Pointer { event }, &mut f).unwrap();
+        assert!(!only(&step).changed && !step.scene_changed, "{event:?}");
+    }
+    assert_eq!(fl.view().layouts, layouts);
+    let step = fl.handle(Input::Pointer { event: PointerEvent::moved(PointerKind::Scroll, at.0, at.1, 0.0, 40.0) }, &mut f).unwrap();
+    assert!(only(&step).changed && step.scene_changed && fl.view().layouts == layouts + 1);
+}
+
 // ---- Drift #12: a double click off a gesture view is two clicks, on every Driver ----
 
 #[test]
