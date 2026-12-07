@@ -13,3 +13,6 @@ Part of [Expo / React Native API coverage](README.md): status legend, summary an
 | SVG | react-native-svg | | ⬜ | ⬜ | [#57](https://github.com/MitchellSPeterson/OneSim/issues/57) | |
 | Async storage | @react-native-async-storage/async-storage | `RNCAsyncStorage` | ✅ | ⬜ | | JSON file in the session data dir (survives reloads); get/set/remove/merge (deep)/getAllKeys/clear |
 | React Navigation (JS stack, bottom tabs) | @react-navigation/* | | ⬜ | ⬜ | [#57](https://github.com/MitchellSPeterson/OneSim/issues/57) | Untested |
+| Skia | @shopify/react-native-skia | | ⬜ | ⬜ | [#192](https://github.com/MitchellSPeterson/OneSim/issues/192) | |
+| NativeWind (Tailwind `className`) | nativewind, react-native-css | | ⬜ | ⬜ | [#193](https://github.com/MitchellSPeterson/OneSim/issues/193) | Untested; transitions and animations depend on Reanimated |
+| Screen corner radius | expo-screen-corner-radius | | ⬜ | ⬜ | [#194](https://github.com/MitchellSPeterson/OneSim/issues/194) | |
