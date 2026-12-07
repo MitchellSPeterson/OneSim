@@ -138,7 +138,11 @@ version, and an incompatible pair triggers CPU fallback.
   drag batch, key, hidden keyboard and scene phase is one operation with one report, and the loop turns
   `onesim_render::Interaction` effects into guest messages. `onesim-web` delivers them: the Swift action, text and
   gesture callbacks and its layout line (`tick`, `scene_phase`, `swift_input`), the Kotlin guest's imports, or React
-  Native's outbox. A linked guest answers inside the callback, so nothing is waited for. Label lookup
+  Native's outbox. A linked guest answers inside the callback, so nothing is waited for.
+  Settle rounds too: `scroll_to_id` from `simcore_send_line`, `geometry`, shape and visual-effect sizes, the
+  `scroll_position` writeback and Compose `text_layout` records go out as on the native host, and the guest's answers
+  are laid out within the same call (a guest callback that submits a tree never runs inside another callback; what
+  the loop sends meanwhile is queued and delivered after it returns). Label lookup
   (`resolve_label`, the CLI's `--click LABEL`) lives next to the interaction.
 - **JS exports** (small, scratch-buffer based for strings): `simcore_web_pointer(kind,x,y)` (0 down, 1 up,
   2 click, 3 double click, 4 long press, 5 hover, 6 cancel; points; 1 if anything changed, 0 if not, -1 if refused),

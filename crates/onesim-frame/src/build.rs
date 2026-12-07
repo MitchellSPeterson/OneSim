@@ -42,6 +42,7 @@ impl FrameLoop {
             return;
         };
         self.layouts += 1;
+        self.settle.due = true; // a new layout may need settling
         let mut scene = lay_out_once(tree, &self.env, &self.inter, &mut self.layout_cache, fonts);
         if self.framework != Framework::ReactNative && self.inter.sync_text_focus(&scene, tree.version) {
             scene = lay_out_once(tree, &self.env, &self.inter, &mut self.layout_cache, fonts);

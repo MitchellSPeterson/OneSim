@@ -11,12 +11,14 @@
 mod build;
 mod input;
 mod pump;
+mod settle;
 mod tick;
 
 pub use build::live_applies;
 pub use input::{key_allowed, DragPhase, DragSample, OpError, OpReport};
 pub use onesim_protocol::Source;
 pub use pump::{pump, LoopCell, Pumped, Replies};
+pub use settle::{COMPOSE_ROUNDS, SWIFTUI_ROUNDS};
 
 use input::Pending;
 use onesim_protocol::{
@@ -131,6 +133,9 @@ pub enum Input {
     HideKeyboard,
     /// An Apple Pencil double tap or squeeze over the SwiftUI view taking it.
     Pencil { x: f64, y: f64, phase: PencilPhase, pose: Option<PencilPose> },
+    /// Bring the presented Scene up to date and run the settle rounds it needs: for a Driver that called
+    /// [`FrameLoop::refresh`] itself or changed [`Parts`] (every other input settles on its own).
+    Settle,
     /// Move the app to a scene phase the way iOS does: through `inactive` between `active` and `background`, one
     /// `scene_phase` message per step. Leaving `active` cancels the touches in progress.
     ScenePhase { phase: ScenePhase },
@@ -150,6 +155,10 @@ pub enum Awaiting {
     InputAnswer,
     /// A React Native Guest answers a `touch_ask` with its `touch_answer` (whether JS keeps the touch).
     TouchAnswer,
+    /// The Guest answers a settle round's correction (`geometry`, `layout`, `scroll_position`, `text_layout`) with a
+    /// tree; one the correction changes nothing for may stay silent. Whether a tree comes or the Driver gives up
+    /// ([`Input::NoReply`]), the run goes on with what is left to tell.
+    SettleRound,
     /// The Guest may answer with several trees (React Native commits a press in several; a whole gesture animates): the
     /// Driver waits until they stop, then feeds [`Input::NoReply`]. No message ends it.
     Quiet,
@@ -287,6 +296,8 @@ pub struct View<'a> {
     /// waited for one and sees this unchanged knows its wait went unanswered, even when `awaiting` is set again for a
     /// message the answer released.
     pub replies: u64,
+    /// Rounds the settle run in progress has taken (0 when none runs).
+    pub settle_rounds: u32,
 }
 
 /// Split mutable access to the interaction state a Driver still runs itself until input moves into the loop.
@@ -337,6 +348,7 @@ pub struct FrameLoop {
     ran: bool,
     layouts: u64,
     replies: u64,
+    settle: settle::Settle,
 }
 
 impl FrameLoop {
@@ -371,6 +383,7 @@ impl FrameLoop {
             ran: false,
             layouts: 0,
             replies: 0,
+            settle: settle::Settle::default(),
         }
     }
 
@@ -384,6 +397,7 @@ impl FrameLoop {
             Input::Env { change } => self.env(change, fonts, &mut step)?,
             Input::Tick { dt_ms } => self.tick(dt_ms, fonts, &mut step)?,
             Input::SyncClock => self.sync_clock(&mut step),
+            Input::Settle => step.scene_changed |= self.refresh(fonts),
             op => {
                 let op = self.accept(op)?;
                 self.pending.push_back(Pending::Op(op));
@@ -396,6 +410,7 @@ impl FrameLoop {
         if std::mem::take(&mut self.ran) && !self.coalescing {
             step.scene_changed |= self.refresh(fonts);
         }
+        self.settle(fonts, &mut step);
         step.awaiting = self.awaiting;
         step.diagnostics = std::mem::take(&mut self.diagnostics);
         Ok(step)
@@ -422,9 +437,9 @@ impl FrameLoop {
                         self.rn_requests(Vec::new(), fonts, step);
                     }
                 }
-                // A tree answers a touch, an action or an environment change; a tick, a `swift_input` or a `touch_ask`
-                // ends with its own answer, and a quiet wait only when the Driver says so.
-                if matches!(self.awaiting, Some(Awaiting::ActionReply | Awaiting::EnvironmentReply)) {
+                // A tree answers a touch, an action, an environment change or a settle round; a tick, a `swift_input`
+                // or a `touch_ask` ends with its own answer, and a quiet wait only when the Driver says so.
+                if matches!(self.awaiting, Some(Awaiting::ActionReply | Awaiting::EnvironmentReply | Awaiting::SettleRound)) {
                     self.answered(fonts, step);
                 }
             }
@@ -439,6 +454,9 @@ impl FrameLoop {
                 if self.awaiting == Some(Awaiting::InputAnswer) && sequence == self.swift_sequence {
                     self.answered(fonts, step);
                 }
+            }
+            GuestMessage::ScrollToId { scroll, target, anchor } if self.framework == Framework::SwiftUi => {
+                self.scroll_to_id(scroll, target, anchor);
             }
             m @ (GuestMessage::FocusRequest { .. }
             | GuestMessage::ScrollTo { .. }
@@ -463,8 +481,10 @@ impl FrameLoop {
 
     /// The reply arrived, or the Driver gave up on it: release what waited behind it.
     fn answered(&mut self, fonts: &mut Fonts, step: &mut Step) {
-        if self.awaiting.take().is_some() {
+        if let Some(awaited) = self.awaiting.take() {
             self.replies += 1;
+            // A settle run goes on whether or not its tree came.
+            self.settle.due |= awaited == Awaiting::SettleRound;
         }
         self.drain(fonts, step);
     }
@@ -510,10 +530,13 @@ impl FrameLoop {
         } else {
             step.scene_changed |= self.refresh(fonts);
         }
+        self.settle(fonts, step);
     }
 
+    /// A new Guest instance knows nothing it was told: React Native touches and frames, and every settle correction.
     fn restarted(&mut self) {
         self.rn = RnInput::default();
+        self.settle.restarted();
     }
 
     fn env(&mut self, change: EnvChange, fonts: &mut Fonts, step: &mut Step) -> Result<(), Refused> {
@@ -602,6 +625,7 @@ impl FrameLoop {
             scene_phase: self.scene_phase,
             layouts: self.layouts,
             replies: self.replies,
+            settle_rounds: self.settle.rounds(),
         }
     }
 
@@ -636,13 +660,6 @@ impl FrameLoop {
     /// Diagnostics found by [`FrameLoop::refresh`] since the last [`FrameLoop::handle`] or call to this.
     pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
         std::mem::take(&mut self.diagnostics)
-    }
-
-    /// React Native: the `layout` message carrying the frames that changed since the Guest last heard, measured on the
-    /// laid-out Scene (the frames `onLayout` reports are final ones, never mid-animation).
-    pub fn rn_layout(&mut self) -> Option<HostMessage> {
-        let target = self.target.as_ref()?;
-        self.rn.layout(target)
     }
 
     /// Mutable interaction state for the input paths the Drivers still run themselves.
@@ -690,3 +707,5 @@ fn awaits(m: &HostMessage) -> Option<Awaiting> {
 mod tests;
 #[cfg(test)]
 mod input_tests;
+#[cfg(test)]
+mod settle_tests;
