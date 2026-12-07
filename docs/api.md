@@ -80,7 +80,7 @@ Live viewers: `input.tap`, `input.press`, `input.scroll`, `render.screenshot` an
 `"settle": false`. React Native then skips every wait for the guest (the next tree, the quiet window:
 150 ms to 2 s per call): touches return once sent, snapshots take one layout pass. Trees the guest
 commits afterwards arrive as `render.updated`; fetch another frame then.
-SwiftUI never waits, so the flag changes nothing there. Keep the default for deterministic screenshots.
+SwiftUI and Compose still send their settle rounds (geometry, shape sizes, `scroll_position`, text layouts) but do not wait for the answers. Keep the default for deterministic screenshots.
 
 | method | params | result |
 |---|---|---|

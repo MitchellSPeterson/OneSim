@@ -5,7 +5,7 @@ use onesim_protocol::TouchPhase;
 use onesim_render::display::DisplayList;
 use onesim_render::{device, render_reusing, Builder, Fonts, Scene, DEFAULT_DEVICE};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::ffi::{c_char, c_void, CString};
 
 pub type ActionCb = Option<unsafe extern "C" fn(*mut c_void, u64)>;
@@ -32,12 +32,14 @@ pub(crate) struct State {
     pub(crate) on_env: EnvCb,
     pub(crate) on_text: TextCb,
     pub(crate) on_gesture: GestureCb,
-    /// Section M/N/O layout & tick callback (`layout` / `tick` / `environment` / `scene_phase`).
+    /// The Swift guest's line callback: every host message without a callback of its own (`tick`, `environment`,
+    /// `scene_phase`, `swift_input`, and the settle rounds' `layout`, `geometry` and `scroll_position`; sections M, N,
+    /// O, V, Z, AA) and `pasteboard`.
     pub(crate) on_layout: LayoutCb,
-    /// Guards against infinite re-entry when a layout callback submits a new tree.
-    pub(crate) in_layout: bool,
-    #[cfg(all(target_family = "wasm", feature = "js-guest"))]
-    sent_text_layouts: Vec<onesim_protocol::ComposeTextLayout>,
+    /// A `feed` is delivering: a guest answering inside a callback feeds its reply back in, and what that releases
+    /// waits in `queued` for the outermost `feed`, so no guest callback runs inside another.
+    pumping: bool,
+    queued: VecDeque<HostMessage>,
     /// Tree, environment, interaction, animation and the scene caches (`onesim-frame`).
     pub(crate) frame: FrameLoop,
     pub(crate) fonts: Option<Fonts>,
@@ -106,10 +108,8 @@ pub(crate) fn default_env() -> Environment {
 thread_local! {
     // ponytail: thread-local state; protocol says single-threaded.
     pub(crate) static STATE: RefCell<State> = RefCell::new(State {
-        ctx: 0, on_action: None, on_env: None, on_text: None, on_gesture: None, on_layout: None, in_layout: false,
+        ctx: 0, on_action: None, on_env: None, on_text: None, on_gesture: None, on_layout: None, pumping: false, queued: VecDeque::new(),
         frame: FrameLoop::new(page_framework(), default_env()), fonts: None, pasteboard_out: None, reports: Vec::new(), diagnostics: Vec::new(), initialized: false, tree_json: String::new(), fb: Vec::new(), fb_size: (0, 0), frame_version: 0, frame_dirty: false,
-        #[cfg(all(target_family = "wasm", feature = "js-guest"))]
-        sent_text_layouts: Vec::new(),
         output: 0, builder: Builder::new(), dl: Vec::new(), unread: None, buf: Vec::new(), rn: None,
     });
     pub(crate) static LAST_ERROR: RefCell<Option<CString>> = const { RefCell::new(None) };
@@ -129,6 +129,7 @@ extern "C" {
     pub(crate) fn on_action(id: f64);
     pub(crate) fn on_text(field: f64, ptr: *const u8, len: usize);
     fn on_text_click(id: f64, offset: u32);
+    /// One `text_layout` message (Compose text-layout negotiation) as JSON.
     fn on_text_layouts(ptr: *const u8, len: usize);
     fn on_selection_output(kind: u32, ptr: *const u8, len: usize);
     /// One `gesture` message (protocol section L) as JSON.
@@ -156,28 +157,48 @@ impl LoopCell for Page {
     }
 }
 
-/// Feed `input` to the Frame Loop and deliver what it sends. Every guest here counts as answering inline: a Swift guest
-/// re-submits (and answers a tick with its `schedule`) inside the callback, and the Worker and Kotlin guests are not
-/// waited for (their replies arrive as later trees). Returns whether the presented Scene changed.
+/// Feed `input` to the Frame Loop and deliver what it sends, settle rounds included. Every guest here counts as
+/// answering inline: the Swift and Kotlin guests re-submit (and answer a tick with their `schedule`, a settle round
+/// with their tree) inside the callback, and the Worker guest is not waited for (its replies arrive as later trees, and
+/// React Native's settling waits for nothing). A reply fed in from inside a callback is handled at once, and what it
+/// releases goes out after that callback returns, still within this call. Returns whether the presented Scene changed.
 pub(crate) fn feed(input: Input) -> Result<bool, Refused> {
-    let step = pump(&Page, Replies::Inline, input, deliver)?;
-    with(|s| {
-        s.diagnostics.extend(step.diagnostics);
-        s.reports.extend(step.done);
-        if step.scene_changed {
-            after_layout(s);
+    if with(|s| s.pumping) {
+        let step = Page.with_loop(|fl, fonts| fl.handle(input, fonts))?;
+        let changed = step.scene_changed;
+        with(|s| {
+            s.queued.extend(step.send.iter().cloned());
+            absorb(s, step);
+        });
+        return Ok(changed);
+    }
+    with(|s| s.pumping = true);
+    let pumped = pump(&Page, Replies::Inline, input, |m| {
+        deliver(m);
+        while let Some(next) = with(|s| s.queued.pop_front()) {
+            deliver(&next);
         }
     });
-    Ok(step.scene_changed)
+    with(|s| s.pumping = false);
+    let step = pumped?;
+    let changed = step.scene_changed;
+    with(|s| absorb(s, step));
+    Ok(changed)
+}
+
+/// Keep what a step reports for the page, and redraw when the Scene changed.
+fn absorb(s: &mut State, step: onesim_frame::Step) {
+    s.diagnostics.extend(step.diagnostics);
+    s.reports.extend(step.done);
+    if step.scene_changed {
+        invalidate_frame(s);
+    }
 }
 
 /// Apply an environment change; the guest hears about what it lays out for. 0 ok, 1 refused.
 pub(crate) fn set_env(change: EnvChange) -> i32 {
     match feed(Input::Env { change }) {
-        Ok(_) => {
-            send_layout();
-            0
-        }
+        Ok(_) => 0,
         Err(e) => {
             set_err(e.to_string());
             1
@@ -212,6 +233,12 @@ fn deliver(m: &HostMessage) {
                 unsafe { cb(ctx, *field, t.as_ptr()) };
             }
         }
+        #[cfg(all(target_family = "wasm", feature = "js-guest"))]
+        m @ HostMessage::TextLayout { .. } => {
+            if let Ok(json) = serde_json::to_vec(m) {
+                unsafe { on_text_layouts(json.as_ptr(), json.len()) };
+            }
+        }
         // Text links (Compose `LinkAnnotation`) are the Kotlin guest's alone. Android system back (section X) and the
         // scene phase share its gesture channel (the `type` tells; it ignores the scene phase, as on the JVM).
         #[cfg(all(target_family = "wasm", feature = "js-guest"))]
@@ -237,7 +264,7 @@ fn deliver(m: &HostMessage) {
 }
 
 /// Feed an input operation and return its report (`None` if it was refused: the reason is `simcore_last_error`). What
-/// the app copied or asked to read aloud goes to the Kotlin guest's page, and size-dependent drawing to the guest.
+/// the app copied or asked to read aloud goes to the Kotlin guest's page.
 pub(crate) fn input(input: Input) -> Option<OpReport> {
     with(|s| s.reports.clear());
     let fed = feed(input);
@@ -249,7 +276,6 @@ pub(crate) fn input(input: Input) -> Option<OpReport> {
         };
         unsafe { on_selection_output(kind, text.as_ptr(), text.len()) };
     }
-    send_layout();
     match fed {
         Ok(_) => with(|s| s.reports.pop()),
         Err(e) => {
@@ -286,27 +312,13 @@ pub(crate) fn deliver_environment() -> i32 {
     }
 }
 
-/// After a new layout: React Native hears the frames that changed, and the frame redraws.
-fn after_layout(s: &mut State) {
-    if let Some(rn) = s.rn.as_mut() {
-        rn.outbox.extend(s.frame.rn_layout());
+/// Lay out again after host state the Scene shows changed outside the Frame Loop (an image or font arrived), and run
+/// the settle rounds that follow.
+pub(crate) fn relayout() {
+    with(|s| s.frame.invalidate(Dirty::Layout));
+    if let Err(e) = feed(Input::Settle) {
+        set_err(e.to_string());
     }
-    invalidate_frame(s);
-}
-
-/// Lay out again after an interaction change.
-pub(crate) fn update_scene(s: &mut State) {
-    s.frame.invalidate(Dirty::Layout);
-    refresh(s);
-    after_layout(s);
-}
-
-fn refresh(s: &mut State) -> bool {
-    let fonts = s.fonts.get_or_insert_with(|| Fonts::with_fallback(true));
-    let moved = s.frame.refresh(fonts);
-    let found = s.frame.take_diagnostics();
-    s.diagnostics.extend(found);
-    moved
 }
 
 pub(crate) fn invalidate_frame(s: &mut State) {
@@ -315,11 +327,13 @@ pub(crate) fn invalidate_frame(s: &mut State) {
 }
 
 pub(crate) fn render_frame() {
-    with(|s| {
-        if s.frame.view().dirty != Dirty::Clean {
-            refresh(s);
-            invalidate_frame(s);
+    // Lay out or interpolate what is due first (with its settle rounds).
+    if with(|s| s.frame.view().dirty != Dirty::Clean) {
+        if let Err(e) = feed(Input::Settle) {
+            set_err(e.to_string());
         }
+    }
+    with(|s| {
         if !s.frame_dirty {
             return;
         }
@@ -360,64 +374,7 @@ pub(crate) fn submit(json: &[u8], version: u64) -> Result<(), String> {
     let root: ViewNode = serde_json::from_str(text).map_err(|e| format!("tree is not valid ViewNode JSON: {e}"))?;
     feed(Input::Guest { message: GuestMessage::Tree { version, root: Box::new(root) } }).map_err(|e| e.to_string())?;
     with(|s| s.tree_json.clear());
-    send_layout();
     Ok(())
-}
-
-fn sync_text_layouts() {
-    #[cfg(all(target_family = "wasm", feature = "js-guest"))]
-    {
-        if with(|s| s.in_layout) {
-            return;
-        }
-        let mut negotiating = false;
-        for round in 0..64 {
-            let message = with(|s| {
-                let version = s.frame.view().tree?.version;
-                let scene = s.scene()?;
-                let pending = scene.pending_compose_auto_size();
-                if round >= 4 && !pending && !negotiating { return None; }
-                negotiating = pending;
-                let layouts = scene.compose_text_layouts();
-                if layouts == s.sent_text_layouts {
-                    return None;
-                }
-                let changed = layouts.iter().filter(|layout| !s.sent_text_layouts.contains(layout)).cloned().collect::<Vec<_>>();
-                s.sent_text_layouts = layouts;
-                if changed.is_empty() {
-                    return None;
-                }
-                let message = serde_json::to_vec(&HostMessage::TextLayout { version, layouts: changed }).ok()?;
-                s.in_layout = true;
-                Some(message)
-            });
-            let Some(message) = message else { break };
-            unsafe { on_text_layouts(message.as_ptr(), message.len()); }
-            with(|s| s.in_layout = false);
-        }
-    }
-}
-
-/// Supply size-dependent drawing and effect closures after guest and host layout changes.
-pub(crate) fn send_layout() {
-    sync_text_layouts();
-    let pending = with(|s| {
-        if s.in_layout {
-            return None;
-        }
-        let cb = s.on_layout?;
-        let frames = s.scene()?.pending_shape_frames();
-        if frames.is_empty() {
-            return None;
-        }
-        s.in_layout = true;
-        Some((cb, s.ctx, frames))
-    });
-    if let Some((cb, ctx, frames)) = pending {
-        let line = CString::new(serde_json::json!({"type": "layout", "frames": frames}).to_string()).unwrap_or_default();
-        unsafe { cb(ctx as *mut c_void, line.as_ptr()) };
-        with(|s| s.in_layout = false);
-    }
 }
 
 /// Replace the guest's pasteboard (`{"type":"pasteboard","items"}` through the layout callback); the guest

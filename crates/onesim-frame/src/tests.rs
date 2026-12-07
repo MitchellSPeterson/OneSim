@@ -42,7 +42,6 @@ fn nothing_shows_before_the_first_tree() {
     let mut f = fonts();
     assert!(fl.view().scene.is_none() && fl.view().tree.is_none());
     assert!(!fl.refresh(&mut f), "nothing to lay out");
-    assert!(fl.rn_layout().is_none());
     // The environment still changes, and the Guest still hears about it.
     let step = fl.handle(env_change(|c| c.appearance = Some(Appearance::Dark)), &mut f).unwrap();
     assert!(!step.scene_changed);
@@ -151,26 +150,29 @@ pub(crate) const RN_TREE: &str = r#"{"kind":"rn","id":"1","component":"RootView"
     {"kind":"rn","id":"2","component":"RCTView","props":{"flex":1,"paddingTop":100},"children":[
       {"kind":"rn","id":"3","component":"RCTView","props":{"height":60,"backgroundColor":4278222079},"children":[]}]}]}"#;
 
-fn rn_frames(m: HostMessage) -> serde_json::Value {
-    serde_json::to_value(m).unwrap()["frames"].clone()
+/// The frames of the React Native `layout` message a step sent, if any.
+fn rn_frames(step: &Step) -> Option<serde_json::Value> {
+    step.send.iter().find(|m| matches!(m, HostMessage::Layout { .. })).map(|m| serde_json::to_value(m).unwrap()["frames"].clone())
 }
 
 #[test]
 fn react_native_layout_frames_come_from_the_laid_out_scene_and_restart_with_the_guest() {
     let mut fl = FrameLoop::new(Framework::ReactNative, env());
     let mut f = fonts();
-    fl.handle(tree(7, RN_TREE), &mut f).unwrap();
-    assert_eq!(rn_frames(fl.rn_layout().unwrap())["3"][3].as_f64(), Some(60.0));
-    assert!(fl.rn_layout().is_none(), "nothing changed since");
+    let step = fl.handle(tree(7, RN_TREE), &mut f).unwrap();
+    assert_eq!(rn_frames(&step).unwrap()["3"][3].as_f64(), Some(60.0), "sent as the tree is laid out");
+    assert_eq!(step.awaiting, None, "no reply is waited for");
+    let step = fl.handle(tree(8, RN_TREE), &mut f).unwrap();
+    assert!(rn_frames(&step).is_none(), "nothing changed since");
     // Mid-animation, the guest still hears the final frame.
-    fl.handle(tree(8, &RN_TREE.replace("\"height\":60", "\"height\":90")), &mut f).unwrap();
-    assert_eq!(rn_frames(fl.rn_layout().unwrap())["3"][3].as_f64(), Some(90.0));
+    let step = fl.handle(tree(9, &RN_TREE.replace("\"height\":60", "\"height\":90")), &mut f).unwrap();
+    assert_eq!(rn_frames(&step).unwrap()["3"][3].as_f64(), Some(90.0));
     // A restarted guest knows no frames: all of them again.
     let step = fl.handle(Input::Guest { message: GuestMessage::Hello { protocol: 1 } }, &mut f).unwrap();
     assert!(matches!(step.unhandled[..], [GuestMessage::Hello { .. }]), "the Driver still sees hello");
-    assert_eq!(rn_frames(fl.rn_layout().unwrap())["3"][3].as_f64(), Some(90.0));
-    fl.handle(Input::GuestRestarted, &mut f).unwrap();
-    assert!(fl.rn_layout().is_some());
+    assert_eq!(rn_frames(&step).unwrap()["3"][3].as_f64(), Some(90.0));
+    let step = fl.handle(Input::GuestRestarted, &mut f).unwrap();
+    assert!(rn_frames(&step).is_some());
 }
 
 #[test]

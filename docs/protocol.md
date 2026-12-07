@@ -871,7 +871,10 @@ and `customAutoSize: false`.
 
 A `Text` with a numeric `textLayout` callback ID receives a record in
 `{"type":"text_layout","version":<tree version>,"layouts":[{"id":<textLayout>,"geometry":"..."}]}`
-on first layout and when its measurement changes. The geometry string is semicolon-delimited. The header
+on first layout and when its measurement changes. Each record set is one settle round of the Frame Loop, on the native
+host and in the browser alike: up to 64 rounds, but from the fifth round on only while a `customAutoSize` text
+is negotiating its font size (or was in the round before). Only records that changed are sent; when the only change
+is records that went away, nothing is sent and the run ends. The geometry string is semicolon-delimited. The header
 contains `width,height,scale,minWidth,maxWidth,minHeight,maxHeight,autoFontSize` (sp, or -1 when unused), followed by an opaque fingerprint
 and four coordinates per inline placeholder. Negative-width or negative-height rectangles mark clipped placeholders.
 Each line contains `start,end,visibleEnd,left,right,top,bottom,baseline,rtl` followed by five fields per
@@ -987,7 +990,7 @@ Guest → host, not version-gated (ids are structural paths):
 {"type":"scroll_to_id","scroll":"<scroll node id>","target":"<id>","anchor":[x,y]}
 ```
 
-`anchor` is a unit point and is omitted for the top-leading default. The host applies it on the next settle without waiting for another tree. C ABI: `simcore_send_line` (NUL-terminated JSON line).
+`anchor` is a unit point and is omitted for the top-leading default. The host applies it on the next settle round without waiting for another tree. A target or scroll the current tree lacks waits for the next tree, then the request is dropped. C ABI: `simcore_send_line` (NUL-terminated JSON line).
 
 Host → guest:
 
@@ -999,11 +1002,22 @@ Host → guest:
 {"type":"scroll_position","scroll":"<scroll id>","target":"<id>"}
 ```
 
-`target` is null when no anchored view is at the top of the scroll. The guest answers with a new tree. C ABI: `simcore_runtime_set_layout_callback` receives the whole line. The web build exports both symbols and drops `scroll_to_id`; it does not send geometry corrections.
+`target` is null when no anchored view is at the top of the scroll. The guest answers with a new tree. C ABI: `simcore_runtime_set_layout_callback` receives the whole line. The web build exports both symbols and runs the same rounds.
+
+### Settle rounds
+
+After every layout the Frame Loop (`onesim-frame`) runs settle rounds until a round has nothing to send. Each round sends
+at most one message and waits for the tree it causes: in order, a due `scroll_to_id` (applied in place, no message),
+`geometry` for readers whose frame changed, the `layout` sizes of shapes and visual effects still waiting for one, and
+the `scroll_position` writeback. A run stops after 4 rounds; the next tree starts a new one. Every correction is sent
+once per value: a guest that does not answer (the round gives up after 2 s on the native host, at once in a live
+viewer with `settle: false`) keeps what it was told and the run moves on to the next kind. A restarted guest is told
+everything again. Input that arrives between rounds waits for the round's tree. The browser runs the same rounds;
+its linked guest answers inside the callback, so a whole run finishes within the call that caused it.
 
 ### Host layout notes
 
-- `GeometryReader` is greedy on each finite axis. A missing axis uses the guest's proposal so an unbounded scroll axis does not expand forever. `safeAreaInsets` are the device insets from `SIMCORE_INSETS`, not the unconsumed proposal. `frame(in: .local)` is origin zero; `.global` and `.named` are the screen frame from the host. One correction pass converges for a reader whose proposal does not depend on its child's ideal size. The settle loop stops after 4 rounds.
+- `GeometryReader` is greedy on each finite axis. A missing axis uses the guest's proposal so an unbounded scroll axis does not expand forever. `safeAreaInsets` are the device insets from `SIMCORE_INSETS`, not the unconsumed proposal. `frame(in: .local)` is origin zero; `.global` and `.named` are the screen frame from the host. One correction pass converges for a reader whose proposal does not depend on its child's ideal size.
 - `.paging` stops on multiples of the scroll view's main-axis size, including the max offset. `.viewAligned` stops on the content origin of each `scrollTargetLayout` child. A finger that lifts at rest springs to the nearest stop. A coast springs there when its velocity hits zero. A resting CLI `--scroll` does not snap. A large-title collapse snap still wins inside its band.
 - `scrollTo` aligns the target's anchor with the same anchor of the scroll viewport: `offset = content - (viewport - targetSize) * anchor`, clamped to the max offset. `content` is the target's position in the scrolled content.
 - `.scrollPosition` writeback sends the anchored id whose content position is the greatest that is still at or above the top edge (within 1 pt). Setting the binding to a new id sends `scroll_to_id`. A writeback of the same id does not.
@@ -1487,4 +1501,4 @@ The safe area is a set of nested regions, each a frame with insets: the screen (
 
 ### Guest coordinate spaces
 
-`GeometryProxy.frame(in:)` and gesture locations in `.named(name)` are relative to the nearest enclosing view (or the view itself) that declares `name`, else to the screen. `bounds(of:)` returns that view's frame in local coordinates, or `nil`. `CoordinateSpace.scrollView` and `NamedCoordinateSpace.scrollView(axis:)` are the nearest enclosing `ScrollView` (of that axis). Names are compared as strings (`String(describing:)` for non-strings). The web build does not send geometry, so named spaces there are the screen.
+`GeometryProxy.frame(in:)` and gesture locations in `.named(name)` are relative to the nearest enclosing view (or the view itself) that declares `name`, else to the screen. `bounds(of:)` returns that view's frame in local coordinates, or `nil`. `CoordinateSpace.scrollView` and `NamedCoordinateSpace.scrollView(axis:)` are the nearest enclosing `ScrollView` (of that axis). Names are compared as strings (`String(describing:)` for non-strings).

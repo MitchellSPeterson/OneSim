@@ -1,4 +1,4 @@
-use crate::state::{feed, input, page_framework, send_layout, set_env, set_err, submit, update_scene, with};
+use crate::state::{feed, input, page_framework, relayout, set_env, set_err, submit, with};
 #[cfg(all(target_family = "wasm", not(feature = "js-guest")))]
 use crate::state::__main_argc_argv;
 #[cfg(all(target_family = "wasm", feature = "js-guest"))]
@@ -271,9 +271,6 @@ pub extern "C" fn simcore_web_tick(dt_ms: f64) -> i32 {
     let before = with(|s| s.frame_version);
     match feed(Input::Tick { dt_ms }) {
         Ok(changed) => {
-            if changed {
-                send_layout();
-            }
             // A tree the guest committed inside its tick callback redrew the frame too.
             (changed || with(|s| s.frame_version != before || s.frame.view().animating)) as i32
         }
@@ -411,7 +408,7 @@ pub extern "C" fn simcore_web_put_image(len: usize) -> i32 {
         onesim_render::put_image(&path, &b[nul + 1..]) || onesim_render::put_font(&path, &b[nul + 1..])
     });
     if ok {
-        with(update_scene);
+        relayout();
     }
     i32::from(ok)
 }

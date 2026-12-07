@@ -2,9 +2,8 @@
 //!
 //! Same C ABI (docs/protocol.md section C), but `submit_tree` updates an in-process scene
 //! instead of writing JSON lines, and `run` returns at once: the browser is the event loop.
-//! JS drives it through the `simcore_web_*` exports; input goes through
-//! `onesim_render::Interaction` (the same state machine as the native host) and its effects
-//! call the Swift callbacks directly.
+//! JS drives it through the `simcore_web_*` exports. Input, ticks and settle rounds go through the same Frame Loop as the
+//! native host (`onesim-frame`); what it sends reaches the guest through its callbacks or imports.
 
 mod abi;
 mod render_out;
@@ -483,5 +482,96 @@ mod tests {
         put_samples(&[[0.0, f64::NAN, 150.0, 0.0]]);
         assert_eq!(simcore_web_drag_batch(1), -1, "not a number");
         simcore_runtime_set_gesture_callback(None);
+    }
+
+    /// A Swift guest, linked in: re-renders when told shape sizes or geometry, never for a writeback; records the lines
+    /// it hears and how deeply its callback was entered.
+    mod linked {
+        use super::*;
+        thread_local! {
+            pub static LINES: RefCell<Vec<serde_json::Value>> = const { RefCell::new(Vec::new()) };
+            pub static DEPTH: RefCell<(u32, u32)> = const { RefCell::new((0, 0)) };
+            pub static VERSION: RefCell<u64> = const { RefCell::new(1) };
+            pub static ROWS: RefCell<usize> = const { RefCell::new(30) };
+        }
+
+        pub fn tree(evaluated: bool) -> String {
+            let rows: Vec<String> = (0..ROWS.with(|r| *r.borrow()))
+                .map(|i| format!(r#"{{"kind":"rectangle","id":"r{i}","modifiers":[{{"frame":{{"height":100}}}},{{"id":"row{i}"}}]}}"#))
+                .collect();
+            let proposal = if evaluated { r#""proposal":[100,50],"# } else { "" };
+            format!(
+                r#"{{"kind":"vstack","id":"v","spacing":0,"children":[
+                {{"kind":"rectangle","id":"pad","modifiers":[{{"frame":{{"height":30}}}}]}},
+                {{"kind":"geometry","id":"g","proposal":[200,300],"child":{{"kind":"rectangle","id":"gr","modifiers":[{{"frame":{{"height":20}}}}]}}}},
+                {{"kind":"canvas","id":"c","children":[],{proposal}"modifiers":[{{"frame":{{"width":100,"height":50}}}}]}},
+                {{"kind":"scroll","id":"s","modifiers":["scrollPosition",{{"frame":{{"height":200}}}}],"child":{{"kind":"vstack","id":"rows","spacing":0,"children":[{}]}}}}]}}"#,
+                rows.join(",")
+            )
+        }
+
+        pub fn submit(evaluated: bool) {
+            let v = VERSION.with(|v| {
+                let mut v = v.borrow_mut();
+                *v += 1;
+                *v
+            });
+            let t = tree(evaluated);
+            assert_eq!(unsafe { simcore_submit_tree(t.as_ptr(), t.len(), v) }, 0);
+        }
+
+        pub unsafe extern "C" fn on_line(_: *mut c_void, line: *const c_char) {
+            DEPTH.with(|d| {
+                let mut d = d.borrow_mut();
+                d.0 += 1;
+                d.1 = d.1.max(d.0);
+            });
+            let value: serde_json::Value = serde_json::from_slice(unsafe { std::ffi::CStr::from_ptr(line) }.to_bytes()).unwrap();
+            let kind = value["type"].as_str().unwrap_or_default().to_string();
+            LINES.with(|l| l.borrow_mut().push(value));
+            match kind.as_str() {
+                "layout" => submit(true),
+                "geometry" => submit(false),
+                _ => {}
+            }
+            DEPTH.with(|d| d.borrow_mut().0 -= 1);
+        }
+
+        pub fn kinds() -> Vec<String> {
+            LINES.with(|l| l.borrow_mut().drain(..).map(|v| v["type"].as_str().unwrap_or_default().to_string()).collect())
+        }
+    }
+
+    #[test]
+    fn every_settle_round_reaches_a_linked_swift_guest_within_one_call_without_nesting() {
+        let _ = simcore_web_init(200.0, 300.0, 1.0, 0);
+        simcore_runtime_set_layout_callback(Some(linked::on_line));
+        let t = linked::tree(false);
+        assert_eq!(unsafe { simcore_submit_tree(t.as_ptr(), t.len(), 1) }, 0);
+        // Geometry (#7), then the canvas size the guest answers (#9), then the writeback (#8): all in that one call.
+        assert_eq!(linked::kinds(), ["geometry", "layout", "scroll_position"]);
+        assert_eq!(linked::DEPTH.with(|d| d.borrow().1), 1, "no guest callback ran inside another");
+        assert_eq!(with(|s| s.frame.view().tree.unwrap().version), 3, "the guest's answers were laid out");
+        assert!(with(|s| s.scene().unwrap().pending_shape_frames().is_empty()), "the canvas is drawn at its size");
+        assert_eq!(with(|s| s.frame.view().awaiting), None);
+        simcore_runtime_set_layout_callback(None);
+    }
+
+    #[test]
+    fn scroll_to_id_moves_a_scroll_view_in_the_browser() {
+        let _ = simcore_web_init(200.0, 300.0, 1.0, 0);
+        simcore_runtime_set_layout_callback(Some(linked::on_line));
+        let t = linked::tree(true);
+        assert_eq!(unsafe { simcore_submit_tree(t.as_ptr(), t.len(), 1) }, 0);
+        linked::kinds();
+        // `ScrollViewProxy.scrollTo` inside an action: the request, then the re-rendered tree (#6).
+        let line = std::ffi::CString::new(r#"{"type":"scroll_to_id","scroll":"s","target":"row12"}"#).unwrap();
+        assert_eq!(unsafe { simcore_send_line(line.as_ptr()) }, 0);
+        linked::submit(true);
+        let offset = with(|s| s.scene().unwrap().nodes.iter().find(|n| n.id == "s").unwrap().scroll.unwrap().offset.1);
+        assert_eq!(offset, 1200.0);
+        let lines = linked::LINES.with(|l| l.borrow().clone());
+        assert!(lines.iter().any(|l| l["type"] == "scroll_position" && l["target"] == "row12"), "the writeback follows: {lines:?}");
+        simcore_runtime_set_layout_callback(None);
     }
 }

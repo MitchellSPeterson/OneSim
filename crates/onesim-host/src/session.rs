@@ -3,11 +3,11 @@
 use crate::events::EventLog;
 use crate::process::{build_app, is_prebuilt, onesim_home, signal, SIGCONT, SIGSTOP};
 use onesim_frame::{Awaiting, Diagnostic, Dirty, EnvChange, Environment, FrameLoop, Framework, Input, OpReport, Refused, Step};
-use onesim_protocol::{ApiError, Appearance, CreateSessionParams, ErrorCode, GeoBox, GuestMessage, HostMessage, SessionError};
+use onesim_protocol::{ApiError, Appearance, CreateSessionParams, ErrorCode, GuestMessage, HostMessage, SessionError};
 pub use onesim_render::{device, Device, DEFAULT_DEVICE, DEVICES};
 use onesim_render::Fonts;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -24,9 +24,10 @@ const MAX_LOG_LINES: usize = 500;
 /// and the guest keeps committing) the oldest are dropped, so an idle session's memory stays bounded.
 const MAX_PENDING_TREES: usize = 64;
 
-/// Guest messages waiting for the Frame Loop, in arrival order: trees, `schedule`s, `swift_input_answer`s and React
-/// Native requests. A tree arriving after a tick and before the Guest's `schedule` must reach the loop before the
-/// `schedule` that answers the tick; a `focus_request` must meet the tree it was sent after.
+/// Guest messages waiting for the Frame Loop, in arrival order: trees, `schedule`s, `swift_input_answer`s,
+/// `scroll_to_id`s, `hello`s and React Native requests. A tree arriving after a tick and before the Guest's `schedule`
+/// must reach the loop before the `schedule` that answers the tick; a `focus_request` must meet the tree it was sent
+/// after, and a `scroll_to_id` the tree it was sent before.
 #[derive(Default)]
 struct Inbox(VecDeque<GuestMessage>);
 
@@ -94,10 +95,6 @@ struct Inner {
     exited: bool,
     /// When the last tree or guest request arrived (settling).
     last_event: Option<Instant>,
-    /// SwiftUI `scroll_to_id` messages not yet applied by the host.
-    requests: Vec<GuestMessage>,
-    /// React Native: the guest (re)started (`hello`); the next layout pass resends every frame.
-    restarted: bool,
     /// React Native native-module inventory (`modules` message), once the guest has sent it.
     modules: Option<Value>,
     /// The next tree is the first after load/reload: it raises `runtime.ready`.
@@ -123,8 +120,6 @@ impl Default for Inner {
             state: State::Created,
             exited: false,
             last_event: None,
-            requests: Vec::new(),
-            restarted: false,
             modules: None,
             ready_pending: true,
             stopping: false,
@@ -195,17 +190,14 @@ pub struct Session {
     pub params: CreateSessionParams,
     /// Tree, environment, interaction, animation and the scene caches (`onesim-frame`).
     pub frame: FrameLoop,
-    /// SwiftUI: last `scroll_position` target sent per scroll-node id.
-    pub sent_positions: BTreeMap<String, Option<String>>,
-    /// SwiftUI: last `geometry` box sent per reader id, so a stable frame is not sent again.
-    pub sent_geometry: BTreeMap<String, GeoBox>,
-    /// Compose measurement callbacks already delivered to this guest.
-    pub sent_text_layouts: Vec<onesim_protocol::ComposeTextLayout>,
-    /// React Native: `false` (live viewers, set per call by the v2 API) skips every wait for the guest:
-    /// inputs return once sent and snapshots take one layout pass; later trees come as `render.updated`.
+    /// `false` (live viewers, set per call by the v2 API) skips the waits that are only for a still picture: React
+    /// Native inputs return once sent and snapshots take one layout pass, and settle rounds go on without waiting for
+    /// the guest's tree; later trees come as `render.updated`.
     pub settle: bool,
     /// When the host last wrote to the guest: its reaction (new trees) is due within the quiet window.
     last_sent: Instant,
+    /// Messages written to the guest so far (settling goes on while the Frame Loop has more to say).
+    sends: u64,
     /// React Native requests handed to the Frame Loop since `take_rn_requests` (settling goes on while they come).
     rn_requests: u64,
     child: Option<Child>,
@@ -262,11 +254,9 @@ impl Session {
         Self {
             id,
             frame: FrameLoop::new(framework, env),
-            sent_positions: BTreeMap::new(),
-            sent_geometry: BTreeMap::new(),
-            sent_text_layouts: Vec::new(),
             settle: true,
             last_sent: Instant::now(),
+            sends: 0,
             rn_requests: 0,
             params: p,
             child: None,
@@ -322,16 +312,11 @@ impl Session {
         self.deliver(step)
     }
 
-    /// Bring the presented scene up to date: new trees, then whatever layout or animation frame is due.
+    /// Bring the presented scene up to date: new trees, then whatever layout, animation frame or settle round is due.
     pub fn refresh(&mut self) -> Result<(), ApiError> {
         self.drain()?;
-        let diagnostics = {
-            let mut g = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
-            self.frame.refresh(g.get_or_insert_with(Fonts::new));
-            self.frame.take_diagnostics()
-        };
-        self.report(&diagnostics);
-        Ok(())
+        let step = self.feed(Input::Settle).expect("Settle is never refused");
+        self.deliver(step).map(drop)
     }
 
     /// Mark the scene out of date after an interaction change.
@@ -376,6 +361,9 @@ impl Session {
                     Awaiting::TouchAnswer if live => g,
                     Awaiting::InputAnswer | Awaiting::TouchAnswer => self.shared.wait_while(g, ACTION_TIMEOUT, |i| i.answer_gen == answers),
                     Awaiting::Quiet if live => g,
+                    // A live viewer gives up at once: the run goes on, and a late tree starts another.
+                    Awaiting::SettleRound if live => g,
+                    Awaiting::SettleRound => self.shared.wait_generation(g, generation, ACTION_TIMEOUT),
                     Awaiting::Quiet => {
                         drop(g);
                         self.wait_settled(generation);
@@ -600,14 +588,8 @@ impl Session {
                         }
                         sh.log.render_updated(version);
                     }
-                    Ok(m @ GuestMessage::ScrollToId { .. }) => {
-                        let mut g = sh.lock();
-                        g.requests.push(m);
-                        g.last_event = Some(Instant::now());
-                        sh.cv.notify_all();
-                    }
                     // The Frame Loop's, in arrival order with the trees.
-                    Ok(m @ (GuestMessage::FocusRequest { .. } | GuestMessage::ScrollTo { .. } | GuestMessage::JsResponder { .. })) => {
+                    Ok(m @ (GuestMessage::ScrollToId { .. } | GuestMessage::FocusRequest { .. } | GuestMessage::ScrollTo { .. } | GuestMessage::JsResponder { .. })) => {
                         let mut g = sh.lock();
                         g.inbox.push(m);
                         g.last_event = Some(Instant::now());
@@ -648,7 +630,8 @@ impl Session {
                     Ok(GuestMessage::Hello { protocol }) if protocol != onesim_protocol::PROTOCOL_VERSION => {
                         sh.push_error("guest", format!("unexpected guest protocol version {protocol}"))
                     }
-                    Ok(GuestMessage::Hello { .. }) => sh.lock().restarted = true,
+                    // A new guest instance: the Frame Loop tells it everything again.
+                    Ok(m @ GuestMessage::Hello { .. }) => sh.lock().inbox.push(m),
                     Ok(GuestMessage::Modules { modules }) => sh.lock().modules = Some(modules),
                     // Answered here, off the API thread: the guest awaits it while the host may be waiting for a tree.
                     Ok(GuestMessage::Request { id, method, params }) => {
@@ -697,30 +680,19 @@ impl Session {
 
     pub fn send(&mut self, msg: &HostMessage) -> Result<(), ApiError> {
         self.last_sent = Instant::now();
+        self.sends += 1;
         let mut line = serde_json::to_string(msg).expect("serialize");
         line.push('\n');
         write_line(&self.stdin, &line)
     }
 
-    /// React Native: send the frames that changed since the last `layout` message (final frames, never
-    /// mid-animation ones). Returns whether a `layout` message went out.
-    pub fn sync_layout(&mut self) -> bool {
-        if self.state() != State::Running {
-            return false;
-        }
-        if std::mem::take(&mut self.shared.lock().restarted) {
-            let _ = self.feed(Input::GuestRestarted);
-        }
-        self.frame.rn_layout().is_some_and(|m| self.send(&m).is_ok())
+    /// Messages written to the guest so far.
+    pub fn sends(&self) -> u64 {
+        self.sends
     }
 
     pub fn generation(&self) -> u64 {
         self.shared.lock().generation
-    }
-
-    /// Guest `scroll_to_id` messages since the last call.
-    pub fn take_requests(&self) -> Vec<GuestMessage> {
-        std::mem::take(&mut self.shared.lock().requests)
     }
 
     /// Block until nothing has arrived from (or been sent to) the guest for `quiet`, at most `max`.
