@@ -10,7 +10,7 @@ Use the coverage tables to check an API before running your app in OneSim. Selec
 | Framework | iOS | Android |
 |---|---|---|
 | [SwiftUI](swiftui/README.md) | 49% (677/1393) | — |
-| [Expo / React Native](expo/README.md) | 71% (75.5/106) | 15% (15/98) |
+| [Expo / React Native](expo/README.md) | 72% (76/106) | 16% (15.5/98) |
 | [Jetpack Compose](compose/README.md) | — | 20% (434/2181) |
 <!-- coverage:end -->
 

@@ -121,6 +121,15 @@ expo-glass-effect). `worklets.js` is react-native-worklets + react-native-reanim
 tree, `entering` animations start when their view is first committed. Unsupported (diagnosed): worker runtimes, sensors,
 CSS animations/transitions, exiting/layout/shared-element animations. Check: `node frameworks/react-native/guest/run-router.mjs`.
 
+react-native-skia (issue #192): `skia.js` runs the package's own CanvasKit backend (`JsiSkApi(CanvasKit)`) as
+`global.SkiaApi`. Each `<Canvas>` is drawn for the frame the host laid it out at, times the device scale, and sent as a PNG
+in `__simcoreSkia`; the host waits for that drawing (a settle round, protocol section H). System fonts (`matchFont`,
+`FontMgr.System()`) come from the host as static TrueType instances (`font.match`). The pinned Skia lives outside the app:
+run `npm ci --prefix frameworks/react-native/guest/skia` once, otherwise `RNSkiaModule` reports itself unsupported with
+that command. Checks: `node --test frameworks/react-native/guest/skia.test.mjs` and, after
+`npm ci --prefix examples/expo-skia`, `node frameworks/react-native/guest/run-skia.mjs`. The browser worker does not draw
+Skia yet: its host has no synchronous request path for fonts.
+
 ## Known gaps (next milestones)
 
 - **Keyboard avoidance**: no `keyboardWillShow` events, so KeyboardAvoidingView does not move.

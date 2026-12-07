@@ -16,7 +16,7 @@ const crypto = require('node:crypto');
 const expoUI = require('./expo-ui.js');
 const { patchAnimated } = require('./bundle-patches.js');
 const { createFetch, createFetchSupervisor } = require('./http.js');
-const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
+const { Worker, isMainThread, parentPort, workerData, MessageChannel, receiveMessageOnPort } = require('node:worker_threads');
 
 Error.stackTraceLimit = 60;
 const ROOT_TAG = 1;
@@ -27,7 +27,7 @@ const SCROLL_VIEWS = new Set(['RCTScrollView', 'AndroidHorizontalScrollView']);
 const NATIVE_VIEWS = new Set(['RNSScreen', 'RNSModalScreen', 'RNSScreenStack', 'RNSScreenStackHeaderConfig', 'RNSScreenStackHeaderSubview', 'RNSScreenContainer',
   'RNSScreenNavigationContainer', 'RNSScreenContentWrapper', 'RNSScreenFooter', 'RNSSearchBar', 'RNSSafeAreaView', 'RNSFullWindowOverlay',
   'RNSTabsHostIOS', 'RNSTabsScreenIOS', 'RNSTabsBottomAccessory', 'RNSTabsBottomAccessoryContent', 'RNCSafeAreaProvider', 'RNCSafeAreaView',
-  'RNGestureHandlerRootView', 'RNGestureHandlerButton', 'RNGestureHandlerDetector']);
+  'RNGestureHandlerRootView', 'RNGestureHandlerButton', 'RNGestureHandlerDetector', 'SkiaPictureView']);
 // Props / events of expo module views (from the modules' Swift View definitions): `getViewConfig` hands them to RN as the
 // native view config, so only listed props reach the host. Event `onFoo` is the direct event `topFoo`.
 const EXPO_VIEWS = {
@@ -398,6 +398,7 @@ class Runtime {
         else if (n.viewName === 'RCTImageView' || n.viewName === EXPO_IMAGE) this.imageProps(n, props, after);
         else if (n.viewName === 'ViewManagerAdapter_ExpoVideo_VideoView') this.registry.playback?.videoProps?.(n, props, after);
         else if (n.viewName === 'RNSTabsScreenIOS') this.tabIcons(n, props);
+        else if (n.viewName === 'SkiaPictureView') this.skia?.viewProps(n, props);
         else if (n.viewName === 'ModalHostView') {
           if (props.visible && !this.shown.has(n.reactTag)) { this.shown.add(n.reactTag); after.push(() => this.dispatch(n, 'topShow', { target: n.reactTag })); }
           else if (!props.visible) this.shown.delete(n.reactTag);
@@ -423,6 +424,7 @@ class Runtime {
       // An alert up: the RN root becomes a `presentation`'s content (protocol G/H).
       const treeRoot = this.alerts.length ? { kind: 'presentation', id: 'presentation', content: root, layers: this.alerts.map((a) => a.layer) } : root;
       send({ type: '__treeJson', version: ++version, rootJson: JSON.stringify(treeRoot) });
+      this.skia?.prune(this.parents);
       if (this.navCheck && !this.navSeen) this.navCheck();
       this.navCommit(found, after);
       after.forEach((f) => f());
@@ -713,7 +715,7 @@ class Runtime {
         else if (m.phase === 'momentum_end') this.dispatch(n, 'topMomentumScrollEnd', ev, 8);
         break;
       }
-      case 'layout': Object.assign(this.frames, m.frames); this.nav.providers.forEach((_, t) => this.providerEvent(t)); this.fireLayouts(); break;
+      case 'layout': Object.assign(this.frames, m.frames); this.skia?.layout(m.frames); this.nav.providers.forEach((_, t) => this.providerEvent(t)); this.fireLayouts(); break;
       case 'environment': {
         if (m.appearance && m.appearance !== this.appearance) { this.appearance = m.appearance; this.emit('appearanceChanged', { colorScheme: this.appearance }); }
         if (m.viewport) { this.window = { width: m.viewport.width, height: m.viewport.height }; this.emit('didUpdateDimensions', this.dimensions()); }
@@ -740,6 +742,21 @@ class Runtime {
   request(method, params) {
     const id = ++this.reqSeq;
     return new Promise((res, rej) => { this.reqs.set(id, { res, rej }); send({ type: 'request', id, method, params }); });
+  }
+  // The same, for a native API that answers in the call (react-native-skia's font manager): this thread blocks until
+  // the main thread has the host's response. Throws the host's error. The browser worker has no shared memory to block
+  // on, so there `browserSync` answers what it can.
+  requestSync(method, params) {
+    if (globalThis.__simcoreBrowserSync) return globalThis.__simcoreBrowserSync(method, params);
+    const port = workerData?.syncPort;
+    if (!port) throw new Error(`synchronous host request ${method} is not available`);
+    const id = ++this.reqSeq, flag = new Int32Array(new SharedArrayBuffer(4));
+    send({ type: 'request', id, method, params, __sync: flag });
+    if (Atomics.wait(flag, 0, 0, 60000) === 'timed-out') throw new Error(`host request ${method} timed out`);
+    const m = receiveMessageOnPort(port)?.message;
+    if (!m || m.id !== id) throw new Error(`host request ${method} got no response`);
+    if (m.error != null) throw new Error(m.error);
+    return m.result;
   }
   input(n) {
     let st = this.inputs.get(n.reactTag);
@@ -1094,6 +1111,10 @@ class Runtime {
       if (p.hasAnimated && !p.flushQueue) log('warning: Animated.flushQueue patch found no match; Animated views may fail to mount');
     } catch (e) { sendEvent('bundle.error', { message: e.message, url: bundleUrl }); return sendError(`bundle fetch failed (${bundleUrl}): ${e.message}`); }
     if (this.dead) return;
+    // react-native-skia draws in the guest with CanvasKit, which loads asynchronously: before the bundle asks for it.
+    this.skia = require('./skia.js')(this, { node, log, sendError, unsupported, cfg, readUri });
+    await this.skia.preload(src);
+    if (this.dead) return;
 
     const modules = this.makeRegistry(src).turbo;
     send({ type: 'modules', modules: this.registry.list() });
@@ -1208,7 +1229,7 @@ rt.boot();
 
 // Main thread: protocol I/O + worker supervisor.
 function mainThread() {
-  let worker = null, base = 0, last = 0, generation = -1;
+  let worker = null, base = 0, last = 0, generation = -1, syncReply = () => false;
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onesim-session-'));
   process.on('exit', () => fs.rmSync(dataDir, { recursive: true, force: true }));
   const simulated = new Map(); // module -> merged `simulate` state, replayed into every new worker (state survives reloads)
@@ -1217,7 +1238,18 @@ function mainThread() {
     if (worker) worker.terminate();
     out({ type: 'hello', protocol: 1 }); // every (re)start: the host drops what it told the previous worker (layout)
     base = last; // tree versions stay monotonic across reloads
-    const w = (worker = new Worker(__filename, { argv: process.argv.slice(2), stdout: false, stderr: false, workerData: { generation: ++generation, dataDir, launch } }));
+    // Synchronous host requests (`requestSync`): the worker blocks on `flag`; its response comes back on this port.
+    const sync = new MessageChannel(), waiting = new Map(); // request id -> flag
+    syncReply = (m) => {
+      const flag = waiting.get(m.id);
+      if (!flag) return false;
+      waiting.delete(m.id);
+      sync.port1.postMessage(m);
+      Atomics.store(flag, 0, 1);
+      Atomics.notify(flag, 0);
+      return true;
+    };
+    const w = (worker = new Worker(__filename, { argv: process.argv.slice(2), stdout: false, stderr: false, workerData: { generation: ++generation, dataDir, launch, syncPort: sync.port2 }, transferList: [sync.port2] }));
     for (const [module, state] of simulated) w.postMessage({ type: 'simulate', module, state, replay: true });
     const sockets = new Map();
     const fetching = createFetchSupervisor((message) => {
@@ -1239,6 +1271,11 @@ function mainThread() {
       if (m.type === 'tree') { m.version += base; last = m.version; }
       if (w !== worker) return; // a worker that was already replaced
       if (m.type === '__reload') return start(m.launch);
+      if (m.type === 'request' && m.__sync) {
+        const { __sync: flag, ...request } = m;
+        waiting.set(m.id, flag);
+        return out(request);
+      }
       if (fetching.receive(m)) return;
       if (m.type !== '__ws') return out(m);
       const emit = (event, payload) => w.postMessage({ type: '__wsEvent', event, payload });
@@ -1262,6 +1299,7 @@ function mainThread() {
     if (m.type === 'shutdown') process.exit(0);
     else if (m.type === 'reload') start();
     else if (m.type === 'simulate') { simulated.set(m.module, { ...simulated.get(m.module), ...m.state }); if (worker) worker.postMessage(m); }
+    else if (m.type === 'response' && syncReply(m)) { /* answered a blocked worker */ }
     else if (worker) worker.postMessage(m);
   });
   rl.on('close', () => process.exit(0));

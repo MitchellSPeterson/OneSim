@@ -38,6 +38,59 @@ const INTER_FAMILY: &str = "Inter Variable";
 const ROBOTO: &[u8] = include_bytes!("../../../assets/fonts/RobotoVariable.ttf");
 const ROBOTO_FAMILY: &str = "Roboto";
 
+/// What an Android family name draws with in OneSim. `Some(weight)` pins the weight (`sans-serif-medium`).
+#[derive(Clone, Copy)]
+enum AndroidFace {
+    Sans(Option<u16>),
+    Serif(Option<u16>),
+    Mono,
+    Cursive,
+}
+
+/// The families Android 17's Skia font manager lists (its `fonts.xml`, read on the Pixel 10a emulator), in its order.
+/// react-native-skia's `matchFamilyStyle` finds only these; any other name, `System` and `Roboto` included, gives an
+/// empty typeface that draws nothing. The sans-serif families are Roboto; the condensed ones too (the bundled Roboto
+/// has no width axis), and Source Sans Pro, casual and small caps, which the host lacks, draw with the nearest family.
+const ANDROID_FAMILIES: &[(&str, AndroidFace)] = {
+    use AndroidFace::*;
+    &[
+        ("sans-serif", Sans(None)),
+        ("arial", Sans(None)),
+        ("helvetica", Sans(None)),
+        ("tahoma", Sans(None)),
+        ("verdana", Sans(None)),
+        ("sans-serif-thin", Sans(Some(100))),
+        ("sans-serif-light", Sans(Some(300))),
+        ("sans-serif-medium", Sans(Some(500))),
+        ("sans-serif-black", Sans(Some(900))),
+        ("sans-serif-condensed", Sans(None)),
+        ("sans-serif-condensed-light", Sans(Some(300))),
+        ("sans-serif-condensed-medium", Sans(Some(500))),
+        ("serif", Serif(None)),
+        ("times", Serif(None)),
+        ("times new roman", Serif(None)),
+        ("palatino", Serif(None)),
+        ("georgia", Serif(None)),
+        ("baskerville", Serif(None)),
+        ("goudy", Serif(None)),
+        ("fantasy", Serif(None)),
+        ("itc stone serif", Serif(None)),
+        ("serif-bold", Serif(Some(700))),
+        ("monospace", Mono),
+        ("sans-serif-monospace", Mono),
+        ("monaco", Mono),
+        ("serif-monospace", Mono),
+        ("courier", Mono),
+        ("courier new", Mono),
+        ("casual", Sans(None)),
+        ("cursive", Cursive),
+        ("sans-serif-smallcaps", Sans(None)),
+        ("source-sans-pro", Sans(None)),
+        ("source-sans-pro-semi-bold", Sans(Some(600))),
+        ("roboto-flex", Sans(None)),
+    ]
+};
+
 /// Android draws text at a whole-pixel size (measured on the emulator: 22 sp at 2.625x renders and measures
 /// as 57 px, not 57.75), so glyphs are a little smaller than `sp * density`. Returns the size in dp.
 pub(crate) fn android_glyph_size(sp: f32, density: f32) -> f32 {
@@ -453,6 +506,8 @@ pub struct Fonts {
     measured_text_bytes: usize,
     /// Font files loaded by apps (expo-font), by path: their faces once in the font database.
     custom: HashMap<String, Vec<CustomFace>>,
+    /// Static instances built for [`Fonts::match_instance`], by face and weight / italic.
+    instances: HashMap<(fontdb::ID, u16, bool), Arc<Vec<u8>>>,
 }
 
 /// One face of a font file an app loaded ([`Fonts::custom_faces`]).
@@ -584,7 +639,91 @@ impl Fonts {
             measured_tick: 0,
             measured_text_bytes: 0,
             custom: HashMap::new(),
+            instances: HashMap::new(),
         }
+    }
+
+    /// The family names a guest font manager lists (react-native-skia `listFontFamilies`, protocol section H): every family
+    /// in the font database, sorted, without hidden ones (a leading `.`), the platform's UI font first under the name
+    /// apps match it by (`System`). On Android it is the device's own list ([`ANDROID_FAMILIES`]).
+    pub fn family_names(&mut self, android: bool) -> Vec<String> {
+        if android {
+            return ANDROID_FAMILIES.iter().map(|(n, _)| n.to_string()).collect();
+        }
+        let mut names: Vec<String> = self
+            .sys
+            .db()
+            .faces()
+            .flat_map(|f| f.families.iter().map(|(n, _)| n.clone()))
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        names.sort();
+        names.dedup();
+        names.retain(|n| n != "System");
+        names.insert(0, "System".to_string());
+        names
+    }
+
+    /// A font file for the face a guest font manager asks for by family name (react-native-skia `matchFamilyStyle`,
+    /// protocol section H): a static TrueType instance at `weight` ([`crate::font_instance`]) and the family it came from.
+    /// `System`, `system`, `sans-serif`, `.AppleSystemUIFont` and the empty name are the platform's UI font (SF Pro, or
+    /// Inter in fallback). `serif` and `monospace` follow react-native-skia's iOS aliases (Times New Roman, Courier
+    /// New). Other names are a family in the font database, including fonts the app loaded. On Android only the
+    /// device's family names match ([`ANDROID_FAMILIES`], any case). `None` when no face has that family.
+    pub fn match_instance(&mut self, family: &str, weight: u16, italic: bool, android: bool) -> Option<(Arc<Vec<u8>>, String)> {
+        if android {
+            let lower = family.to_ascii_lowercase();
+            let (_, face) = ANDROID_FAMILIES.iter().find(|(n, _)| *n == lower)?;
+            let (fam, weight) = match *face {
+                AndroidFace::Sans(w) => {
+                    self.ensure_roboto();
+                    (Family::Name(ROBOTO_FAMILY), w.unwrap_or(weight))
+                }
+                AndroidFace::Serif(w) => (Family::Serif, w.unwrap_or(weight)),
+                AndroidFace::Mono => (Family::Monospace, weight),
+                AndroidFace::Cursive => (Family::Cursive, weight),
+            };
+            // A generic family the host lacks draws with Roboto, as it never comes back empty on the device.
+            return self.instance_of(fam, weight, italic).or_else(|| {
+                self.ensure_roboto();
+                self.instance_of(Family::Name(ROBOTO_FAMILY), weight, italic)
+            });
+        }
+        let fam = match family {
+            "" | "System" | "system" | "sans-serif" | ".AppleSystemUIFont" | "SystemCondensed" | "system-condensed" => {
+                if self.sf {
+                    Family::Name(SF_FAMILY)
+                } else {
+                    Family::Name(INTER_FAMILY)
+                }
+            }
+            "serif" => Family::Name("Times New Roman"),
+            "monospace" => Family::Name("Courier New"),
+            name => Family::Name(name),
+        };
+        self.instance_of(fam, weight, italic)
+    }
+
+    fn instance_of(&mut self, fam: Family, weight: u16, italic: bool) -> Option<(Arc<Vec<u8>>, String)> {
+        let weight = weight.clamp(1, 1000);
+        let query = fontdb::Query {
+            families: &[fam],
+            weight: Weight(weight),
+            stretch: Stretch::Normal,
+            style: if italic { Style::Italic } else { Style::Normal },
+        };
+        let id = self.sys.db().query(&query)?;
+        let name = self.sys.db().face(id)?.families.first().map(|(n, _)| n.clone()).unwrap_or_default();
+        let key = (id, weight, italic);
+        if let Some(data) = self.instances.get(&key) {
+            return Some((data.clone(), name));
+        }
+        let built = self.sys.db().with_face_data(id, |data, index| {
+            crate::font_instance::instance(data, index, &[("wght", weight as f32), ("ital", if italic { 1.0 } else { 0.0 })])
+        })?;
+        let data = Arc::new(built.ok()?);
+        self.instances.insert(key, data.clone());
+        Some((data, name))
     }
 
     /// The faces of the font file at `path` (registered with [`put_font`] or on disk), loaded into the font database

@@ -8,8 +8,9 @@
 //!   asking), geometry corrections, shape and visual-effect frames (`layout`), then `scroll_position` writeback.
 //! - Compose, at most [`COMPOSE_ROUNDS`]: text-layout negotiation. The first 4 rounds always run; later ones only while
 //!   an auto-sized text is still being negotiated.
-//! - React Native: the `layout` frames that changed, without waiting (its focus and scroll requests are applied as
-//!   they come).
+//! - React Native, at most [`RN_ROUNDS`]: the `layout` frames that changed. It waits for the tree only when those
+//!   frames resize a react-native-skia canvas the Guest has not drawn for that size yet (the Guest redraws it and
+//!   always answers); otherwise it does not wait (focus and scroll requests are applied as they come).
 
 use crate::{Awaiting, Dirty, FrameLoop, Framework, Step};
 use onesim_protocol::{ComposeTextLayout, GeoBox, HostMessage};
@@ -20,6 +21,9 @@ use std::collections::BTreeMap;
 pub const SWIFTUI_ROUNDS: u32 = 4;
 /// The most rounds Compose's text-layout negotiation takes.
 pub const COMPOSE_ROUNDS: u32 = 64;
+/// The most rounds a React Native settle run takes (canvases redrawn for a new size; a canvas whose drawing changes its
+/// own size again, through `onSize` say, gives up there).
+pub const RN_ROUNDS: u32 = 8;
 /// Compose rounds that run even when no auto-sized text is negotiating.
 const COMPOSE_FIRST_ROUNDS: u32 = 4;
 
@@ -98,7 +102,7 @@ impl FrameLoop {
             let cap = match self.framework {
                 Framework::SwiftUi => SWIFTUI_ROUNDS,
                 Framework::Compose => COMPOSE_ROUNDS,
-                Framework::ReactNative => 1,
+                Framework::ReactNative => RN_ROUNDS,
             };
             let run = self.settle.run.get_or_insert_with(Run::default);
             if run.rounds >= cap {
@@ -111,9 +115,20 @@ impl FrameLoop {
                 Framework::SwiftUi => self.swiftui_round(),
                 Framework::Compose => self.compose_round(),
                 Framework::ReactNative => {
-                    let layout = self.target.as_ref().and_then(|target| self.rn.layout(target));
-                    self.settle.run = None;
-                    if let Some(m) = layout {
+                    let Some(target) = self.target.as_ref() else {
+                        self.settle.run = None;
+                        return;
+                    };
+                    let pending = target.pending_shape_frames();
+                    let Some(m) = self.rn.layout(target) else {
+                        self.settle.run = None;
+                        return;
+                    };
+                    let redraws = matches!(&m, HostMessage::Layout { frames } if frames.keys().any(|id| pending.contains_key(id)));
+                    if redraws {
+                        self.queue_with(m, Some(Awaiting::SettleRound), step);
+                    } else {
+                        self.settle.run = None;
                         self.queue(m, step);
                     }
                     return;

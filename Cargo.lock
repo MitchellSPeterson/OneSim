@@ -2071,6 +2071,7 @@ dependencies = [
  "onesim-protocol",
  "pdf-writer",
  "serde_json",
+ "skrifa 0.40.0",
  "softbuffer",
  "taffy",
  "tiny-skia",
