@@ -548,7 +548,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot effects     --click Effects
       rrshot paragraph   --click Paragraph --wait 500 # useFonts loads its file first
       rrshot svg         --click SVG
-      rrshot snapshot    --click Snapshot --wait 500 # makeImageSnapshot runs 300 ms after mount
+      rrshot snapshot    --click Snapshot --wait 1500 # makeImageSnapshot runs 1 s after mount (after the host laid the canvas out)
       rrshot canvas-dark --dark
     }
     [ ! -d "$fx/rn-skia-ios" ] || rr_group examples/expo-skia skia rr_states_skia rn-skia-ios # iOS 27.2 only so far

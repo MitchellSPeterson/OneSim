@@ -68,7 +68,7 @@ shot filters     --click Filters --wait 500
 shot effects     --click Effects
 shot paragraph   --click Paragraph --wait 500
 shot svg         --click SVG
-shot snapshot    --click Snapshot --wait 500
+shot snapshot    --click Snapshot --wait 1500 # makeImageSnapshot runs 1 s after mount
 shot canvas-dark --dark
 python3 scripts/compare_ios.py "$fixtures" "$out/onesim" "$out"
 scripts/compare-expo-ui.sh android

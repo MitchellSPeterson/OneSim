@@ -60,7 +60,7 @@ run(async () => {
     h.tap(screen);
     await h.until(() => canvases(h.tree).length === heights.length && canvases(h.tree)[0].id !== old, `${screen} mounted`);
     tag = canvases(h.tree)[0].id;
-    // The screen snapshots its first canvas after 300 ms: lay every canvas out at once.
+    // The screen snapshots its first canvas after 1 s: lay every canvas out at once.
     let y = 128;
     h.send({ type: 'layout', frames: Object.fromEntries(canvases(h.tree).map((c, i) => { const f = [c.id, [24, y, 354, heights[i]]]; y += heights[i]; return f; })) });
     await h.until(() => canvases(h.tree).every(drawn), `${screen} drawn`);

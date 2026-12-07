@@ -49,7 +49,7 @@ for state in ${STATES:-shapes paths paint text images gradients shaders filters 
     effects) tap Effects; shot effects 1 ;;
     paragraph) tap Paragraph; shot paragraph 3 ;; # useFonts loads its file first
     svg) tap SVG; shot svg 1 ;;
-    snapshot) tap Snapshot; shot snapshot 2 ;; # the snapshot is taken 300 ms after mount
+    snapshot) tap Snapshot; shot snapshot 3 ;; # the snapshot is taken 1 s after mount
     canvas-dark) tap Shapes; "$AGENT_DEVICE" settings appearance dark >/dev/null; shot canvas-dark 2 ;;
   esac
 done

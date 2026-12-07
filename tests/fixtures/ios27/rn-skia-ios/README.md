@@ -21,4 +21,4 @@ the T3 device tools and run `AGENT_DEVICE=<its agent-device command> capture.sh`
 | effects | Effects | `ImageFilter.MakeMerge`, `MakeTile`, `MakeDistantLitDiffuse`, `MakeMatrixConvolution`, Sum and Corner path effects, `Path.MakeFromText` |
 | paragraph | Paragraph | system Paragraph with a bold red pushed style; `useFonts` Roboto, centred |
 | svg | SVG | `Skia.SVG.MakeFromString` drawn by `ImageSVG` at several sizes |
-| snapshot | Snapshot (wait 500 ms) | `makeImageSnapshot` of part of a canvas (`useCanvasRef`), drawn into a second one contained and covered |
+| snapshot | Snapshot (wait 1.5 s) | `makeImageSnapshot` of part of a canvas (`useCanvasRef`), drawn into a second one contained and covered |

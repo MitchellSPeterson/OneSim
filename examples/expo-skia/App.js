@@ -359,7 +359,7 @@ function Snapshot() {
   const ref = useCanvasRef();
   const [shot, setShot] = useState(null);
   useEffect(() => {
-    const t = setTimeout(() => setShot(ref.current?.makeImageSnapshot(rect(0, 0, 177, 120)) ?? null), 300);
+    const t = setTimeout(() => setShot(ref.current?.makeImageSnapshot(rect(0, 0, 177, 120)) ?? null), 1000);
     return () => clearTimeout(t);
   }, [ref]);
   return (
