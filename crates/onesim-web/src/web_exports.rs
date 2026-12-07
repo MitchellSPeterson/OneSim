@@ -1,13 +1,10 @@
-use crate::rn::{deliver, deliver_coalesced, queue_scroll_events, rn_pointer, with_rn};
-use crate::state::{
-    dispatch, page_framework, send_layout, set_env, set_err, submit, sync_guest_clock,
-    update_animation_frame, update_live_frame, update_scene, with,
-};
+use crate::rn::{deliver, deliver_coalesced, rn_pointer, with_rn};
+use crate::state::{dispatch, feed, page_framework, send_layout, set_env, set_err, submit, sync_guest_clock, update_scene, with};
 #[cfg(all(target_family = "wasm", not(feature = "js-guest")))]
 use crate::state::__main_argc_argv;
 #[cfg(all(target_family = "wasm", feature = "js-guest"))]
 use crate::state::on_init;
-use onesim_frame::{EnvChange, FrameLoop};
+use onesim_frame::{EnvChange, FrameLoop, Input};
 use onesim_protocol::{Appearance, DynamicTypeSize, HostMessage, IosVersion, KeyboardEvent, PointerEvent, PointerKind, ScenePhase, Viewport};
 use onesim_render::{device, resolve_label, DragPhase, Effect, DEVICES};
 use std::ffi::{c_void, CString};
@@ -257,63 +254,26 @@ pub extern "C" fn simcore_web_drag(phase: i32, x: f64, y: f64, t: f64) -> i32 {
     rc
 }
 
-/// Advance scroll animations, SwiftUI animations, and scheduled guest ticks by `dt_ms`.
-/// Returns 1 while anything is still active (redrawn); 0 = at rest.
+/// Advance the clock by `dt_ms` (the Frame Loop's `Tick`): a due SwiftUI guest tick, animations, scroll momentum, and a
+/// finger held on a gesture view. Returns 1 while anything is still moving or the frame changed (the final settling
+/// frame included, so the browser presents it); 0 = at rest, or a refused `dt_ms` (negative or not finite; see
+/// `simcore_last_error`).
 #[no_mangle]
 pub extern "C" fn simcore_web_tick(dt_ms: f64) -> i32 {
-    let dt_ms = dt_ms.max(0.0);
-    let dt = dt_ms / 1000.0;
-    let tick_guest = with(|s| {
-        let clock = s.frame.parts().clock;
-        clock.clock_ms += dt_ms;
-        if clock.guest_due_ms.is_some_and(|due| clock.clock_ms + 1e-6 >= due) {
-            clock.guest_due_ms = None;
-            clock.guest_clock_ms = clock.clock_ms;
-            let time = clock.clock_ms;
-            Some((s.ctx, s.on_layout, time))
-        } else {
-            None
+    let before = with(|s| s.frame_version);
+    match feed(Input::Tick { dt_ms }) {
+        Ok(changed) => {
+            if changed {
+                send_layout();
+            }
+            // A tree the guest committed inside its tick callback redrew the frame too.
+            (changed || with(|s| s.frame_version != before || s.frame.view().animating)) as i32
         }
-    });
-    if let Some((ctx, Some(cb), time)) = tick_guest {
-        if let Ok(msg) = CString::new(format!(r#"{{"type":"tick","time":{time}}}"#)) {
-            unsafe { cb(ctx as *mut c_void, msg.as_ptr()) };
+        Err(e) => {
+            set_err(e.to_string());
+            0
         }
     }
-    let redrew = with(|s| {
-        let p = s.frame.parts();
-        let scroll_moved = p.scene.is_some_and(|sc| p.inter.tick(sc, dt));
-        queue_scroll_events(s);
-        let anim = s.frame.parts().anim;
-        let anim_moved = dt > 0.0 && anim.is_animating();
-        if anim_moved {
-            anim.tick(dt);
-        }
-        let live_moved = if scroll_moved {
-            update_scene(s);
-            false
-        } else if anim_moved {
-            update_animation_frame(s);
-            false
-        } else {
-            dt > 0.0 && update_live_frame(s)
-        };
-        scroll_moved || anim_moved || live_moved
-    });
-    if redrew {
-        send_layout();
-    }
-    // A finger resting on a gesture view keeps reporting (long presses fire while held).
-    let held = with(|s| s.frame.parts().inter.holding());
-    if held {
-        dispatch(with(|s| s.frame.parts().inter.hold(dt)));
-    }
-    let more = with(|s| {
-        let v = s.frame.view();
-        v.animating || v.clock.guest_due_ms.is_some()
-    });
-    // Return 1 if we redrew (including the final settling frame) so the browser presents it; the next tick returns 0.
-    (redrew || held || more || tick_guest.is_some()) as i32
 }
 
 /// Keyboard input for the focused field; the payload is `len` UTF-8 bytes in the scratch buffer.

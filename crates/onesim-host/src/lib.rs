@@ -15,7 +15,7 @@ mod ws;
 
 use onesim_protocol::*;
 use onesim_render::rn_input::{Out, RnCtx};
-use onesim_frame::{Dirty, EnvChange};
+use onesim_frame::{EnvChange, Input};
 use onesim_render::{Fonts, Scene};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -312,9 +312,6 @@ impl Host {
     pub(crate) fn build(&mut self, id: &str) -> Result<(Arc<Scene>, u64, f64), ApiError> {
         let s = self.get(id)?;
         s.refresh()?;
-        if s.is_swiftui() {
-            s.sync_schedule();
-        }
         let v = s.frame.view();
         match (v.scene, v.tree) {
             (Some(scene), Some(tree)) => Ok((scene.clone(), tree.version, v.env.scale)),
@@ -323,20 +320,9 @@ impl Host {
     }
 
     /// Keep the SwiftUI guest's monotonic clock aligned with host `clock_ms` before an input
-    /// starts new timers, animators, or completion callbacks.
+    /// starts new timers, animators, or completion callbacks (the Frame Loop's `SyncClock`).
     fn sync_guest_clock(&mut self, id: &str) -> Result<(), ApiError> {
-        let needs_sync = {
-            let s = self.get(id)?;
-            let clock = s.frame.view().clock;
-            s.is_swiftui() && s.state() == State::Running && (clock.clock_ms - clock.guest_clock_ms).abs() > 1e-6
-        };
-        if needs_sync {
-            let tree_arrived = self.get(id)?.send_tick_and_wait()?;
-            if tree_arrived {
-                let _ = self.scene(id)?;
-            }
-        }
-        Ok(())
+        self.get(id)?.apply(Input::SyncClock)
     }
 
     /// Returns `(hit node id, action dispatched)`. `click` = down + up. A hit on a text field
@@ -439,97 +425,61 @@ impl Host {
         Ok(self.get(id)?.frame.view().clock.clock_ms)
     }
 
-    /// Whether the session has active SwiftUI animations, a scheduled guest tick, or a held gesture.
+    /// Whether anything moves without new input (the Frame Loop's `animating`): animations, spinners, scroll momentum, a
+    /// held gesture, or a scheduled guest tick.
     pub fn is_animating(&mut self, id: &str) -> bool {
         if self.sessions.get(id).is_some_and(|s| s.state() == State::Running) {
             let _ = self.scene(id);
         }
-        let Some(s) = self.sessions.get_mut(id) else { return false };
-        s.sync_schedule();
-        let v = s.frame.view();
-        v.animating || v.clock.guest_due_ms.is_some() || s.frame.parts().inter.holding()
+        self.sessions.get(id).is_some_and(|s| s.frame.view().animating)
     }
 
-    /// Advance scroll momentum, bounces, SwiftUI animations, and scheduled guest ticks by `dt` seconds.
-    /// Returns whether anything is still moving (call again next frame); false means the scene is at rest.
-    /// A finger resting on a SwiftUI gesture view is reported again each tick (long presses fire while held), and keeps
-    /// the scene live.
+    /// Advance the clock by `dt` seconds (the Frame Loop's `Tick`): a due SwiftUI guest tick (waited for), animations,
+    /// scroll momentum and bounces, and a finger resting on a gesture view, which is reported again (long presses fire
+    /// while held). Returns whether anything is still moving (call again next frame); false means the scene is at rest.
     pub fn tick(&mut self, id: &str, dt: f64) -> Result<bool, ApiError> {
-        let (scene, ..) = self.scene(id)?;
+        self.scene(id)?;
         let s = self.get(id)?;
-        let dt = dt.max(0.0);
-        s.frame.parts().clock.clock_ms += dt * 1000.0;
-        s.sync_schedule();
-        let mut guest_ticked = false;
-        let clock = *s.frame.view().clock;
-        if s.is_swiftui() && s.state() == State::Running && clock.guest_due_ms.is_some_and(|due| clock.clock_ms + 1e-6 >= due) {
-            s.frame.parts().clock.guest_due_ms = None;
-            guest_ticked = s.send_tick_and_wait()?;
-        }
-        let rn = s.is_rn();
-        let p = s.frame.parts();
-        let was_animating = p.anim.is_animating();
-        let anim_moving = p.anim.tick(dt);
-        let scroll_moving = p.inter.tick(&scene, dt);
-        let scrolled = rn.then(|| p.rn.scrolled(p.inter, &scene));
-        if let Some(out) = scrolled {
-            s.send_out(out)?;
-        }
-        let holding = s.frame.parts().inter.holding();
-        if holding {
-            let held = s.frame.parts().inter.hold(dt);
-            s.send_effect(held)?;
-        }
-        // Scrolling and a held touch move the layout; an animation only moves the presentation.
-        if scroll_moving || holding {
-            s.invalidate_scene();
-        } else if was_animating || anim_moving {
-            s.frame.invalidate(Dirty::Present);
-        }
-        if guest_ticked {
-            // Ingest any new tree the guest submitted on tick into `Animator`.
-            let _ = self.scene(id)?;
-        }
-        let s = self.get(id)?;
-        s.sync_schedule();
-        let v = s.frame.view();
-        Ok(anim_moving || scroll_moving || holding || v.animating || v.clock.guest_due_ms.is_some())
+        s.apply(Input::Tick { dt_ms: dt * 1000.0 })?;
+        // Trees that arrived while waiting reach the animator now.
+        s.refresh()?;
+        Ok(s.frame.view().animating)
     }
 
     /// Advance the session's animation clock deterministically by `ms` milliseconds in frame steps
     /// (headless CLI `--wait`). Ensures any preceding tree is ingested before stepping.
     pub fn wait(&mut self, id: &str, ms: f64) -> Result<(), ApiError> {
+        if !(ms >= 0.0 && ms.is_finite()) {
+            return Err(err(ErrorCode::BadRequest, format!("wait must be a finite number of milliseconds, zero or more (got {ms})")));
+        }
         let _ = self.scene(id)?;
         // Compose runs its own frame clock in real time (ripples, flings, timeouts): let that much time pass.
         if self.get(id)?.is_compose() {
+            std::thread::sleep(std::time::Duration::from_secs_f64(ms / 1000.0));
             let s = self.get(id)?;
-            std::thread::sleep(std::time::Duration::from_secs_f64(ms.max(0.0) / 1000.0));
-            s.frame.parts().clock.clock_ms += ms.max(0.0);
+            s.apply(Input::Tick { dt_ms: ms })?;
             s.wait_quiet(std::time::Duration::from_millis(50), std::time::Duration::from_millis(500));
             let _ = self.scene(id)?;
             return Ok(());
         }
-        let mut left = ms.max(0.0);
+        let mut left = ms;
         const STEP_MS: f64 = 16.0;
         while left > 1e-6 {
-            let s = self.get(id)?;
-            s.sync_schedule();
             // Step to the next guest due time or 16ms frame, whichever is smaller.
             let mut step = left.min(STEP_MS);
-            let clock = *s.frame.view().clock;
+            let clock = *self.get(id)?.frame.view().clock;
             if let Some(due) = clock.guest_due_ms {
                 let until = (due - clock.clock_ms).max(0.0);
                 if until > 1e-6 && until < step {
                     step = until;
                 }
             }
-            left -= step;
-            let active = self.tick(id, step / 1000.0)?;
-            if !active && left > 0.0 {
-                // Still advance the clock if nothing is scheduled, in case a later step checks time.
-                self.get(id)?.frame.parts().clock.clock_ms += left;
+            if !self.tick(id, step / 1000.0)? {
+                // At rest with nothing scheduled: the rest of the time passes in one step.
+                self.tick(id, (left - step).max(0.0) / 1000.0)?;
                 break;
             }
+            left -= step;
         }
         let _ = self.scene(id)?;
         Ok(())

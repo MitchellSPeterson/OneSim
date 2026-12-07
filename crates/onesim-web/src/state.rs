@@ -162,9 +162,9 @@ impl LoopCell for Page {
 }
 
 /// Feed `input` to the Frame Loop and deliver what it sends. Every guest here counts as answering inline: a Swift guest
-/// re-submits inside the callback, and the Worker and Kotlin guests are not waited for (their replies arrive as later
-/// trees).
-pub(crate) fn feed(input: Input) -> Result<(), Refused> {
+/// re-submits (and answers a tick with its `schedule`) inside the callback, and the Worker and Kotlin guests are not
+/// waited for (their replies arrive as later trees). Returns whether the presented Scene changed.
+pub(crate) fn feed(input: Input) -> Result<bool, Refused> {
     let step = pump(&Page, Replies::Inline, input, deliver)?;
     with(|s| {
         s.diagnostics.extend(step.diagnostics);
@@ -172,13 +172,13 @@ pub(crate) fn feed(input: Input) -> Result<(), Refused> {
             after_layout(s);
         }
     });
-    Ok(())
+    Ok(step.scene_changed)
 }
 
 /// Apply an environment change; the guest hears about what it lays out for. 0 ok, 1 refused.
 pub(crate) fn set_env(change: EnvChange) -> i32 {
     match feed(Input::Env { change }) {
-        Ok(()) => {
+        Ok(_) => {
             send_layout();
             0
         }
@@ -196,6 +196,7 @@ fn deliver(m: &HostMessage) {
     }
     match m {
         HostMessage::Environment { .. } => drop(deliver_environment()),
+        HostMessage::Gesture(t) => deliver_touches(std::slice::from_ref(t)),
         other => {
             let (cb, ctx) = with(|s| (s.on_layout, s.ctx));
             if let (Some(cb), Ok(line)) = (cb, CString::new(serde_json::to_string(other).unwrap_or_default())) {
@@ -245,22 +246,6 @@ pub(crate) fn update_scene(s: &mut State) {
     s.frame.invalidate(Dirty::Layout);
     refresh(s);
     after_layout(s);
-}
-
-/// Present the next animation frame (no layout).
-pub(crate) fn update_animation_frame(s: &mut State) {
-    s.frame.invalidate(Dirty::Present);
-    refresh(s);
-    invalidate_frame(s);
-}
-
-/// Move spinners and animated images on to the clock (no layout). True if redrawn.
-pub(crate) fn update_live_frame(s: &mut State) -> bool {
-    let moved = refresh(s);
-    if moved {
-        invalidate_frame(s);
-    }
-    moved
 }
 
 fn refresh(s: &mut State) -> bool {
@@ -485,28 +470,7 @@ pub(crate) fn dispatch(e: Effect) -> i32 {
         }
         Effect::Gesture(touches) => {
             stale();
-            #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
-            if let Some(cb) = with(|s| s.on_gesture) {
-                for t in touches {
-                    let phase = match t.phase {
-                        TouchPhase::Start => 0,
-                        TouchPhase::Move => 1,
-                        TouchPhase::End => 2,
-                        TouchPhase::Cancel => 3,
-                    };
-                    let pts: Vec<f64> = t.points.iter().flatten().copied().collect();
-                    let keys: Vec<CString> = t.targets.iter().map(|g| CString::new(g.key.replace('\0', "")).unwrap_or_default()).collect();
-                    let ptrs: Vec<*const c_char> = keys.iter().map(|k| k.as_ptr()).collect();
-                    let frames: Vec<f64> = t.targets.iter().flat_map(|g| g.frame).collect();
-                    unsafe { cb(ctx as *mut c_void, phase, t.time, pts.as_ptr(), t.points.len(), ptrs.as_ptr(), frames.as_ptr(), keys.len()) };
-                }
-            }
-            #[cfg(all(target_family = "wasm", feature = "js-guest"))]
-            for t in touches {
-                if let Ok(json) = serde_json::to_string(&HostMessage::Gesture(t)) {
-                    unsafe { on_gesture(json.as_ptr(), json.len()) };
-                }
-            }
+            deliver_touches(&touches);
         }
         // Android system back (section X): the Kotlin/Wasm guest takes it on the gesture channel (its `type` tells).
         Effect::Back(events) => {
@@ -533,22 +497,37 @@ pub(crate) fn dispatch(e: Effect) -> i32 {
     1
 }
 
-/// Synchronize the SwiftUI guest's clock with `clock_ms` before an input starts new timers.
+/// Touches for gesture views (protocol section L): the Swift guest's gesture callback, or the Kotlin guest's.
+fn deliver_touches(touches: &[onesim_protocol::GestureTouch]) {
+    #[cfg(not(all(target_family = "wasm", feature = "js-guest")))]
+    if let Some((cb, ctx)) = with(|s| s.on_gesture.map(|cb| (cb, s.ctx))) {
+        for t in touches {
+            let phase = match t.phase {
+                TouchPhase::Start => 0,
+                TouchPhase::Move => 1,
+                TouchPhase::End => 2,
+                TouchPhase::Cancel => 3,
+            };
+            let pts: Vec<f64> = t.points.iter().flatten().copied().collect();
+            let keys: Vec<CString> = t.targets.iter().map(|g| CString::new(g.key.replace('\0', "")).unwrap_or_default()).collect();
+            let ptrs: Vec<*const c_char> = keys.iter().map(|k| k.as_ptr()).collect();
+            let frames: Vec<f64> = t.targets.iter().flat_map(|g| g.frame).collect();
+            unsafe { cb(ctx as *mut c_void, phase, t.time, pts.as_ptr(), t.points.len(), ptrs.as_ptr(), frames.as_ptr(), keys.len()) };
+        }
+    }
+    #[cfg(all(target_family = "wasm", feature = "js-guest"))]
+    for t in touches {
+        if let Ok(json) = serde_json::to_string(&HostMessage::Gesture(t.clone())) {
+            unsafe { on_gesture(json.as_ptr(), json.len()) };
+        }
+    }
+}
+
+/// Synchronize the SwiftUI guest's clock with `clock_ms` before an input starts new timers (the Frame Loop's
+/// `SyncClock`; the linked guest answers inside the call).
 pub(crate) fn sync_guest_clock() {
-    let sync = with(|s| {
-        let clock = s.frame.parts().clock;
-        if s.rn.is_none() && (clock.clock_ms - clock.guest_clock_ms).abs() > 1e-6 {
-            clock.guest_clock_ms = clock.clock_ms;
-            let time = clock.clock_ms;
-            s.on_layout.map(|cb| (s.ctx, cb, time))
-        } else {
-            None
-        }
-    });
-    if let Some((ctx, cb, time)) = sync {
-        if let Ok(msg) = CString::new(format!(r#"{{"type":"tick","time":{time}}}"#)) {
-            unsafe { cb(ctx as *mut c_void, msg.as_ptr()) };
-        }
+    if let Err(e) = feed(Input::SyncClock) {
+        set_err(e.to_string());
     }
 }
 

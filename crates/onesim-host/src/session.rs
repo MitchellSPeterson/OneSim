@@ -2,7 +2,7 @@
 
 use crate::events::EventLog;
 use crate::process::{build_app, is_prebuilt, onesim_home, signal, SIGCONT, SIGSTOP};
-use onesim_frame::{Diagnostic, Dirty, EnvChange, Environment, FrameLoop, Framework, Input, Step};
+use onesim_frame::{Awaiting, Diagnostic, Dirty, EnvChange, Environment, FrameLoop, Framework, Input, Step};
 use onesim_protocol::{
     ApiError, Appearance, CreateSessionParams, ErrorCode, GeoBox, GuestMessage, HostMessage, ScenePhase, SessionError, ViewNode,
 };
@@ -26,6 +26,31 @@ const MAX_LOG_LINES: usize = 500;
 /// Trees kept for the Frame Loop between API calls. Each reaches the animator; past this many (nobody is looking,
 /// and the guest keeps committing) the oldest are dropped, so an idle session's memory stays bounded.
 const MAX_PENDING_TREES: usize = 64;
+
+/// Guest messages waiting for the Frame Loop, in arrival order: trees and `schedule`s. A tree arriving after a tick and
+/// before the Guest's `schedule` must reach the loop before the `schedule` that answers the tick.
+#[derive(Default)]
+struct Inbox(VecDeque<GuestMessage>);
+
+impl Inbox {
+    fn push(&mut self, m: GuestMessage) {
+        let q = &mut self.0;
+        match m {
+            // Only the newest of `schedule`s in a row matters (each one replaces the deadline before it).
+            GuestMessage::Schedule { .. } if matches!(q.back(), Some(GuestMessage::Schedule { .. })) => *q.back_mut().unwrap() = m,
+            GuestMessage::Tree { .. } if q.iter().filter(|m| matches!(m, GuestMessage::Tree { .. })).count() >= MAX_PENDING_TREES => {
+                let oldest = q.iter().position(|m| matches!(m, GuestMessage::Tree { .. })).expect("full of trees");
+                q.remove(oldest);
+                q.push_back(m);
+            }
+            m => q.push_back(m),
+        }
+    }
+
+    fn take(&mut self) -> VecDeque<GuestMessage> {
+        std::mem::take(&mut self.0)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -56,8 +81,8 @@ impl State {
 
 /// State shared with the guest reader threads.
 struct Inner {
-    /// Trees received but not yet handed to the Frame Loop (oldest first).
-    trees: VecDeque<GuestMessage>,
+    /// Trees and `schedule`s received but not yet handed to the Frame Loop.
+    inbox: Inbox,
     /// Version of the newest tree received.
     tree_version: Option<u64>,
     /// Number of trees received; lets waiters detect "a new tree arrived".
@@ -82,9 +107,7 @@ struct Inner {
     /// The host is stopping the guest on purpose (its exit is not a crash).
     stopping: bool,
     stopped_emitted: bool,
-    /// SwiftUI animation wake-up (section P): `Some(Some(ms))` = request tick in `ms`; `Some(None)` = cancel.
-    schedule_update: Option<Option<f64>>,
-    /// Bumped on every `schedule` message so `send_tick_and_wait` unblocks even when no tree changes.
+    /// Bumped on every `schedule` message: a wait for the answer to a `tick` ends on it.
     schedule_gen: u64,
     swift_input_answer: Option<(u64, bool)>,
 }
@@ -92,7 +115,7 @@ struct Inner {
 impl Default for Inner {
     fn default() -> Self {
         Self {
-            trees: VecDeque::new(),
+            inbox: Inbox::default(),
             tree_version: None,
             generation: 0,
             errors: Vec::new(),
@@ -107,7 +130,6 @@ impl Default for Inner {
             ready_pending: true,
             stopping: false,
             stopped_emitted: false,
-            schedule_update: None,
             schedule_gen: 0,
             swift_input_answer: None,
         }
@@ -137,7 +159,12 @@ impl Shared {
     /// Wait until `generation` moves past `before` (a new tree), the guest exits, or `timeout`.
     /// Returns the guard; callers compare `g.generation` to `before`.
     fn wait_generation<'a>(&self, g: MutexGuard<'a, Inner>, before: u64, timeout: Duration) -> MutexGuard<'a, Inner> {
-        self.cv.wait_timeout_while(g, timeout, |i| i.generation == before && !i.exited).unwrap_or_else(|e| e.into_inner()).0
+        self.wait_while(g, timeout, |i| i.generation == before)
+    }
+
+    /// Wait while `pending` holds, until the guest exits or `timeout`.
+    fn wait_while<'a>(&self, g: MutexGuard<'a, Inner>, timeout: Duration, pending: impl Fn(&Inner) -> bool) -> MutexGuard<'a, Inner> {
+        self.cv.wait_timeout_while(g, timeout, |i| pending(i) && !i.exited).unwrap_or_else(|e| e.into_inner()).0
     }
 
     fn push_error(&self, source: &str, message: String) {
@@ -253,16 +280,29 @@ impl Session {
         self.frame.handle(input, g.get_or_insert_with(Fonts::new))
     }
 
-    /// Hand the trees that arrived since the last call to the Frame Loop, oldest first, and deliver what they released.
+    /// Hand what the guest sent since the last call (trees, `schedule`s) to the Frame Loop in arrival order, and deliver
+    /// what that released.
     pub fn drain(&mut self) -> Result<(), ApiError> {
-        let trees = std::mem::take(&mut self.shared.lock().trees);
+        let step = self.feed_inbox();
+        self.deliver(step)
+    }
+
+    fn feed_inbox(&mut self) -> Step {
+        let inbox = self.shared.lock().inbox.take();
         let mut step = Step::default();
-        for message in trees {
+        for message in inbox {
             match self.feed(Input::Guest { message }) {
                 Ok(s) => step.merge(s),
                 Err(e) => self.report_once("host", e.to_string()),
             }
         }
+        step
+    }
+
+    /// Feed `input` and deliver what it produced. A refusal is the caller's bad request.
+    pub fn apply(&mut self, input: Input) -> Result<(), ApiError> {
+        self.drain()?;
+        let step = self.feed(input).map_err(|e| err(ErrorCode::BadRequest, e.to_string()))?;
         self.deliver(step)
     }
 
@@ -285,37 +325,34 @@ impl Session {
 
     /// Change the environment; a running guest hears about it and gets `ACTION_TIMEOUT` to re-render.
     pub fn set_env(&mut self, change: EnvChange) -> Result<(), ApiError> {
-        self.drain()?;
-        let step = self.feed(Input::Env { change }).map_err(|e| err(ErrorCode::BadRequest, e.to_string()))?;
-        self.deliver(step)
+        self.apply(Input::Env { change })
     }
 
-    /// Send a Frame Loop step's messages and wait for each reply it asks for, giving up after `ACTION_TIMEOUT`. A guest
-    /// that is not running hears nothing (it reads the environment when it launches).
+    /// Send a Frame Loop step's messages and wait for each reply it asks for, giving up after `ACTION_TIMEOUT`: a tree
+    /// for most, the guest's `schedule` for a tick. A paused guest (stopped by a signal) gets its messages when it resumes
+    /// and is not waited for; a guest that is not there hears nothing (it reads the environment when it launches).
     pub fn deliver(&mut self, mut step: Step) -> Result<(), ApiError> {
         loop {
             self.report(&step.diagnostics);
-            let running = self.state() == State::Running;
-            let before = self.shared.lock().generation;
-            if running {
+            let state = self.state();
+            let (generation, schedules) = {
+                let g = self.shared.lock();
+                (g.generation, g.schedule_gen)
+            };
+            if matches!(state, State::Running | State::Paused) {
                 for m in &step.send {
                     self.send(m)?;
                 }
             }
-            if step.awaiting.is_none() {
-                return Ok(());
+            let Some(awaiting) = step.awaiting else { return Ok(()) };
+            if state == State::Running {
+                let g = self.shared.lock();
+                drop(match awaiting {
+                    Awaiting::TickSchedule => self.shared.wait_while(g, ACTION_TIMEOUT, |i| i.schedule_gen == schedules),
+                    Awaiting::EnvironmentReply | Awaiting::ActionReply => self.shared.wait_generation(g, generation, ACTION_TIMEOUT),
+                });
             }
-            if running {
-                drop(self.shared.wait_generation(self.shared.lock(), before, ACTION_TIMEOUT));
-            }
-            let trees = std::mem::take(&mut self.shared.lock().trees);
-            let mut next = Step::default();
-            for message in trees {
-                match self.feed(Input::Guest { message }) {
-                    Ok(s) => next.merge(s),
-                    Err(e) => self.report_once("host", e.to_string()),
-                }
-            }
+            let mut next = self.feed_inbox();
             if self.frame.view().awaiting.is_some() {
                 next.merge(self.feed(Input::NoReply).expect("NoReply is never refused"));
             }
@@ -509,10 +546,7 @@ impl Session {
                 match serde_json::from_str::<GuestMessage>(&line) {
                     Ok(m @ GuestMessage::Tree { version, .. }) => {
                         let mut g = sh.lock();
-                        if g.trees.len() == MAX_PENDING_TREES {
-                            g.trees.pop_front();
-                        }
-                        g.trees.push_back(m);
+                        g.inbox.push(m);
                         g.tree_version = Some(version);
                         g.generation += 1;
                         g.last_event = Some(Instant::now());
@@ -534,9 +568,9 @@ impl Session {
                         sh.lock().swift_input_answer = Some((sequence, handled));
                         sh.cv.notify_all();
                     }
-                    Ok(GuestMessage::Schedule { after_ms }) => {
+                    Ok(m @ GuestMessage::Schedule { .. }) => {
                         let mut g = sh.lock();
-                        g.schedule_update = Some(after_ms);
+                        g.inbox.push(m);
                         g.schedule_gen += 1;
                         g.last_event = Some(Instant::now());
                         sh.cv.notify_all();
@@ -635,36 +669,6 @@ impl Session {
     /// Guest `focus_request` / `scroll_to` messages since the last call.
     pub fn take_requests(&self) -> Vec<GuestMessage> {
         std::mem::take(&mut self.shared.lock().requests)
-    }
-
-    /// Consume any pending `schedule` message from the guest and update `guest_due_ms`.
-    pub fn sync_schedule(&mut self) {
-        if let Some(after_ms) = self.shared.lock().schedule_update.take() {
-            let clock = self.frame.parts().clock;
-            clock.guest_due_ms = after_ms.map(|ms| clock.clock_ms + ms.max(0.0));
-        }
-    }
-
-    /// Send a `tick` at `clock_ms` and wait until the guest finishes handling it (signalled by a `schedule` line) or exits.
-    pub fn send_tick_and_wait(&mut self) -> Result<bool, ApiError> {
-        let (gen_before, sched_before) = {
-            let g = self.shared.lock();
-            (g.generation, g.schedule_gen)
-        };
-        let clock = *self.frame.view().clock;
-        let msg = HostMessage::Tick { time: clock.clock_ms };
-        self.send(&msg)?;
-        self.frame.parts().clock.guest_clock_ms = clock.clock_ms;
-        let g = self
-            .shared
-            .cv
-            .wait_timeout_while(self.shared.lock(), ACTION_TIMEOUT, |i| i.schedule_gen == sched_before && !i.exited)
-            .unwrap_or_else(|e| e.into_inner())
-            .0;
-        let tree_arrived = g.generation != gen_before;
-        drop(g);
-        self.sync_schedule();
-        Ok(tree_arrived)
     }
 
     pub fn send_swift_input(&mut self, event: onesim_protocol::SwiftInputEvent) -> Result<bool, ApiError> {
@@ -892,5 +896,37 @@ mod tests {
         assert_eq!(g.errors.len(), 1);
         assert_eq!(g.logs.len(), MAX_LOG_LINES);
         assert_eq!(g.logs.back().unwrap().message, format!("log {}", MAX_ERRORS + 9));
+    }
+
+    fn tree(version: u64) -> GuestMessage {
+        serde_json::from_value(json!({"type": "tree", "version": version, "root": {"kind": "text", "id": "t", "text": "x"}})).unwrap()
+    }
+
+    fn schedule(after_ms: Option<f64>) -> GuestMessage {
+        GuestMessage::Schedule { after_ms }
+    }
+
+    #[test]
+    fn the_inbox_keeps_arrival_order_and_only_the_newest_of_schedules_in_a_row() {
+        let mut inbox = Inbox::default();
+        for m in [tree(1), schedule(Some(16.0)), schedule(None), tree(2), schedule(Some(5.0))] {
+            inbox.push(m);
+        }
+        assert_eq!(Vec::from(inbox.take()), [tree(1), schedule(None), tree(2), schedule(Some(5.0))]);
+        assert!(inbox.take().is_empty());
+    }
+
+    #[test]
+    fn a_full_inbox_drops_its_oldest_tree_but_keeps_schedules() {
+        let mut inbox = Inbox::default();
+        inbox.push(schedule(Some(1.0)));
+        for v in 1..=MAX_PENDING_TREES as u64 + 10 {
+            inbox.push(tree(v));
+        }
+        let kept = Vec::from(inbox.take());
+        assert_eq!(kept.len(), MAX_PENDING_TREES + 1);
+        assert_eq!(kept[0], schedule(Some(1.0)), "the schedule answering a tick is never dropped");
+        assert_eq!(kept[1], tree(11));
+        assert_eq!(kept.last(), Some(&tree(MAX_PENDING_TREES as u64 + 10)));
     }
 }

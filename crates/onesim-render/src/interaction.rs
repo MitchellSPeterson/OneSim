@@ -360,6 +360,11 @@ impl Interaction {
         self.motion.contains_key(id)
     }
 
+    /// Whether any scroller is still moving on its own (momentum or a bounce): `tick` has more to do.
+    pub fn scrolling(&self) -> bool {
+        !self.motion.is_empty()
+    }
+
     pub fn has_drag_target(&self) -> bool {
         self.slider_drag.is_some() || self.drag.is_some()
     }

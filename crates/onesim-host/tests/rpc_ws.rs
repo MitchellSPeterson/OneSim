@@ -255,3 +255,32 @@ fn user_activity_over_websocket() {
     assert_eq!(c.code(method, json!({"sessionId": "s99", "activityType": "app.message"})), "not_found");
     c.ok("session.destroy", json!({"sessionId": sid}));
 }
+
+#[test]
+fn a_paused_guest_gets_its_tick_when_it_resumes() {
+    let dir = std::env::temp_dir().join(format!("onesim-ws-anim-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let anim = alias(dir.join("fake-anim-guest"));
+    let mut c = Client::connect(&start());
+    init(&mut c);
+    c.ok("session.create", json!({"framework": "swiftui", "appPath": anim, "load": true}));
+    let tree = c.ok("render.tree", json!({"sessionId": "s1"}));
+    assert!(find(&tree["root"], "Tick: 0"));
+    // Toggle asks for a guest tick 100 ms on.
+    c.ok("input.tap", json!({"sessionId": "s1", "label": "Toggle"}));
+    assert_eq!(c.ok("runtime.pause", json!({"sessionId": "s1"}))["status"], "paused");
+    // The tick comes due while the guest is stopped: it is written to the guest, and nobody waits for the answer.
+    let started = Instant::now();
+    let r = c.ok("runtime.tick", json!({"sessionId": "s1", "dtMs": 200}));
+    assert!(started.elapsed() < Duration::from_secs(1), "a stopped guest is not waited for");
+    assert_eq!(r["clockMs"], 200.0);
+    assert!(find(&c.ok("render.tree", json!({"sessionId": "s1"}))["root"], "Tick: 0"));
+    // Resumed, it handles the tick it missed.
+    c.ok("runtime.resume", json!({"sessionId": "s1"}));
+    let end = Instant::now() + Duration::from_secs(5);
+    while !find(&c.ok("render.tree", json!({"sessionId": "s1"}))["root"], "Tick: 1") {
+        assert!(Instant::now() < end, "the missed tick never reached the guest");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(find(&c.ok("render.tree", json!({"sessionId": "s1"}))["root"], "Clock: 200"));
+}

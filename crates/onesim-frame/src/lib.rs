@@ -10,6 +10,7 @@
 
 mod build;
 mod pump;
+mod tick;
 
 pub use build::live_applies;
 pub use pump::{pump, LoopCell, Pumped, Replies};
@@ -101,6 +102,12 @@ pub enum Input {
     GuestRestarted,
     /// The environment changed. Messages the Guest must hear about come back in [`Step::send`].
     Env { change: EnvChange },
+    /// `dt_ms` milliseconds passed: the clock, a due Guest tick, animations, scroll momentum and a held finger move on,
+    /// in that order. A negative or non-finite `dt_ms` is refused.
+    Tick { dt_ms: f64 },
+    /// An input is about to reach the Guest: bring a SwiftUI Guest's clock up to the session clock first (a `tick`,
+    /// answered by its `schedule`), so what the input starts runs on the right time. Nothing for the other frameworks.
+    SyncClock,
 }
 
 /// Why the loop wants the Guest's next tree before it can go on. The Driver picks how long to wait for each.
@@ -109,6 +116,10 @@ pub enum Input {
 pub enum Awaiting {
     /// The Guest re-renders for a new environment.
     EnvironmentReply,
+    /// A SwiftUI Guest handles a `tick` and answers with its next `schedule` (a tree on the way does not answer it).
+    TickSchedule,
+    /// The Guest answers a touch with a tree.
+    ActionReply,
 }
 
 /// Something the Driver should report once (deduplicated per Session).
@@ -219,7 +230,8 @@ pub struct View<'a> {
     pub clock: &'a Clock,
     pub framework: Framework,
     pub focus: Option<&'a str>,
-    /// An animation, a spinner or an animated image is moving.
+    /// Something moves without new input, so the Driver should keep ticking: an animation, a spinner or animated image,
+    /// scroll momentum, a finger held on a gesture view, or a Guest tick that is due.
     pub animating: bool,
     pub awaiting: Option<Awaiting>,
     /// The presented Scene is older than the last change (call [`FrameLoop::refresh`]).
@@ -232,7 +244,6 @@ pub struct Parts<'a> {
     pub inter: &'a mut Interaction,
     pub rn: &'a mut RnInput,
     pub anim: &'a mut Animator,
-    pub clock: &'a mut Clock,
     /// The presented Scene (what input is hit-tested against).
     pub scene: Option<&'a Scene>,
     pub tree: Option<&'a Tree>,
@@ -296,6 +307,8 @@ impl FrameLoop {
             Input::NoReply => self.answered(&mut step),
             Input::GuestRestarted => self.restarted(),
             Input::Env { change } => self.env(change, fonts, &mut step)?,
+            Input::Tick { dt_ms } => self.tick(dt_ms, fonts, &mut step)?,
+            Input::SyncClock => self.sync_clock(&mut step),
         }
         step.awaiting = self.awaiting;
         step.diagnostics = std::mem::take(&mut self.diagnostics);
@@ -320,8 +333,16 @@ impl FrameLoop {
                 self.present();
                 self.dirty = Dirty::Clean;
                 step.scene_changed = true;
-                // Any tree answers an outstanding reply.
-                self.answered(step);
+                // A tree answers anything but a tick: that one ends with the Guest's `schedule`.
+                if self.awaiting != Some(Awaiting::TickSchedule) {
+                    self.answered(step);
+                }
+            }
+            GuestMessage::Schedule { after_ms } if self.framework == Framework::SwiftUi => {
+                self.schedule(after_ms);
+                if self.awaiting == Some(Awaiting::TickSchedule) {
+                    self.answered(step);
+                }
             }
             GuestMessage::Hello { .. } => {
                 self.restarted();
@@ -416,7 +437,11 @@ impl FrameLoop {
             clock: &self.clock,
             framework: self.framework,
             focus: self.inter.focus.as_deref(),
-            animating: self.anim.is_animating() || self.live_moving,
+            animating: self.anim.is_animating()
+                || self.live_moving
+                || self.inter.scrolling()
+                || self.inter.holding()
+                || self.clock.guest_due_ms.is_some(),
             awaiting: self.awaiting,
             dirty: self.dirty,
         }
@@ -464,7 +489,6 @@ impl FrameLoop {
             inter: &mut self.inter,
             rn: &mut self.rn,
             anim: &mut self.anim,
-            clock: &mut self.clock,
             scene: self.presented.as_deref(),
             tree: self.tree.as_ref(),
             env: &self.env,
@@ -492,6 +516,8 @@ impl FrameLoop {
 fn awaits(m: &HostMessage) -> Option<Awaiting> {
     match m {
         HostMessage::Environment { .. } => Some(Awaiting::EnvironmentReply),
+        HostMessage::Tick { .. } => Some(Awaiting::TickSchedule),
+        HostMessage::Gesture(_) => Some(Awaiting::ActionReply),
         _ => None,
     }
 }

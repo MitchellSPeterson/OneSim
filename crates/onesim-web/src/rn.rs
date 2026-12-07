@@ -1,4 +1,4 @@
-use crate::state::{dispatch, feed, set_err, update_scene, with, Rn, State};
+use crate::state::{dispatch, feed, set_err, update_scene, with, Rn};
 use onesim_frame::{Environment, FrameLoop, Framework, Input};
 use onesim_protocol::{Appearance, GuestMessage, PointerEvent, Viewport};
 use onesim_render::rn_input::{Out, RnCtx, RnInput};
@@ -48,19 +48,6 @@ pub(crate) fn rn_pointer(ev: PointerEvent) -> Option<i32> {
     }
     let out = with_rn(|rn, inter, cx| rn.pointer(inter, cx, ev).2)?;
     Some(deliver(out))
-}
-
-/// React Native mode: queue the `scroll` events for scrollers a tick moved (before the scene is rebuilt).
-pub(crate) fn queue_scroll_events(s: &mut State) {
-    let Some(rn) = s.rn.as_mut() else { return };
-    let p = s.frame.parts();
-    if let Some(sc) = p.scene {
-        for o in p.rn.scrolled(p.inter, sc) {
-            if let Out::Send(m, _) = o {
-                rn.outbox.push(m);
-            }
-        }
-    }
 }
 
 /// Switch to React Native mode and set the screen: `width` x `height` points, `scale`, `dark`, `android` (1 = the

@@ -1,4 +1,5 @@
 use crate::state::{set_err, submit, with, ActionCb, EnvCb, GestureCb, LayoutCb, TextCb, WakeCb, LAST_ERROR, STATE};
+use onesim_frame::Input;
 use onesim_protocol::GuestMessage;
 use std::ffi::{c_char, c_void, CStr};
 
@@ -48,10 +49,12 @@ pub unsafe extern "C" fn simcore_send_line(line: *const c_char) -> i32 {
     if !line.is_null() {
         if let Ok(text) = CStr::from_ptr(line).to_str() {
             match serde_json::from_str::<GuestMessage>(text.trim()) {
-                Ok(GuestMessage::Schedule { after_ms }) => with(|s| {
-                    let clock = s.frame.parts().clock;
-                    clock.guest_due_ms = after_ms.map(|ms| clock.clock_ms + ms.max(0.0));
-                }),
+                // A wake-up request, or the answer to a tick: the Frame Loop's.
+                Ok(message @ GuestMessage::Schedule { .. }) => {
+                    if let Err(e) = crate::state::feed(Input::Guest { message }) {
+                        set_err(e.to_string());
+                    }
+                }
                 Ok(GuestMessage::Pasteboard { items }) => with(|s| s.pasteboard_out = Some(items)),
                 _ => {}
             }

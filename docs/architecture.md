@@ -33,7 +33,7 @@ The Swift compiler resolves `import SwiftUI` to [OneSim’s SwiftUI module](comp
 | Layout | `onesim-render::layout` | SwiftUI proposes sizes, React Native uses Yoga flexbox semantics via taffy, and Compose measures and places content under constraints. All three emit the same scene type. |
 | Compose execution | [Compose guest](../frameworks/compose/README.md) (JVM) | The AndroidX Compose runtime composes the app. OneSim’s `ui`, `foundation`, and `material3` libraries reduce it to layout nodes and modifier chains. |
 | React Native execution | [React Native guest](../frameworks/react-native/README.md) (Node.js) | The guest loads the Metro bundle unchanged and implements `nativeFabricUIManager` and TurboModules while Fabric reconciles the UI. |
-| Per-session frame sequence (tree → Scene → animation and live pass, environment changes, the messages the guest must hear) | [`onesim-frame`](../crates/onesim-frame) | The native host and the browser are both Drivers of one sans-IO Frame Loop, so they lay out, animate and talk to the guest the same way. Each Driver does its own waiting: the host blocks on its child process, the browser feeds a linked Swift guest's reply straight back ([ADR 0001](adr/0001-sans-io-frame-loop.md)). |
+| Per-session frame sequence (tree → Scene → animation and live pass, environment changes, the session clock and ticks, the messages the guest must hear) | [`onesim-frame`](../crates/onesim-frame) | The native host and the browser are both Drivers of one sans-IO Frame Loop, so they lay out, animate and talk to the guest the same way. Each Driver does its own waiting: the host blocks on its child process, the browser feeds a linked Swift guest's reply straight back ([ADR 0001](adr/0001-sans-io-frame-loop.md)). |
 | Scene, rasterization, hit testing, and inspection | `onesim-render` | The renderer handles all three frameworks. It draws nodes in paint order so Liquid Glass can sample the pixels already drawn behind it. |
 | Display-list building | `onesim_render::Builder` | Resolves paint order, clips, transforms, and device coordinates. CPU-rasterized sprites carry shaped text and symbols to the GPU. Resource IDs allow reuse across frames. |
 | GPU execution | `onesim_render_gpu::Executor` | Vello handles vector and image drawing. wgpu compute passes composite Liquid Glass, its halo and scroll edges against the accumulated frame. |
@@ -51,7 +51,7 @@ The Swift compiler resolves `import SwiftUI` to [OneSim’s SwiftUI module](comp
 | Directory | Responsibility |
 | --- | --- |
 | [`onesim-cli`](../crates/onesim-cli) | The `onesim` command, including `run`, `expo`, `window`, and `serve`. |
-| [`onesim-frame`](../crates/onesim-frame) | The Frame Loop: one session's tree, environment, interaction and animation state, shared by the host and the browser. |
+| [`onesim-frame`](../crates/onesim-frame) | The Frame Loop: one session's tree, environment, clock, interaction and animation state, shared by the host and the browser. |
 | [`onesim-host`](../crates/onesim-host) | Sessions, guest builds, and process supervision. |
 | [`onesim-render`](../crates/onesim-render) | Layout, rasterization, hit testing, and inspection. |
 | [`onesim-render-gpu`](../crates/onesim-render-gpu) | wgpu and Vello executor, GPU captures, and native presentation. |
