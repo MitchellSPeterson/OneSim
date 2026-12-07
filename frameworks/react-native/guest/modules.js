@@ -460,6 +460,9 @@ module.exports = function createRegistry(rt, h) {
         : { isDevice: false, brand: 'Apple', manufacturer: 'Apple', modelId: MODEL_ID, modelName: MODEL_NAME, deviceYearClass: YEAR_CLASS, totalMemory: 12 * 1024 ** 3,
           osName: 'iOS', osVersion: OS_VERSION, osBuildId: OS_BUILD, osInternalBuildId: OS_BUILD, deviceName: 'iPhone', deviceType: 1, supportedCpuArchitectures: ['arm64e', 'arm64'] },
       methods: { getDeviceTypeAsync: async () => 1, getUptimeAsync: async () => node.performance.now(), isRootedExperimentalAsync: async () => false } },
+    // expo-screen-corner-radius (screen-corner-radius.js): the profile's display corner radius, the one the phone frame draws.
+    { name: 'ExpoScreenCornerRadius', package: 'expo-screen-corner-radius', kind: 'expo', status: 'simulated', strict: true,
+      methods: require('./screen-corner-radius.js')({ android, radius: cfg.cornerRadius, scale: cfg.scale }) },
     // expo-linking (iOS): the launch URL, then the last URL received (see `link` above); Expo Router starts there.
     { name: 'ExpoLinking', package: 'expo-linking', kind: 'expo', status: android ? 'implemented' : 'simulated', events: ['onURLReceived'],
       methods: { getLinkingURL: () => (android ? null : link.latest), clearInitialURL: () => { link.latest = null; } } },

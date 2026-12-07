@@ -7,7 +7,7 @@ use onesim_frame::{DragPhase, DragSample, EnvChange, FrameLoop, Input, OpReport,
 use onesim_protocol::{Appearance, DynamicTypeSize, IosVersion, KeyboardEvent, PointerEvent, PointerKind, ScenePhase, Viewport};
 use onesim_render::{device, resolve_label, DEVICES};
 
-/// Device list as JSON `[{name,width,height,scale,safeTop,safeBottom,android}]` in the scratch buffer (usable before init).
+/// Device list as JSON `[{name,width,height,scale,safeTop,safeBottom,cornerRadius,android}]` in the scratch buffer (usable before init).
 #[no_mangle]
 pub extern "C" fn simcore_web_devices() -> i32 {
     let list: Vec<_> = DEVICES
@@ -20,6 +20,7 @@ pub extern "C" fn simcore_web_devices() -> i32 {
                 "scale": d.scale,
                 "safeTop": d.safe_top,
                 "safeBottom": d.safe_bottom,
+                "cornerRadius": d.corner_radius,
                 "android": d.android,
             })
         })

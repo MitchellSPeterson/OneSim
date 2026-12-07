@@ -280,8 +280,9 @@
   #stage {
     --s: 1;
     --bezel: 13px;
-    --r: 68px;
-    --sr: 55px;
+    /* Screen corner radius: main.js sets it from the device profile (cornerRadius); the frame stays concentric. */
+    --sr: 62px;
+    --r: calc(var(--sr) + var(--bezel));
     --edge: var(--frame-metal);
     --rim: var(--frame-rim);
     --btn: var(--frame-btn);
@@ -301,13 +302,10 @@
   #stage[data-classic="true"] {
     --bezel: 14px;
     --r: 42px;
-    --sr: 2px;
     padding: calc(46px * var(--s)) calc(var(--bezel) * var(--s));
   }
   #stage[data-platform="android"] {
     --bezel: 11px;
-    --r: 44px;
-    --sr: 34px;
     --edge: var(--frame-android-metal);
     --rim: var(--frame-android-rim);
     --btn: var(--frame-android-btn);

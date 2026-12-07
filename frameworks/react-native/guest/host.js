@@ -96,6 +96,9 @@ const cfg = {
   cfg.androidInsets = { top, bottom, left: 0, right: 0 };
   if (!android && env.SIMCORE_INSETS && Number.isFinite(top)) cfg.iosStatusBarHeight = top;
   if (android && !env.SIMCORE_SCALE) cfg.scale = 2.625;
+  // Display corner radius of the profile (points/dp); absent or invalid = unknown device (expo-screen-corner-radius: null).
+  const corner = env.SIMCORE_CORNER_RADIUS == null || env.SIMCORE_CORNER_RADIUS === '' ? NaN : Number(env.SIMCORE_CORNER_RADIUS);
+  cfg.cornerRadius = Number.isFinite(corner) && corner >= 0 ? corner : null;
 }
 
 const sendEvent = (name, detail) => send({ type: 'event', name, detail: detail || {} });
