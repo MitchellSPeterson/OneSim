@@ -1,0 +1,24 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css";
+@import "nativewind/theme";
+
+:root {
+  --brand: rgb(79 70 229);
+  --surface: rgb(244 244 245);
+  --ink: rgb(24 24 27);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --brand: rgb(129 140 248);
+    --surface: rgb(39 39 42);
+    --ink: rgb(244 244 245);
+  }
+}
+
+@theme inline {
+  --color-brand: var(--brand);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+}

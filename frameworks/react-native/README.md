@@ -118,8 +118,10 @@ and safe-area-context views are known native views; the guest fires their lifecy
 from the host. Expo module views register their props/events through `expo.getViewConfig` (expo-image, expo-symbols,
 expo-glass-effect). `worklets.js` is react-native-worklets + react-native-reanimated's native side: the UI runtime is a second
 `vm` realm on the same thread (own globals, frame loop on timers), animated props are an overlay merged into the emitted
-tree, `entering` animations start when their view is first committed. Unsupported (diagnosed): worker runtimes, sensors,
-CSS animations/transitions, exiting/layout/shared-element animations. Check: `node frameworks/react-native/guest/run-router.mjs`.
+tree, `entering` animations start when their view is first committed. `reanimated-css.js` is Reanimated's CSS engine
+(animations, transitions, pseudo-selector styles; a port of its C++ loop). Unsupported (diagnosed): worker runtimes, sensors,
+exiting/layout/shared-element animations. Checks: `node frameworks/react-native/guest/run-router.mjs`,
+`node frameworks/react-native/guest/run-nativewind.mjs` (NativeWind v4 and v5).
 
 react-native-skia (issue #192): `skia.js` runs the package's own CanvasKit backend (`JsiSkApi(CanvasKit)`) as
 `global.SkiaApi`. Each `<Canvas>` is drawn for the frame the host laid it out at, times the device scale, and sent as a PNG

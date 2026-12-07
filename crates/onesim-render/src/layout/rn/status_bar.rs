@@ -101,6 +101,21 @@ mod tests {
     }
 
     #[test]
+    fn app_color_scheme_override_restyles_the_whole_window() {
+        let fill = |s: &crate::Scene| s.nodes.iter().find(|n| n.id == "root").and_then(|n| n.fill);
+        let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
+        let black = Color::rgba(0.0, 0.0, 0.0, 1.0);
+        let dark = scene("iphone-18-pro", json!({ "__simcoreUserInterfaceStyle": "dark" }), true);
+        assert_eq!(fill(&dark), Some(black));
+        assert_eq!(clock(&dark).unwrap().text.as_ref().unwrap().color, white);
+        for props in [json!({ "__simcoreUserInterfaceStyle": "light" }), json!({ "__simcoreUserInterfaceStyle": "unspecified" }), json!({})] {
+            let light = scene("iphone-18-pro", props.clone(), true);
+            assert_eq!(fill(&light), Some(white), "{props}");
+            assert_eq!(clock(&light).unwrap().text.as_ref().unwrap().color, black, "{props}");
+        }
+    }
+
+    #[test]
     fn hidden_bar_keeps_the_island_and_keeps_android_navigation_independent() {
         let hidden = json!({ "__simcoreStatusBarHidden": true });
         for s in [scene("iphone-18-pro", hidden.clone(), true), scene("iphone-18-pro", json!({}), false)] {

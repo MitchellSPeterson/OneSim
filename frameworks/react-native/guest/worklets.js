@@ -12,8 +12,10 @@
 // overlay merged into the emitted tree (PropsRegistry), `entering` layout animations are started when their view is
 // first committed, and native events reach `useEvent` handlers on the UI realm.
 //
-// Limits (diagnosed, never faked): worker runtimes (createWorkletRuntime), sensors, CSS animations/transitions,
-// exiting / layout / shared-element animations, keyboard events, bundle mode.
+// CSS animations, transitions and pseudo-selector styles run in reanimated-css.js (a port of the C++ CSS engine's loop path).
+//
+// Limits (diagnosed, never faked): worker runtimes (createWorkletRuntime), sensors, exiting / layout / shared-element
+// animations, keyboard events, bundle mode.
 const vm = require('node:vm');
 const util = require('node:util');
 
@@ -222,6 +224,10 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
   const started = new Set(); // tags that began their entering animation
   const handlers = new Map(); // id -> {tag, name, handler}
   let handlerSeq = 0, warnedLayout = false;
+  // AnimatedPropsRegistry bookkeeping for getSettledUpdates: last _updateProps time per view, and the views whose settled
+  // props were already handed back to React (synced) or changed again after that (invalidated).
+  const updatedAt = new Map(), synced = new Set(), invalidated = new Set();
+  const css = require('./reanimated-css.js')({ rt, node, unsupported, animatedProps: (tag) => overlay.get(tag) });
   const nodeOf = (w) => (typeof w === 'number' ? rt.nodes.get(w) : w && rt.nodes.get(w.reactTag));
   const merge = (map, tag, props) => {
     const cur = Object.assign({}, map.get(tag));
@@ -233,7 +239,14 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
 
   function decorateReanimatedUI() {
     const g = ui.g;
-    g._updateProps = (ops) => { for (const { shadowNodeWrapper: w, updates } of ops) if (nodeOf(w)) merge(overlay, w.reactTag, updates); };
+    g._updateProps = (ops) => {
+      for (const { shadowNodeWrapper: w, updates } of ops) {
+        if (!nodeOf(w)) continue;
+        merge(overlay, w.reactTag, updates);
+        updatedAt.set(w.reactTag, node.performance.now());
+        if (synced.delete(w.reactTag)) invalidated.add(w.reactTag);
+      }
+    };
     g._maybeFlushUIUpdatesQueue = () => rt.scheduleEmit();
     g._notifyAboutProgress = (tag, style) => merge(layoutAnim, tag, style);
     g._notifyAboutEnd = (tag) => { layoutAnim.delete(tag); rt.scheduleEmit(); };
@@ -245,7 +258,6 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
     g._obtainProp = (w, name) => { const n = nodeOf(w), v = n && Object.assign({}, n.props, overlay.get(n.reactTag))[name]; return v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v); };
     g._setGestureState = () => unsupported('Reanimated', '_setGestureState');
   }
-  const cssDiag = (m) => () => unsupported('Reanimated CSS animations/transitions', m);
   const reanimated = {
     installTurboModule() {
       globalThis._REANIMATED_VERSION_CPP = globalThis._REANIMATED_VERSION_JS;
@@ -268,12 +280,23 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
           }
         },
         setShouldAnimateExitingForTag() {},
-        setViewStyle: (tag, style) => merge(overlay, tag, style),
-        setCSSEventHandler() {}, markNodeAsRemovable() {}, unmarkNodeAsRemovable() {},
-        registerCSSKeyframes: cssDiag('registerCSSKeyframes'), unregisterCSSKeyframes() {}, applyCSSAnimations: cssDiag('applyCSSAnimations'),
-        unregisterCSSAnimations() {}, runCSSTransition: cssDiag('runCSSTransition'), unregisterCSSTransition() {},
-        registerPseudoStyles: cssDiag('registerPseudoStyles'), unregisterPseudoStyles() {},
-        getSettledUpdates: () => [],
+        ...css.api, // setViewStyle, setCSSEventHandler, (un)markNodeAsRemovable, CSS keyframes/animations/transitions/pseudo styles
+        // AnimatedPropsRegistry::collectSettledUpdates: props untouched for a second (or changed again after a sync) are
+        // handed back so the JS garbage collector can commit them to React and the overlay entry can be dropped.
+        getSettledUpdates() {
+          const threshold = node.performance.now() - 1000, out = [];
+          for (const [tag, props] of overlay) {
+            if (synced.has(tag)) { synced.delete(tag); updatedAt.delete(tag); overlay.delete(tag); continue; }
+            const ts = updatedAt.get(tag);
+            if (ts === undefined) continue;
+            const settled = ts < threshold;
+            if (!settled && !invalidated.has(tag)) continue;
+            // A copy, as JSI hands JS one: the collector's unprocessProps rewrites colors to strings in place.
+            out.push({ viewTag: tag, styleProps: { ...props } });
+            if (settled) synced.add(tag); else invalidated.delete(tag);
+          }
+          return out;
+        },
       };
       return true;
     },
@@ -281,8 +304,14 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
 
   return {
     modules: { WorkletsModule: () => worklets, ReanimatedModule: () => reanimated },
-    // Animated props to merge into `tag`'s props when the tree is emitted (layout animation on top of animated style).
-    overlay: (tag) => { const a = overlay.get(tag), b = layoutAnim.get(tag); return a && b ? Object.assign({}, a, b) : a || b; },
+    // Props to merge into `tag`'s props when the tree is emitted, lowest layer first: CSS transitions, animated style,
+    // CSS animations, layout (entering) animation.
+    overlay: (tag) => {
+      const layers = [css.transitionStyle(tag), overlay.get(tag), css.animationStyle(tag), layoutAnim.get(tag)].filter(Boolean);
+      return layers.length > 1 ? Object.assign({}, ...layers) : layers[0];
+    },
+    onTouch: (m) => css.onTouch(m), // :active / :hover selector observers
+    onFocus: (tag, focused) => css.onFocus(tag, focused), // :focus / :focus-within
     // Before each emit: start the `entering` animation of newly committed views (nativeID = Reanimated's id), drop overlays of removed views.
     beforeEmit(children) {
       const live = new Set();
@@ -293,6 +322,8 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
       };
       children.forEach(visit);
       for (const m of [overlay, layoutAnim]) for (const tag of m.keys()) if (!live.has(tag)) m.delete(tag);
+      for (const tag of updatedAt.keys()) if (!live.has(tag)) { updatedAt.delete(tag); synced.delete(tag); invalidated.delete(tag); }
+      css.prune(live); // handleNodeRemovals: CSS state (and cancel events) of views that left the tree
       for (const tag of started) if (!live.has(tag)) started.delete(tag);
     },
     start(n) {
