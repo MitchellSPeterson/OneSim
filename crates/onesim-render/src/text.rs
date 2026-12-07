@@ -489,6 +489,9 @@ impl Hash for dyn MeasureLookup + '_ {
 const MEASURE_MAX_ENTRIES: usize = 4096;
 const MEASURE_MAX_TEXT_BYTES: usize = 1024 * 1024;
 
+/// A cached static instance: face, `wght`, `ital` and `opsz` (bits; `None` keeps the font's default).
+type InstanceKey = (fontdb::ID, u16, bool, Option<u32>);
+
 /// System fonts + glyph cache, shared by layout (measuring) and raster (drawing).
 pub struct Fonts {
     sys: FontSystem,
@@ -507,7 +510,7 @@ pub struct Fonts {
     /// Font files loaded by apps (expo-font), by path: their faces once in the font database.
     custom: HashMap<String, Vec<CustomFace>>,
     /// Static instances built for [`Fonts::match_instance`], by face and weight / italic.
-    instances: HashMap<(fontdb::ID, u16, bool), Arc<Vec<u8>>>,
+    instances: HashMap<InstanceKey, Arc<Vec<u8>>>,
 }
 
 /// One face of a font file an app loaded ([`Fonts::custom_faces`]).
@@ -666,9 +669,10 @@ impl Fonts {
 
     /// A font file for the face a guest font manager asks for by family name (react-native-skia `matchFamilyStyle`,
     /// protocol section H): a static TrueType instance at `weight` ([`crate::font_instance`]) and the family it came from.
-    /// `System`, `system`, `sans-serif`, `.AppleSystemUIFont` and the empty name are the platform's UI font (SF Pro, or
-    /// Inter in fallback). `serif` and `monospace` follow react-native-skia's iOS aliases (Times New Roman, Courier
-    /// New). Other names are a family in the font database, including fonts the app loaded. On Android only the
+    /// `System`, `system`, `sans-serif` and `.AppleSystemUIFont` are the UI font (SF Pro, or Inter in fallback);
+    /// `serif` and `monospace` follow react-native-skia's iOS aliases (Times New Roman, Courier New); the empty name
+    /// matches nothing (measured on iOS 27.2). Other names are a family in the font database, including fonts the app
+    /// loaded; `Helvetica`, CoreText's default face, falls back to the UI font on a host without it. On Android only the
     /// device's family names match ([`ANDROID_FAMILIES`], any case). `None` when no face has that family.
     pub fn match_instance(&mut self, family: &str, weight: u16, italic: bool, android: bool) -> Option<(Arc<Vec<u8>>, String)> {
         if android {
@@ -684,13 +688,13 @@ impl Fonts {
                 AndroidFace::Cursive => (Family::Cursive, weight),
             };
             // A generic family the host lacks draws with Roboto, as it never comes back empty on the device.
-            return self.instance_of(fam, weight, italic).or_else(|| {
+            return self.instance_of(fam, weight, italic, None).or_else(|| {
                 self.ensure_roboto();
-                self.instance_of(Family::Name(ROBOTO_FAMILY), weight, italic)
+                self.instance_of(Family::Name(ROBOTO_FAMILY), weight, italic, None)
             });
         }
         let fam = match family {
-            "" | "System" | "system" | "sans-serif" | ".AppleSystemUIFont" | "SystemCondensed" | "system-condensed" => {
+            "System" | "system" | "sans-serif" | ".AppleSystemUIFont" | "SystemCondensed" | "system-condensed" => {
                 if self.sf {
                     Family::Name(SF_FAMILY)
                 } else {
@@ -701,10 +705,20 @@ impl Fonts {
             "monospace" => Family::Name("Courier New"),
             name => Family::Name(name),
         };
-        self.instance_of(fam, weight, italic)
+        // Skia's CoreText typefaces are made at 12 pt and keep that optical size at every text size (SF clamps it to its
+        // smallest, `opsz` 17: measured on iOS 27.2, advances scale linearly from 12 to 40 pt).
+        const IOS_OPSZ: Option<f32> = Some(12.0);
+        // Helvetica is CoreText's default face (what a paragraph without a known family draws with); a host without
+        // it (fallback fonts, Linux) stands in with the UI font.
+        self.instance_of(fam, weight, italic, IOS_OPSZ).or_else(|| {
+            let ui = if self.sf { SF_FAMILY } else { INTER_FAMILY };
+            (family == "Helvetica").then(|| self.instance_of(Family::Name(ui), weight, italic, IOS_OPSZ)).flatten()
+        })
     }
 
-    fn instance_of(&mut self, fam: Family, weight: u16, italic: bool) -> Option<(Arc<Vec<u8>>, String)> {
+    /// A static instance of the best face for `fam`: `wght`, `ital` and, when given, `opsz` (Android's FreeType keeps the
+    /// font's default optical size).
+    fn instance_of(&mut self, fam: Family, weight: u16, italic: bool, opsz: Option<f32>) -> Option<(Arc<Vec<u8>>, String)> {
         let weight = weight.clamp(1, 1000);
         let query = fontdb::Query {
             families: &[fam],
@@ -714,12 +728,14 @@ impl Fonts {
         };
         let id = self.sys.db().query(&query)?;
         let name = self.sys.db().face(id)?.families.first().map(|(n, _)| n.clone()).unwrap_or_default();
-        let key = (id, weight, italic);
+        let key = (id, weight, italic, opsz.map(f32::to_bits));
         if let Some(data) = self.instances.get(&key) {
             return Some((data.clone(), name));
         }
         let built = self.sys.db().with_face_data(id, |data, index| {
-            crate::font_instance::instance(data, index, &[("wght", weight as f32), ("ital", if italic { 1.0 } else { 0.0 })])
+            let mut axes = vec![("wght", weight as f32), ("ital", if italic { 1.0 } else { 0.0 })];
+            axes.extend(opsz.map(|o| ("opsz", o)));
+            crate::font_instance::instance(data, index, &axes)
         })?;
         let data = Arc::new(built.ok()?);
         self.instances.insert(key, data.clone());

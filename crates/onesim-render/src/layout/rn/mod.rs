@@ -341,7 +341,7 @@ impl<'a, 'f> Cx<'a, 'f> {
             // The extra top placement also accounts for the bundled renderer's baseline.
             if p.get("includeFontPadding").and_then(Value::as_bool) != Some(false) {
                 let px = glyph_size * density;
-                let height = (px * (2146.0 / 2048.0)).ceil() + (px * (555.0 / 2048.0)).ceil();
+                let height = (px * (2163.0 / 2048.0)).ceil() + (px * (555.0 / 2048.0)).ceil();
                 let extra = (height - (spec.line_height * density).round()).max(0.0);
                 let top = (px * 0.15).round().min(extra);
                 font_padding = (top / density, (extra - top) / density);

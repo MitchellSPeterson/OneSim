@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 pub const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
 pub const BUILD_TIMEOUT: Duration = Duration::from_secs(300);
 pub const ACTION_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a React Native settle round waits for the guest to redraw its Skia canvases (protocol section H). The
+/// guest rasterizes on the CPU and always answers, so a heavy canvas (filters over a large layer) may take seconds.
+pub const SKIA_DRAW_TIMEOUT: Duration = Duration::from_secs(20);
 const SETTLE_TAIL: Duration = Duration::from_millis(800);
 const MAX_ERRORS: usize = 1000;
 /// Guest stderr lines kept (oldest evicted), separate from `errors` so a chatty guest can't starve real errors.
@@ -363,6 +366,7 @@ impl Session {
                     Awaiting::Quiet if live => g,
                     // A live viewer gives up at once: the run goes on, and a late tree starts another.
                     Awaiting::SettleRound if live => g,
+                    Awaiting::SettleRound if self.is_rn() => self.shared.wait_generation(g, generation, SKIA_DRAW_TIMEOUT),
                     Awaiting::SettleRound => self.shared.wait_generation(g, generation, ACTION_TIMEOUT),
                     Awaiting::Quiet => {
                         drop(g);

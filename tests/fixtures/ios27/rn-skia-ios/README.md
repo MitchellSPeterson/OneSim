@@ -4,6 +4,9 @@ Captured in Expo Go 58.0.7 (react-native-skia 2.14.0) on iPhone 18 Pro with the 
 through the T3 device tools (agent-device), `screenshot --pixel-density 3 --normalize-status-bar`. Light shots are
 retaken until the Dynamic Island shows. `scripts/compare-ios.sh` renders the same states (`rr_states_skia`).
 
+To recapture, start Metro for `examples/expo-skia` (`npm ci`, `CI=1 npx expo start --port 8081`), open the simulator with
+the T3 device tools and run `AGENT_DEVICE=<its agent-device command> capture.sh` (`STATES="shaders text"` for some).
+
 | State | Action from launch | What the canvas draws |
 |---|---|---|
 | shapes | Open the app | Fill, Rect, RoundedRect, Circle, Oval, DiffRect, Line, Group opacity, Points (polygon, round points) |
@@ -11,3 +14,11 @@ retaken until the Dynamic Island shows. `scripts/compare-ios.sh` renders the sam
 | paint | Paint | miter/round/bevel joins and butt/round/square caps, DashPathEffect, multiply blend group, rotated group with opacity, rounded clip |
 | text | Text | `matchFont` System bold 30, regular 17 and light 22, `useFont` Roboto 20, TextPath, Glyphs |
 | canvas-dark | Open the app in dark appearance | The Shapes canvas with its dark colors |
+| images | Images | `useImage` photo with `fit` fill, contain, cover and none, a rounded clip, `ImageShader` cover and repeat/mirror tiling with a transform |
+| gradients | Gradients | Linear with positions, Radial, Sweep, TwoPointConical, a mirrored Linear with transparent stops |
+| shaders | Shaders | SkSL runtime shader with uniforms, FractalNoise, Turbulence, multiply Blend of a gradient and noise |
+| filters | Filters | Blur, ColorMatrix grayscale, outer and inner Shadow, BlurMask, Morphology, Offset, DisplacementMap, BackdropBlur, BackdropFilter |
+| effects | Effects | `ImageFilter.MakeMerge`, `MakeTile`, `MakeDistantLitDiffuse`, `MakeMatrixConvolution`, Sum and Corner path effects, `Path.MakeFromText` |
+| paragraph | Paragraph | system Paragraph with a bold red pushed style; `useFonts` Roboto, centred |
+| svg | SVG | `Skia.SVG.MakeFromString` drawn by `ImageSVG` at several sizes |
+| snapshot | Snapshot (wait 500 ms) | `makeImageSnapshot` of part of a canvas (`useCanvasRef`), drawn into a second one contained and covered |
