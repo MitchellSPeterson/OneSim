@@ -14,6 +14,9 @@
 //    `Skia.RuntimeShaderBuilder`, `Skia.SVG` and `canvas.drawSvg`: the web build throws or loses arguments, the bindings
 //    of OneSim's CanvasKit (`CK._onesim_*`) do what the native JSI classes do.
 //  - `Skia.Recorder()`: the native recorder Reanimated 4 apps draw through, recorded and replayed in JS.
+//  - Worklets: natively every Skia object reaches another runtime as the same native object (a worklet that captures
+//    `Skia`, a path, an image or a picture, or a shared value that holds one). Here they are marked as host objects,
+//    which worklets.js passes by reference into the UI realm, so mappers, frame callbacks and `runOnUI` work on them.
 //  - `Skia.Data.fromURI`: the guest's own loader (Metro assets, files, data URIs, http).
 //  - the views (`SkiaViewApi`): pictures, recorders, redraws, sizes, snapshots.
 'use strict';
@@ -36,6 +39,28 @@ const PINNED = '2.14.0';
 // Is this bundle using react-native-skia? Its native setup asks the TurboModule registry for `RNSkiaModule`.
 const usesSkia = (src) => src.includes('RNSkiaModule');
 
+// Natively every Skia object (the API, its factories, paths, images, pictures, recorders, SkiaViewApi) is a JSI host
+// object: a worklet that captures one, or a shared value that holds one, gets the same object on the UI runtime.
+// Worklets tells a host object by `'REANIMATED_MAGIC_KEY' in value` (a host object answers every `in` with true), so the
+// guest's JS objects carry that key as a non-enumerable own property: they are then passed by reference between the
+// realms (worklets.js, `h` Serializables) instead of being copied into prototype-less objects. Own, not on a prototype:
+// a prototype that answers is a TurboModule-like object to Worklets, whose own properties are copied.
+const MAGIC_KEY = 'REANIMATED_MAGIC_KEY';
+const asHostObject = (o) => {
+  if (o !== null && (typeof o === 'object' || typeof o === 'function') && !Object.prototype.hasOwnProperty.call(o, MAGIC_KEY)) Object.defineProperty(o, MAGIC_KEY, { value: true });
+  return o;
+};
+// The library's base classes (skia/web/Host.js), replaced by subclasses whose instances are host objects. Every Jsi* class
+// reads them from the module's exports when it is defined, so this runs before any of them loads.
+function shareByReference(host) {
+  if (host.__onesimShared) return;
+  for (const k of ['Host', 'BaseHostObject', 'HostObject']) {
+    const Base = host[k];
+    host[k] = { [k]: class extends Base { constructor(...a) { super(...a); asHostObject(this); } } }[k];
+  }
+  host.__onesimShared = true;
+}
+
 // FontWeight / FontSlant of the Skia API (`matchFamilyStyle(name, {weight, width, slant})`).
 const SLANT_UPRIGHT = 0;
 
@@ -56,6 +81,7 @@ module.exports = function createSkia(rt, h) {
       const init = require(path.join(canvaskitDir, 'canvaskit.js'));
       CK = await init({ locateFile: (f) => path.join(canvaskitDir, f) });
       if (typeof CK._onesim_IF_Blur !== 'function') throw Object.assign(new Error('this CanvasKit lacks the OneSim bindings (onesim_bindings.cpp)'), { fetch: true });
+      shareByReference(require(path.join(LIB, 'skia', 'web', 'Host.js'))); // before any class extends them
       lib = {
         api: require(path.join(LIB, 'skia', 'web', 'JsiSkia.js')).JsiSkApi,
         typeface: require(path.join(LIB, 'skia', 'web', 'JsiSkTypeface.js')).JsiSkTypeface,
@@ -251,7 +277,7 @@ module.exports = function createSkia(rt, h) {
       for (const [op, args] of ops) real[op](...(op === 'pushStyle' ? [restyle(args[0]), ...args.slice(1)] : args));
       return real.build();
     };
-    const b = { __typename__: 'ParagraphBuilder', build, reset() { ops.length = 0; }, dispose() {}, [Symbol.dispose]() {} };
+    const b = asHostObject({ __typename__: 'ParagraphBuilder', build, reset() { ops.length = 0; }, dispose() {}, [Symbol.dispose]() {} });
     for (const op of ['addText', 'addPlaceholder', 'pushStyle', 'pop']) b[op] = (...args) => { ops.push([op, args]); return b; };
     return b;
   }
@@ -312,7 +338,7 @@ module.exports = function createSkia(rt, h) {
     Skia.RuntimeShaderBuilder = (effect) => {
       const eff = effect.ref, total = eff.getUniformFloatCount(), data = new Float32Array(total), slots = new Map();
       for (let i = 0, n = eff.getUniformCount(); i < n; i++) slots.set(eff.getUniformName(i), { slot: eff.getUniform(i).slot, end: i + 1 < n ? eff.getUniform(i + 1).slot : total });
-      return {
+      return asHostObject({
         __typename__: 'RuntimeShaderBuilder',
         effect,
         setUniform(name, value) {
@@ -323,7 +349,7 @@ module.exports = function createSkia(rt, h) {
         uniforms: () => Float32Array.from(data),
         dispose() {},
         [Symbol.dispose]() {},
-      };
+      });
     };
 
     const PE = Skia.PathEffect;
@@ -451,7 +477,7 @@ module.exports = function createSkia(rt, h) {
       if (k === 'constructor' || k === 'getRecording' || k in r || typeof lib.Recorder.prototype[k] !== 'function') continue;
       r[k] = (...a) => { inner.recording = null; return inner.rec[k](...a); };
     }
-    return r;
+    return asHostObject(r);
   }
 
   // ---- views ----
@@ -593,8 +619,8 @@ module.exports = function createSkia(rt, h) {
     Skia.Video = () => { throw error('Video'); };
     // makeImageFromView is async: its failure is a rejected promise.
     Skia.Image.MakeImageFromViewTag = () => Promise.reject(error('Image.MakeImageFromViewTag (makeImageFromView)'));
-    globalThis.SkiaApi = Skia;
-    globalThis.SkiaViewApi = viewApi;
+    globalThis.SkiaApi = asHostObject(Skia);
+    globalThis.SkiaViewApi = asHostObject(viewApi);
     return true;
   }
 

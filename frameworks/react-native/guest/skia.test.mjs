@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import vm from 'node:vm';
 
 const require = createRequire(import.meta.url);
 const createSkia = require('./skia.js');
@@ -150,6 +151,95 @@ test('pictures, recorders, redraws and stale updates', async () => {
   f.api.requestRedraw('v');
   assert.ok(ser(f, 5, 'v').path);
   assert.deepEqual(f.calls.errors, []);
+});
+
+// Worklets' own tests (react-native-worklets serializable.native.ts): `isHostObject` and `isTurboModuleLike`.
+const MAGIC = 'REANIMATED_MAGIC_KEY';
+const isHostObject = (v) => MAGIC in v;
+const isTurboModuleLike = (v) => { const p = Object.getPrototypeOf(v); return p !== null && MAGIC in p; };
+const SPINNER = new URL('../../../examples/expo-skia/assets/spinner.gif', import.meta.url);
+// The RGBA of the pixel at (x, y) of a drawn view (its PNG) or of an image.
+function rgba(f, x, y, src) {
+  const img = src.path ? f.Skia.Image.MakeImageFromEncoded(f.Skia.Data.fromBytes(new Uint8Array(fs.readFileSync(src.path)))) : src;
+  return Array.from(img.readPixels(x, y, { width: 1, height: 1, alphaType: 3, colorType: 4 }));
+}
+
+test('Skia objects cross worklet runtimes by reference, as JSI objects do: none is copied or loses its prototype', async () => {
+  const f = await installed();
+  const { Skia, api } = f;
+  const effect = Skia.RuntimeEffect.Make('half4 main(float2 p) { return half4(1); }');
+  const objects = {
+    Skia, factory: Skia.Path, path: Skia.Path.MakeFromSVGString('M 0 0 L 4 4'), builder: Skia.PathBuilder.Make(), paint: Skia.Paint(),
+    point: Skia.Point(1, 2), rect: Skia.XYWHRect(0, 0, 1, 1), rrect: Skia.RRectXY(Skia.XYWHRect(0, 0, 1, 1), 1, 1),
+    rsxform: Skia.RSXform(1, 0, 0, 0), matrix: Skia.Matrix(), picture: picture(Skia), surface: Skia.Surface.MakeOffscreen(4, 4),
+    recorder: Skia.Recorder(), SkiaViewApi: api, paragraphBuilder: Skia.ParagraphBuilder.Make({}), shaderBuilder: Skia.RuntimeShaderBuilder(effect),
+    effect, font: Skia.Font(), fontMgr: Skia.FontMgr.System(), provider: Skia.TypefaceFontProvider.Make(),
+  };
+  for (const [name, o] of Object.entries(objects)) {
+    assert.ok(isHostObject(o), `${name} is passed by reference`);
+    assert.ok(!isTurboModuleLike(o), `${name} is not copied as a TurboModule-like object`);
+    assert.ok(!Object.keys(o).includes(MAGIC), `${name}: the marker is not enumerable`);
+  }
+  // A worklet on the UI runtime (another realm) gets the same objects and makes working ones: the textures hooks.
+  const ui = vm.createContext({ Skia, picture: objects.picture });
+  const image = vm.runInContext(`const s = Skia.Surface.MakeOffscreen(10, 10); s.getCanvas().drawPicture(picture); s.flush(); s.makeImageSnapshot()`, ui);
+  assert.ok(isHostObject(image));
+  assert.deepEqual([image.width(), image.height(), ...rgba(f, 5, 5, image)], [10, 10, 255, 0, 0, 255]);
+  const built = vm.runInContext('Skia.PathBuilder.Make().moveTo(0, 0).lineTo(8, 6).build()', ui);
+  const bounds = built.getBounds();
+  assert.deepEqual([bounds.x, bounds.y, bounds.width, bounds.height], [0, 0, 8, 6]);
+  // SkPoint is read-only natively (getters only): sloppy code assigning to it changes nothing (usePointBuffer), strict code throws.
+  const point = Skia.Point(1, 2);
+  vm.runInContext('point.x = 5; point.y = 6', vm.createContext({ point }));
+  assert.deepEqual([point.x, point.y], [1, 2]);
+  assert.throws(() => vm.runInContext('"use strict"; point.x = 5', vm.createContext({ point })), /only a getter/);
+  // The setters the buffer hooks call do work.
+  const rect = Skia.XYWHRect(0, 0, 0, 0);
+  rect.setXYWH(1, 2, 3, 4);
+  assert.deepEqual([rect.x, rect.y, rect.width, rect.height], [1, 2, 3, 4]);
+  const xf = Skia.RSXform(1, 0, 0, 0);
+  xf.set(0, 1, 2, 3);
+  assert.deepEqual([xf.scos, xf.ssin, xf.tx, xf.ty], [0, 1, 2, 3]);
+  // interpolatePaths / interpolateVector run on the objects as given.
+  const a = Skia.Path.MakeFromSVGString('M 0 0 L 10 0'), b = Skia.Path.MakeFromSVGString('M 0 10 L 10 10');
+  assert.equal(b.interpolate(a, 0.5).toSVGString(), 'M0 5L10 5');
+});
+
+test('a recorder reads its shared values when it draws: a mapper update redraws with the value of now', async () => {
+  const f = await installed({ scale: 1 });
+  f.rt.frames[7] = [0, 0, 20, 10];
+  const cx = { _isReanimatedSharedValue: true, value: 5 };
+  const rec = f.Skia.Recorder();
+  rec.savePaint({ color: 'blue' }, false);
+  rec.drawCircle({ cx, cy: 5, r: 4 });
+  rec.restorePaint();
+  f.api.setJsiProperty('r', 'recorder', rec);
+  const before = ser(f, 7, 'r');
+  assert.deepEqual([rgba(f, 5, 5, before)[2], rgba(f, 15, 5, before)[2]], [255, 0]);
+  cx.value = 15;
+  const emits = f.calls.emits;
+  f.api.applyUpdates('r', rec.getId(), [cx]);
+  assert.equal(f.calls.emits, emits + 1, 'the view is emitted again');
+  const after = ser(f, 7, 'r');
+  assert.deepEqual([rgba(f, 5, 5, after)[2], rgba(f, 15, 5, after)[2]], [0, 255]);
+});
+
+test('animated images: the first frame, frame durations, and a play-once GIF that stops on its last frame', async () => {
+  const f = await installed();
+  const gif = f.Skia.AnimatedImage.MakeAnimatedImageFromEncoded(f.Skia.Data.fromBytes(new Uint8Array(fs.readFileSync(SPINNER))));
+  assert.ok(isHostObject(gif));
+  assert.equal(gif.getFrameCount(), 4);
+  // spinner.gif: a 120 x 120 dot that moves 10 px right per frame, red, orange, green, blue, 100 ms each, no loop.
+  const colors = [[255, 59, 48], [255, 149, 0], [52, 199, 89], [0, 122, 255]];
+  const frames = [];
+  for (let i = 0; i < 6; i++) {
+    const img = gif.getCurrentFrame();
+    frames.push([rgba(f, 50 + 10 * Math.min(i, 3), 60, img).slice(0, 3), gif.currentFrameDuration()]);
+    gif.decodeNextFrame();
+  }
+  assert.deepEqual(frames.map((x) => x[0]), [...colors, colors[3], colors[3]], 'the last frame stays');
+  assert.deepEqual(frames.map((x) => x[1]).slice(0, 3), [100, 100, 100]);
+  assert.equal(gif.decodeNextFrame(), -1, 'finished: SkAnimatedImage::kFinished');
 });
 
 test('opaque canvases start black, others transparent', async () => {
