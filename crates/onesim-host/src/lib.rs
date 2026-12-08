@@ -371,14 +371,8 @@ impl Host {
             return Err(err(ErrorCode::BadRequest, format!("wait must be a finite number of milliseconds, zero or more (got {ms})")));
         }
         let _ = self.scene(id)?;
-        // Compose runs its own frame clock in real time (ripples, flings, timeouts), and so does a React Native guest
-        // until it follows the session clock (issue #201: Reanimated, timers, async loads): let that much time pass,
-        // then wait for the guest's trees to settle.
-        let real_time = {
-            let s = self.get(id)?;
-            s.is_compose() || s.is_rn()
-        };
-        if real_time {
+        // Compose runs its own frame clock in real time (ripples, flings, timeouts): let that much time pass.
+        if self.get(id)?.is_compose() {
             std::thread::sleep(std::time::Duration::from_secs_f64(ms / 1000.0));
             let s = self.get(id)?;
             s.apply(Input::Tick { dt_ms: ms })?;
