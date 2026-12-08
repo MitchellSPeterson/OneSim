@@ -746,7 +746,15 @@ directory across reloads. Their forms, pickers and print options also use guest-
 
 Skia runs in the guest: `RNSkiaModule.install()` sets `global.SkiaApi` to the package's CanvasKit backend
 (`JsiSkApi(CanvasKit)`, pinned in `frameworks/react-native/guest/skia/package.json`) and `global.SkiaViewApi` to the
-guest's view registry. The host only places finished bitmaps.
+guest's view registry. The host only places finished bitmaps. The CanvasKit is OneSim's own build of the Skia milestone
+the package ships (m154), with bindings for what stock CanvasKit lacks (every image filter with its crop rect,
+`RuntimeShaderBuilder`, `PathEffect.MakeSum`/`MakeCompose`, `Path.MakeFromText`, `Paragraph.getPath`/`extendedVisit`,
+`Skia.SVG`); `frameworks/react-native/guest/skia/canvaskit/fetch.sh` downloads it, pinned by tag and sha256, and
+`build.sh` builds it from source.
+- Colour space: an iOS canvas with `colorSpace="p3"` (the `<Canvas>` default) is drawn on a Display P3 surface, as the
+  native Metal layer is, so runtime shaders, noise and blends work in P3; the bitmap is converted to sRGB. `"srgb"`, `""`
+  or no value draw in sRGB, any other value keeps the last setting. Android ignores the prop. `makeImageSnapshot` draws
+  on an sRGB surface on both platforms.
 - `SkiaPictureView` (`<Canvas>`) is a ViewNode with guest-added `__simcoreSkia` (`onesim_protocol::SkiaBitmap`):
   `{path?, width, height, scale}`. `width` x `height` is the size in points it was drawn for (the frame of the last
   `layout`, 0 x 0 before one), `scale` the device scale, `path` a PNG of `width·scale` x `height·scale` pixels (none when
@@ -754,12 +762,19 @@ guest's view registry. The host only places finished bitmaps.
   otherwise), with a black backing when `opaque`; without `path` it draws nothing.
 - Settle round: after a `layout` whose frame for a Skia node differs from the node's drawn size, the host waits for the
   guest's next tree (Frame Loop `Awaiting::SettleRound`, at most 8 rounds); the guest draws every canvas whose frame
-  changed and always answers. A frame equal to the drawn size sends nothing back.
+  changed and always answers. A frame equal to the drawn size sends nothing back. In a React Native session the host
+  waits up to 20 s for it (`SKIA_DRAW_TIMEOUT`): a CPU-drawn convolution or lighting filter over a full-screen layer
+  takes seconds in wasm.
 - Guest requests (synchronous, see below): `font.families` `{platform}` → the system family names (sorted, `System`
   first; on Android the device's 34 `fonts.xml` names in its order); `font.match` `{family, weight, italic, platform}` →
-  `{data, family}` (base64 static TrueType, variable fonts instanced at `wght` / `ital`) or null. On iOS `System`, `""`,
+  `{data, family}` (base64 static TrueType, variable fonts instanced at `wght` / `ital`, on iOS also at `opsz` 12, the
+  optical size Skia's 12 pt CoreText fonts keep at every text size) or null. On iOS `System`,
   `sans-serif` and `.AppleSystemUIFont` are the UI font (SF Pro, Inter in fallback), `serif` / `monospace` Times New
-  Roman / Courier New, and null means Skia's default (UI) typeface. On Android only those family names match, in any
+  Roman / Courier New, `Helvetica` is Helvetica or the UI font when the host lacks it, and `""` or an unknown name is
+  null, which the guest turns into an empty typeface (`matchFamilyStyle` never returns null natively). A Paragraph with
+  no font provider resolves raw CoreText names as iOS does: no family, `System`, `sans-serif` or an unknown name is
+  Helvetica, `.AppleSystemUIFont` the UI font; SVG text through the system font manager follows the same rules.
+  `Skia.Font(null)` / `Skia.Font(undefined)` throws on both platforms. On Android only those family names match, in any
   case (`sans-serif`, `helvetica`, `sans-serif-medium`, `serif`, `monospace`…; the sans-serif ones are Roboto, a
   `-thin`/`-light`/`-medium`/`-black` name pins the weight); `System`, `Roboto` and any other name are null, which the
   guest turns into an empty typeface that draws nothing, as on the device.
@@ -768,7 +783,8 @@ guest's view registry. The host only places finished bitmaps.
   response. The request on the wire is an ordinary guest request.
 - Not supported (an error naming the method): `Skia.Video`, `getNativeDevice` (WebGPU) and
   `Image.MakeImageFromViewTag` (`makeImageFromView`). Without the pinned package installed, `install()` reports
-  `RNSkiaModule` unsupported with the `npm ci` command to run.
+  `RNSkiaModule` unsupported with the `npm ci` command to run; without the OneSim CanvasKit (or with a stock one), it
+  names `fetch.sh`.
 
 ### react-native-svg (issue #57)
 

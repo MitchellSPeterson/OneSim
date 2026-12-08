@@ -654,6 +654,24 @@ mod tests {
     }
 
     #[test]
+    fn font_match_pins_the_optical_size_coretext_uses() {
+        use skrifa::{prelude::*, MetadataProvider};
+        // Native advances of SF at 12 pt (iOS 27.2, `getGlyphWidths` of "Hon"): opsz 17, whatever the text size.
+        let mut f = Fonts::new();
+        if !f.has_sf() {
+            return; // SF Pro only on macOS
+        }
+        let r = handle(&mut f, "font.match", &json!({"family": "System"})).unwrap();
+        let data = unbase64(r["data"].as_str().unwrap()).unwrap();
+        let font = FontRef::new(&data).unwrap();
+        let m = font.glyph_metrics(Size::new(12.0), LocationRef::default());
+        let got: Vec<f32> = "Hon".chars().map(|c| m.advance_width(font.charmap().map(c).unwrap()).unwrap()).collect();
+        for (g, want) in got.iter().zip([8.906, 7.090, 7.002]) {
+            assert!((g - want).abs() < 0.005, "{got:?}");
+        }
+    }
+
+    #[test]
     fn font_match_returns_static_instances() {
         use skrifa::raw::TableProvider;
         let mut f = Fonts::with_fallback(true);
@@ -666,7 +684,7 @@ mod tests {
         let font = skrifa::FontRef::new(&bold).unwrap();
         assert_eq!(font.os2().unwrap().us_weight_class(), 700);
         // Same request, same bytes (cached); every alias of the UI font is that font.
-        for alias in ["", "system", "sans-serif", ".AppleSystemUIFont"] {
+        for alias in ["system", "sans-serif", ".AppleSystemUIFont"] {
             assert_eq!(face(&mut f, json!({"family": alias, "weight": 700})).0, bold);
         }
         // Android matches only the device's family names, in any case; `System` and `Roboto` are not among them.
@@ -683,10 +701,13 @@ mod tests {
             let r = handle(&mut f, "font.match", &json!({"family": family, "platform": "android"})).unwrap();
             assert_eq!(r, Value::Null, "{family:?}");
         }
-        // Defaults: regular System. Unknown families answer null (Skia's typeface is then the default one).
+        // Defaults: regular System. Unknown families answer null (the guest makes an empty typeface of it).
         let regular = face(&mut f, json!({})).0;
         assert_eq!(skrifa::FontRef::new(&regular).unwrap().os2().unwrap().us_weight_class(), 400);
         assert_eq!(handle(&mut f, "font.match", &json!({"family": "No Such Family"})).unwrap(), Value::Null);
+        // iOS: the empty name matches nothing; Helvetica (CoreText's default face) has a stand-in without the font.
+        assert_eq!(handle(&mut f, "font.match", &json!({"family": ""})).unwrap(), Value::Null);
+        assert!(!face(&mut f, json!({"family": "Helvetica"})).0.is_empty());
         // The families a font manager lists: the UI font first, then the database's own names.
         let families = handle(&mut f, "font.families", &json!({})).unwrap();
         let names: Vec<&str> = families.as_array().unwrap().iter().filter_map(Value::as_str).collect();
