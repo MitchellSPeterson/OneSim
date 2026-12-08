@@ -511,6 +511,8 @@ pub struct Fonts {
     custom: HashMap<String, Vec<CustomFace>>,
     /// Static instances built for [`Fonts::match_instance`], by face and weight / italic.
     instances: HashMap<InstanceKey, Arc<Vec<u8>>>,
+    /// Faces built for [`Fonts::svg_face`], by face, weight, italic and optical size (quarter points).
+    svg_faces: HashMap<(fontdb::ID, u16, bool, u32), Arc<Vec<u8>>>,
 }
 
 /// One face of a font file an app loaded ([`Fonts::custom_faces`]).
@@ -643,6 +645,7 @@ impl Fonts {
             measured_text_bytes: 0,
             custom: HashMap::new(),
             instances: HashMap::new(),
+            svg_faces: HashMap::new(),
         }
     }
 
@@ -740,6 +743,54 @@ impl Fonts {
         let data = Arc::new(built.ok()?);
         self.instances.insert(key, data.clone());
         Some((data, name))
+    }
+
+    /// The face react-native-svg's iOS text draws with (`RCTFont updateFont:` with the SVG font's family, size, weight
+    /// and style): a static TrueType instance that keeps the layout tables, so a shaper kerns as Core Text does. No
+    /// family, `System` and a family the host does not have are the system font (SF Pro, at the optical size of `size`
+    /// as Core Text picks it; Inter in fallback); `serif` / `monospace` Times New Roman / Courier New. Italic without
+    /// an italic face is slanted, as Core Text synthesizes it.
+    pub(crate) fn svg_face(&mut self, family: Option<&str>, weight: u16, italic: bool, size: f32) -> Option<Arc<Vec<u8>>> {
+        let system = if self.sf { SF_FAMILY } else { INTER_FAMILY };
+        let named = match family.map(str::trim).filter(|f| !f.is_empty()) {
+            None | Some("System" | "system" | "sans-serif" | ".AppleSystemUIFont") => system,
+            Some("serif") => "Times New Roman",
+            Some("monospace") => "Courier New",
+            Some(name) => name,
+        };
+        let weight = weight.clamp(1, 1000);
+        let query = |db: &fontdb::Database, name: &str| {
+            db.query(&fontdb::Query { families: &[Family::Name(name)], weight: Weight(weight), stretch: Stretch::Normal, style: if italic { Style::Italic } else { Style::Normal } })
+        };
+        let id = query(self.sys.db(), named).or_else(|| query(self.sys.db(), system))?;
+        let face = self.sys.db().face(id)?;
+        let is_sf = face.families.iter().any(|(n, _)| n == SF_FAMILY);
+        let slant = if italic && face.style == Style::Normal { (12f32).to_radians().tan() } else { 0.0 };
+        // Core Text sets SF's optical size to the point size; other faces stay at their default.
+        let opsz = if is_sf { size.clamp(1.0, 1000.0) } else { 0.0 };
+        let is_inter = face.families.iter().any(|(n, _)| n == INTER_FAMILY);
+        // Per size: SF's optical size and Inter's tracking depend on it.
+        let sized = if is_sf || is_inter { size.clamp(1.0, 1000.0) } else { 0.0 };
+        let key = (id, weight, italic, (sized * 4.0).round() as u32);
+        if let Some(data) = self.svg_faces.get(&key) {
+            return Some(data.clone());
+        }
+        let mut settings = vec![("wght", weight as f32)];
+        if opsz > 0.0 {
+            settings.push(("opsz", opsz));
+        }
+        // Inter (fallback) gets the tracking the rest of the renderer gives it for SF's widths.
+        // SF: its `trak` table, which Core Text applies at every size (react-native-svg's glyphs are Core Text's).
+        let tracking = if is_sf {
+            self.sys.db().with_face_data(id, |data, index| crate::font_instance::trak_em(data, index, size)).unwrap_or(0.0)
+        } else if !is_inter {
+            0.0
+        } else if size > 40.0 { inter_ax_tracking(size, weight.clamp(100, 900)) } else { inter_tracking_em(size, weight.clamp(100, 900)) };
+        let options = crate::font_instance::InstanceOptions { layout: true, slant, tracking };
+        let built = self.sys.db().with_face_data(id, |data, index| crate::font_instance::instance_with(data, index, &settings, options))?;
+        let data = Arc::new(built.ok()?);
+        self.svg_faces.insert(key, data.clone());
+        Some(data)
     }
 
     /// The faces of the font file at `path` (registered with [`put_font`] or on disk), loaded into the font database

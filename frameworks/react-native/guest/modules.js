@@ -390,6 +390,10 @@ module.exports = function createRegistry(rt, h) {
     ...Object.entries(rt.worklets.modules).map(([name, make]) => ({ name, package: name === 'WorkletsModule' ? 'react-native-worklets' : 'react-native-reanimated', status: 'implemented', make })),
     { name: 'RNGestureHandlerModule', package: 'react-native-gesture-handler', status: 'implemented', make: () => rt.gestures.module },
     { name: 'RNSkiaModule', package: '@shopify/react-native-skia', status: 'implemented', make: () => rt.skia.module }, // skia.js
+    // react-native-svg (svg.js): queries answered by the host from the drawn tree.
+    { name: 'RNSVGRenderableModule', package: 'react-native-svg', status: 'implemented', make: () => rt.svg.renderable() },
+    { name: 'RNSVGSvgViewModule', package: 'react-native-svg', status: 'implemented', make: () => rt.svg.svgView() },
+    { name: 'RNSVGSoundModule', package: 'react-native-svg', status: 'implemented', methods: { playTouchSound: noop } },
     { name: 'NativeDOMCxx', status: 'implemented', make: () => rt.domModule() },
     { name: 'EventDispatcher', status: 'implemented' },
     // RN modules with platform behaviour we do not implement: every call is a diagnostic (and an error for the caller).

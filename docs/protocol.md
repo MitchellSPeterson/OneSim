@@ -786,6 +786,45 @@ the package ships (m154), with bindings for what stock CanvasKit lacks (every im
   `RNSkiaModule` unsupported with the `npm ci` command to run; without the OneSim CanvasKit (or with a stock one), it
   names `fetch.sh`.
 
+### react-native-svg (issue #57)
+
+The host draws react-native-svg (15.16.0, Expo SDK 58). Its native views reach the host in the tree with the props
+the package's JS sends (`RNSVGSvgView` and every `RNSVG*` element under it: shapes, `Text`/`TSpan`/`TextPath`, `Image`,
+`Use`, `Symbol`, `Defs`, `ClipPath`, `Mask`, `Pattern`, gradients, `Marker`, `ForeignObject`, `Filter` and its `Fe*`
+primitives). An `RNSVGSvgView` (`RNSVGSvgViewAndroid` on Android) is a layout leaf: the host writes its subtree out as
+SVG, renders it with resvg at the device scale and draws it over the view's frame. The props follow the iOS
+implementation (`apple/` in the package): presentation attributes apply only when listed in `propList`, paints are
+`{type, payload | brushRef}` (`currentColor` is the Svg's `color`), gradients and patterns are emulated as
+`RNSVGPainter` draws them (bounding-box values, `gradientTransform`, elliptical radial gradients; pattern cells
+anchored to the Svg, unrotated, at whole device pixels, with `patternTransform` applied to the content), text uses the
+system font at its optical size with Core Text's `trak` tracking (Inter with the renderer's fallback tracking).
+- Guest-added props: `onSvgLayout: true` on an element with an `onLayout` handler; `__simcoreImage`
+  `{path, width, height}` on an `RNSVGImage` whose `src` the guest loaded (pixel size, used when `width`/`height` is 0).
+  Without it the image draws nothing.
+- Touch: the Svg's elements that respond (`responsible`) or have `onSvgLayout` become child nodes of the Svg node
+  with their element tag; their frame is the element's client rect (iOS's UIView frame for an SVG element). A touch is
+  hit-tested like iOS: the fill path whatever the fill, the stroke outline, marker shapes, within the clip;
+  `pointerEvents="none"` is transparent; the touch goes to the deepest responding element at or above the one hit (a
+  `Use` stands for what it draws), else to the Svg view. The guest's `layout` frames for element tags are those client
+  rects; the guest fires `topSvgLayout` `{layout: {x, y, width, height}}` (Svg view points, truncated) when one changes,
+  and `topLoad` `{source: {width, height, uri}}` when an image has loaded.
+- Guest requests (synchronous like `font.match`, since the iOS methods return values): `svg.query` `{tree, width,
+  height, tag, method, options, __simcoreFonts?}`, where `tree` is the Svg view as last sent and `width` x `height`
+  its laid-out size. `method` is an `RNSVGRenderableModule` method: `isPointInFill` (`options {x, y}` in the element's
+  parent coordinates) → bool, `isPointInStroke` (element coordinates) → bool, `getTotalLength` → number,
+  `getPointAtLength` (`options {length}`) → `{x, y, angle}` (radians, clamped to the ends), `getBBox` (`options {fill,
+  stroke, markers, clipped}`) → `{x, y, width, height}` in the element's coordinates, `getCTM` / `getScreenCTM` →
+  `{a, b, c, d, e, f}` to the Svg view's points; or `layout` (`tags`) → `{tag: [x, y, w, h]}` client rects. An unknown
+  tag answers the empty value (false, 0, a zero rect, identity).
+- `svg.render` `{tree, width, height, scale, appearance, __simcoreFonts?}` (asynchronous, `RNSVGSvgViewModule.toDataURL`)
+  → base64 PNG of the Svg drawn into `width` x `height` points (the viewBox fitted to it) at `scale`.
+- `RNSVGRenderableModule.getRawResource` never settles, as on iOS (where it is a no-op); `RNSVGSoundModule.playTouchSound`
+  does nothing.
+- Limits: a `ForeignObject`'s content is rasterized with the RN renderer and placed as an image (it takes no
+  touches); `vectorEffect="non-scaling-stroke"` is not emulated inside `Defs` or a `Use`; a character the chosen font
+  has no glyph for is not drawn (no font fallback). `SvgImage` and `ForeignObject` have no iOS reference state (they did
+  not draw in Expo Go when the references were captured); the wire test and unit tests cover them.
+
 ## I. v1 additions: form controls (additive, protocol version stays 1)
 
 - `text_field` gains `"secure"?: bool` (`SecureField`): the host draws one bullet per character; `text` is still the real value.

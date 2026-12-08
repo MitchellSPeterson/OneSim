@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "OneSim SVG",
+    "slug": "onesim-expo-svg",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic"
+  }
+}

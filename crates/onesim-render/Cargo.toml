@@ -21,6 +21,8 @@ miniz_oxide = "0.8"
 onesim-display = { path = "../onesim-display" }
 onesim-protocol = { path = "../onesim-protocol" }
 tiny-skia = "0.11"
+# react-native-svg: the host draws each Svg view (src/rn_svg). 0.46 is the last release on tiny-skia 0.11 and fontdb 0.23.
+resvg = { version = "0.46", default-features = false, features = ["text", "raster-images"] }
 cosmic-text = "0.19"
 skrifa = "0.40"
 unicode-segmentation = "1"
