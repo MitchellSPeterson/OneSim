@@ -55,21 +55,23 @@ run(async () => {
   // A new screen mounts a new canvas (new tag and nativeID): it waits for its frame like the first.
   const content = (v) => createHash('sha1').update(readFileSync(drawn(v))).digest('hex');
   const pngs = new Set([content(canvases(h.tree)[0])]);
-  for (const screen of ['Paths', 'Paint', 'Text', 'Shapes']) {
-    const old = tag;
+  for (const screen of ['Paths', 'Paint', 'Text', 'Images', 'Gradients', 'Shaders', 'Filters', 'Effects', 'Paragraph', 'SVG', 'Snapshot', 'Shapes']) {
+    const old = tag, heights = screen === 'Snapshot' ? [160, 194] : [354]; // Snapshot: two canvases
     h.tap(screen);
-    await h.until(() => canvases(h.tree).length === 1 && canvases(h.tree)[0].id !== old, `${screen} mounted`);
+    await h.until(() => canvases(h.tree).length === heights.length && canvases(h.tree)[0].id !== old, `${screen} mounted`);
     tag = canvases(h.tree)[0].id;
-    layout(354, 354);
-    await h.until(() => drawn(canvases(h.tree)[0]), `${screen} drawn`);
-    if (screen === 'Text') { // useFont loads its file asynchronously: the canvas draws again once the font is in
+    // The screen snapshots its first canvas after 1 s: lay every canvas out at once.
+    let y = 128;
+    h.send({ type: 'layout', frames: Object.fromEntries(canvases(h.tree).map((c, i) => { const f = [c.id, [24, y, 354, heights[i]]]; y += heights[i]; return f; })) });
+    await h.until(() => canvases(h.tree).every(drawn), `${screen} drawn`);
+    if (screen === 'Text' || screen === 'Paragraph') { // useFont loads its file asynchronously: the canvas draws again once the font is in
       const before = drawn(canvases(h.tree)[0]);
       await h.until(() => drawn(canvases(h.tree)[0]) !== before, 'the Roboto text', 10000);
     }
     pngs.add(content(canvases(h.tree)[0]));
   }
   // Shapes again draws what it drew first (same pixels); every other screen differs.
-  if (pngs.size !== 4) throw new Error(`expected 4 distinct drawings, got ${pngs.size}`);
+  if (pngs.size !== 12) throw new Error(`expected 12 distinct drawings, got ${pngs.size}`);
   if (h.errors.length) throw new Error(`errors: ${h.errors.join('\n')}`);
   console.log('PASS react-native-skia');
 }, 300000);

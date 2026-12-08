@@ -127,9 +127,13 @@ react-native-skia (issue #192): `skia.js` runs the package's own CanvasKit backe
 `global.SkiaApi`. Each `<Canvas>` is drawn for the frame the host laid it out at, times the device scale, and sent as a PNG
 in `__simcoreSkia`; the host waits for that drawing (a settle round, protocol section H). System fonts (`matchFont`,
 `FontMgr.System()`) come from the host as static TrueType instances (`font.match`). The pinned Skia lives outside the app:
-run `npm ci --prefix frameworks/react-native/guest/skia` once, otherwise `RNSkiaModule` reports itself unsupported with
-that command. Checks: `node --test frameworks/react-native/guest/skia.test.mjs` and, after
-`npm ci --prefix examples/expo-skia`, `node frameworks/react-native/guest/run-skia.mjs`. The browser worker does not draw
+run `npm ci --prefix frameworks/react-native/guest/skia` and `frameworks/react-native/guest/skia/canvaskit/fetch.sh` once,
+otherwise `RNSkiaModule` reports itself unsupported with the command to run. `fetch.sh` downloads OneSim's CanvasKit
+build (Skia m154 plus `onesim_bindings.cpp`: image filters, `RuntimeShaderBuilder`, SVG, Paragraph paths…), checked by
+sha256; `build.sh` builds it from a Skia checkout (`SKIA_DIR`) with emsdk, and after editing either file, rebuild,
+publish `out/canvaskit.{js,wasm}` as the release the new `TAG` names and repin `fetch.sh` (see its header). Checks:
+`node frameworks/react-native/guest/skia/canvaskit/smoke.mjs`, `node --test frameworks/react-native/guest/skia.test.mjs`
+and, after `npm ci --prefix examples/expo-skia`, `node frameworks/react-native/guest/run-skia.mjs`. The browser worker does not draw
 Skia yet: its host has no synchronous request path for fonts.
 
 ## Known gaps (next milestones)
