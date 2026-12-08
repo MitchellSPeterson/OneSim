@@ -134,6 +134,10 @@ run(async () => {
     layout(354, 354);
     await h.until(() => drawn(canvases(h.tree)[0]), `${screen} drawn`);
     await settled(screen);
+    // An asset (the GIF, an image) can arrive after the canvas went quiet on a slow machine: give it time to show up.
+    const matches = () => checks[screen].every(([x, y, want]) => near(rgb(x, y), want));
+    for (const end = Date.now() + 15000; !matches() && Date.now() < end; ) await sleep(100);
+    await settled(screen);
     for (const [x, y, want] of checks[screen]) expect(screen, x, y, want);
     pngs.add(content(canvases(h.tree)[0]));
     if (screen === 'Gesture') await gestures();
