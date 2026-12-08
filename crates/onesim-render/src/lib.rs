@@ -28,6 +28,7 @@ mod raster;
 mod paint;
 pub mod rn_input;
 mod scene;
+mod rn_svg;
 mod selection_chrome;
 mod symbols;
 mod text;

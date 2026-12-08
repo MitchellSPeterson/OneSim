@@ -210,26 +210,8 @@ impl<'a, 'f> Cx<'a, 'f> {
     /// system font.
     fn custom_family(&mut self, p: &Value) -> Option<&'static str> {
         let name = p.get("fontFamily").and_then(Value::as_str)?;
-        if self.loaded_fonts.is_empty() {
-            return None;
-        }
-        let (w, italic) = (i32::from(weight(p)), p.get("fontStyle").and_then(Value::as_str) == Some("italic"));
-        let fonts = std::mem::take(&mut self.loaded_fonts);
-        let mut found = None;
-        if let Some((_, paths)) = fonts.iter().find(|(alias, _)| alias == name) {
-            found = paths
-                .iter()
-                .flat_map(|path| self.fonts.custom_faces(path).to_vec())
-                .min_by_key(|f| (i32::from(f.weight) - w).abs() + if f.italic == italic { 0 } else { 1000 })
-                .map(|f| f.family);
-        }
-        if found.is_none() {
-            found = fonts.iter().flat_map(|(_, paths)| paths).find_map(|path| {
-                self.fonts.custom_faces(path).iter().find(|f| f.family == name || f.postscript == name).map(|f| f.family)
-            });
-        }
-        self.loaded_fonts = fonts;
-        found
+        let italic = p.get("fontStyle").and_then(Value::as_str) == Some("italic");
+        resolve_family(self.fonts, &self.loaded_fonts, name, weight(p), italic)
     }
     /// `RNCSafeAreaView` / `RNSSafeAreaView` `edges` set to `additive` (or `true`) add the inset to the padding.
     fn safe_padding(&self, p: &Value, st: &mut Style) {
@@ -384,6 +366,9 @@ impl<'a, 'f> Cx<'a, 'f> {
             // Drawn by the host from the screen's header props.
             "RNSScreenStackHeaderConfig" | "RNSScreenStackHeaderSubview" => return None,
             c if c.starts_with("ViewManagerAdapter_ExpoGlassEffect_") => {}
+            c if crate::rn_svg::is_svg_view(c) => {}
+            // Elements outside an Svg draw nothing (react-native-svg needs the Svg's context).
+            c if crate::rn_svg::is_svg_component(c) => return None,
             _ if input => {}
             other => self.note(format!("unsupported_component: {other}")),
         }
@@ -418,6 +403,11 @@ impl<'a, 'f> Cx<'a, 'f> {
             let width = props.get("matchContentsHorizontal").and_then(Value::as_bool).unwrap_or(false);
             let height = props.get("matchContentsVertical").and_then(Value::as_bool).unwrap_or(false);
             let id = self.tree.new_leaf_with_context(st, Leaf::ExpoHost { content, width, height }).ok()?;
+            return Some(Item::new(node, props, id, vec![]));
+        }
+        if crate::rn_svg::is_svg_view(component) {
+            // The host draws the whole Svg (its RNSVG* children are not views of the layout).
+            let id = self.tree.new_leaf(st).ok()?;
             return Some(Item::new(node, props, id, vec![]));
         }
         if component == "RCTText" {
@@ -664,9 +654,119 @@ fn expo_embed(
 }
 
 /// `__simcoreFonts` on the root: `{alias: [path, ...]}` for every font the app loaded (protocol section H).
-fn loaded_fonts(root_props: &Value) -> Vec<(String, Vec<String>)> {
+pub(crate) fn loaded_fonts(root_props: &Value) -> Vec<(String, Vec<String>)> {
     let Some(m) = root_props.get("__simcoreFonts").and_then(Value::as_object) else { return vec![] };
     m.iter().map(|(alias, paths)| (alias.clone(), paths.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect())).collect()
+}
+
+/// The loaded font a `fontFamily` names, as iOS resolves it once expo-font registered the files: an alias (its face
+/// nearest the asked weight and style), or a family or PostScript name inside any loaded file. `None`: not a loaded
+/// font (the system font, or a family the font database knows).
+pub(crate) fn resolve_family(fonts: &mut Fonts, loaded: &[(String, Vec<String>)], name: &str, weight: u16, italic: bool) -> Option<&'static str> {
+    if loaded.is_empty() {
+        return None;
+    }
+    let w = i32::from(weight);
+    if let Some((_, paths)) = loaded.iter().find(|(alias, _)| alias == name) {
+        let found = paths
+            .iter()
+            .flat_map(|path| fonts.custom_faces(path).to_vec())
+            .min_by_key(|f| (i32::from(f.weight) - w).abs() + if f.italic == italic { 0 } else { 1000 })
+            .map(|f| f.family);
+        if found.is_some() {
+            return found;
+        }
+    }
+    loaded.iter().flat_map(|(_, paths)| paths).find_map(|path| fonts.custom_faces(path).iter().find(|f| f.family == name || f.postscript == name).map(|f| f.family))
+}
+
+/// A react-native-svg `ForeignObject`'s React Native children laid out in `width` x `height` points and drawn at
+/// `scale` (transparent where they draw nothing).
+pub(crate) fn foreign_raster(children: &[ViewNode], width: f64, height: f64, scale: f64, appearance: Appearance, fonts: &mut Fonts, loaded: &[(String, Vec<String>)]) -> Option<tiny_skia::Pixmap> {
+    let device = crate::device(crate::DEFAULT_DEVICE)?;
+    let empty = Default::default();
+    let sheets = Default::default();
+    let params = SceneParams {
+        viewport: (width, height),
+        device,
+        scale,
+        appearance,
+        dynamic_type: Default::default(),
+        ios: Default::default(),
+        scroll: &empty,
+        sheets: &sheets,
+        focus: None,
+        overscroll: false,
+        status_bar: false,
+        chrome: Default::default(),
+    };
+    let mut cx = Cx::new(&params, fonts, (0.0, 0.0));
+    cx.insets = (0.0, 0.0);
+    cx.loaded_fonts = loaded.to_vec();
+    let mut root = Node::new("foreign", "view");
+    root.bounds = Rect { x: 0.0, y: 0.0, w: width, h: height };
+    let mut nodes = vec![root];
+    let items: Vec<Item> = children.iter().filter_map(|c| cx.build(c)).collect();
+    let ids: Vec<NodeId> = items.iter().map(|i| i.id).collect();
+    let id = cx.tree.new_with_children(Style::default(), &ids).ok()?;
+    cx.compute(id, width, height, &params);
+    for it in &items {
+        paint(&mut cx, it, (0.0, 0.0), 0, 1.0, &params, &mut nodes);
+    }
+    let scene = Scene { size: (width, height), appearance, ios: Default::default(), nodes, unsupported_symbols: vec![], notes: vec![] };
+    Some(crate::raster::render(&scene, cx.fonts, scale))
+}
+
+/// A react-native-svg `<Svg>`: its picture on the view's node, and a node per element that takes touches
+/// (`responsible`) or reports its layout (`onSvgLayout`), framed by its client rect and hit by the Svg's hit test.
+fn svg_view(cx: &mut Cx, svg: &ViewNode, (x, y, w, h): (f64, f64, f64, f64), rotation: f32, me: usize, n: &mut Node, params: &SceneParams) -> Vec<Node> {
+    let loaded = std::mem::take(&mut cx.loaded_fonts);
+    let appearance = if cx.dark { Appearance::Dark } else { Appearance::Light };
+    let mut draw_foreign = |fonts: &mut Fonts, children: &[ViewNode], fw: f64, fh: f64, k: f64| foreign_raster(children, fw, fh, k, appearance, fonts, &loaded);
+    let mut env = crate::rn_svg::Env { fonts: cx.fonts, loaded: &loaded, foreign: Some(&mut draw_foreign) };
+    let drawn = crate::rn_svg::draw(svg, w, h, params.scale.max(1.0), &mut env);
+    cx.loaded_fonts = loaded;
+    let Some(drawn) = drawn else {
+        cx.note("svg_failed: react-native-svg view could not be drawn");
+        return vec![];
+    };
+    if let Some(pixmap) = drawn.pixmap {
+        n.image = Some(ImageRun { pixmap, dest: Rect { x, y, w, h }, rotation, filter: 0, frames: None });
+    }
+    let mut wanted = vec![];
+    fn walk(n: &ViewNode, out: &mut Vec<(u64, bool)>) {
+        let ViewKind::Rn { props, children, .. } = &n.kind else { return };
+        let responsible = props.get("responsible").and_then(Value::as_bool) == Some(true);
+        if responsible || props.get("onSvgLayout").and_then(Value::as_bool) == Some(true) {
+            if let Ok(t) = n.id.parse() {
+                out.push((t, responsible));
+            }
+        }
+        for c in children {
+            walk(c, out);
+        }
+    }
+    if let ViewKind::Rn { children, .. } = &svg.kind {
+        for c in children {
+            walk(c, &mut wanted);
+        }
+    }
+    let shapes = drawn.shapes;
+    wanted
+        .into_iter()
+        .map(|(tag, responsible)| {
+            let mut e = Node::new(tag.to_string(), "svg_element");
+            let r = shapes.client_rect(tag).unwrap_or([0.0, 0.0, 0.0, 0.0]);
+            e.bounds = Rect { x: x + r[0], y: y + r[1], w: r[2].max(0.0), h: r[3].max(0.0) };
+            e.parent = Some(me);
+            e.tag = Some(tag);
+            e.opacity = n.opacity;
+            e.hit_off = !responsible;
+            e.inspect = false;
+            e.svg_hit = Some(std::sync::Arc::new(crate::rn_svg::SvgHit { shapes: shapes.clone(), origin: (x, y), tag }));
+            e
+        })
+        .collect()
 }
 
 fn is_text_input(component: &str) -> bool {
@@ -971,6 +1071,11 @@ fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opaci
                     None => cx.note(format!("image_decode_failed: {path}")),
                 }
             }
+        }
+        c if crate::rn_svg::is_svg_view(c) => {
+            n.kind = "svg";
+            n.label = a11y.clone();
+            extras = svg_view(cx, it.node, (x, y, w, h), cx.rot + spin, me, &mut n, params);
         }
         "RCTImageView" | "ViewManagerAdapter_ExpoVideo_VideoView" | "ViewManagerAdapter_ExpoImage" => {
             n.kind = "image";

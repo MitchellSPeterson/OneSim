@@ -15,6 +15,51 @@ use skrifa::{FontRef, GlyphId, MetadataProvider, Tag};
 /// The face at `index` of the font file `data`, instanced at `settings` (user-space axis values such as
 /// `("wght", 700.0)`; axes the font lacks are ignored, values are clamped to each axis's range).
 pub fn instance(data: &[u8], index: u32, settings: &[(&str, f32)]) -> Result<Vec<u8>, String> {
+    instance_with(data, index, settings, InstanceOptions::default())
+}
+
+/// The font's `trak` table at `size` points, in em: the normal track (0), interpolated linearly between the sizes the
+/// table lists and held at its ends, as Core Text applies it to every glyph advance. Zero without a `trak` table.
+pub fn trak_em(data: &[u8], index: u32, size: f32) -> f32 {
+    let Ok(font) = FontRef::from_index(data, index) else { return 0.0 };
+    let (Ok(trak), Ok(head)) = (font.trak(), font.head()) else { return 0.0 };
+    let upem = head.units_per_em().max(1) as f32;
+    let Some(Ok(horiz)) = trak.horiz() else { return 0.0 };
+    let base = trak.offset_data();
+    let Some(entry) = horiz.track_table().iter().find(|e| e.track().to_f32() == 0.0) else { return 0.0 };
+    let (Ok(sizes), Ok(values)) = (horiz.size_table(base), entry.per_size_values(base, horiz.n_sizes())) else { return 0.0 };
+    let points: Vec<(f32, f32)> = sizes.iter().zip(values).map(|(s, v)| (s.get().to_f32(), v.get() as f32)).collect();
+    track_at(&points, size) / upem
+}
+
+/// A track's value at `size` from its `(size, value)` entries: linear between entries, the end values outside.
+fn track_at(points: &[(f32, f32)], size: f32) -> f32 {
+    match points.iter().position(|p| p.0 >= size) {
+        None => points.last().map_or(0.0, |p| p.1),
+        Some(0) => points[0].1,
+        Some(i) => {
+            let (a, b) = (points[i - 1], points[i]);
+            if b.0 > a.0 { a.1 + (b.1 - a.1) * (size - a.0) / (b.0 - a.0) } else { b.1 }
+        }
+    }
+}
+
+/// What [`instance_with`] keeps or adds beyond [`instance`]'s plain glyph outlines.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct InstanceOptions {
+    /// Keep `GSUB`, `GPOS` and `GDEF` (glyph ids are unchanged): a shaping engine then applies the font's ligatures and
+    /// kerning, with the default instance's values (the variation deltas go with the variation tables).
+    pub layout: bool,
+    /// Horizontal shear of every outline, `x += y * slant`: an oblique for a family without an italic face, as Core
+    /// Text and cosmic-text synthesize one.
+    pub slant: f32,
+    /// Added to the advance of every glyph that has one, in em: tracking baked into the font, for a layout engine
+    /// that cannot track (zero-advance glyphs, combining marks, stay zero).
+    pub tracking: f32,
+}
+
+/// [`instance`] with `options`.
+pub fn instance_with(data: &[u8], index: u32, settings: &[(&str, f32)], options: InstanceOptions) -> Result<Vec<u8>, String> {
     let font = FontRef::from_index(data, index).map_err(|e| format!("not a font: {e}"))?;
     let axes = font.axes();
     let tags: Vec<(Tag, f32)> = settings.iter().filter_map(|(t, v)| Some((Tag::new_checked(t.as_bytes()).ok()?, *v))).collect();
@@ -33,12 +78,14 @@ pub fn instance(data: &[u8], index: u32, settings: &[(&str, f32)]) -> Result<Vec
     let (mut min_lsb, mut min_rsb, mut max_extent) = (i16::MAX, i16::MAX, i16::MIN);
     for gid in 0..count {
         let id = GlyphId::new(gid as u32);
-        let mut pen = Contours::default();
+        let mut pen = Contours { slant: options.slant, ..Contours::default() };
         if let Some(outline) = outlines.get(id) {
             outline.draw(DrawSettings::unhinted(Size::unscaled(), loc), &mut pen).map_err(|e| format!("glyph {gid}: {e:?}"))?;
         }
         pen.finish();
-        let advance = metrics.advance_width(id).unwrap_or(0.0).round().clamp(0.0, u16::MAX as f32) as u16;
+        let advance = metrics.advance_width(id).unwrap_or(0.0);
+        let advance = if advance > 0.0 { advance + options.tracking * vertical.units_per_em as f32 } else { advance };
+        let advance = advance.round().clamp(0.0, u16::MAX as f32) as u16;
         max_advance = max_advance.max(advance);
         loca.push(glyf.len() as u32);
         let encoded = encode_glyph(&pen.contours);
@@ -125,6 +172,13 @@ pub fn instance(data: &[u8], index: u32, settings: &[(&str, f32)]) -> Result<Vec
     if let Some(name) = copy(b"name") {
         tables.push((*b"name", name));
     }
+    if options.layout {
+        for tag in [b"GDEF", b"GPOS", b"GSUB"] {
+            if let Some(table) = copy(tag) {
+                tables.push((*tag, table));
+            }
+        }
+    }
     if let Some(post) = copy(b"post").filter(|p| p.len() >= 32) {
         let mut post = post[..32].to_vec();
         post[0..4].copy_from_slice(&0x0003_0000u32.to_be_bytes()); // no glyph names
@@ -138,6 +192,8 @@ pub fn instance(data: &[u8], index: u32, settings: &[(&str, f32)]) -> Result<Vec
 struct Contours {
     contours: Vec<Vec<(i16, i16, bool)>>,
     current: Vec<(f32, f32, bool)>,
+    /// [`InstanceOptions::slant`].
+    slant: f32,
 }
 
 impl Contours {
@@ -155,7 +211,7 @@ impl Contours {
         }
         let mut out: Vec<(i16, i16, bool)> = Vec::with_capacity(pts.len());
         for (x, y, on) in pts {
-            let p = (round16(x), round16(y), on);
+            let p = (round16(x + y * self.slant), round16(y), on);
             // Rounding can collapse neighbouring on-curve points; a repeat adds nothing.
             if on && out.last().is_some_and(|q| q.2 && q.0 == p.0 && q.1 == p.1) {
                 continue;
@@ -349,6 +405,39 @@ mod tests {
                 assert!((want[i] - got[i]).abs() <= 1, "{ch}: {want:?} vs {got:?}");
             }
         }
+    }
+
+    #[test]
+    fn tracking_widens_every_advance_but_marks() {
+        let upem = FontRef::new(INTER).unwrap().head().unwrap().units_per_em() as f32;
+        let plain = instance_with(INTER, 0, &[("wght", 400.0)], InstanceOptions::default()).unwrap();
+        let tracked = instance_with(INTER, 0, &[("wght", 400.0)], InstanceOptions { tracking: 0.05, ..Default::default() }).unwrap();
+        let tight = instance_with(INTER, 0, &[("wght", 400.0)], InstanceOptions { tracking: -0.05, ..Default::default() }).unwrap();
+        for ch in ['H', 'i', ' ', 'é'] {
+            assert_eq!(advance(&tracked, ch), (advance(&plain, ch) + 0.05 * upem).round(), "{ch:?}");
+            assert_eq!(advance(&tight, ch), (advance(&plain, ch) - 0.05 * upem).round(), "{ch:?}");
+        }
+        // A combining mark has no advance and keeps none.
+        assert_eq!(advance(&plain, '\u{0301}'), 0.0);
+        assert_eq!(advance(&tracked, '\u{0301}'), 0.0);
+        // Tracking larger than a glyph never makes an advance negative.
+        let crushed = instance_with(INTER, 0, &[], InstanceOptions { tracking: -10.0, ..Default::default() }).unwrap();
+        assert_eq!(advance(&crushed, 'H'), 0.0);
+    }
+
+    #[test]
+    fn trak_tracks_interpolate_by_size() {
+        // Inter has no `trak` table.
+        assert_eq!(trak_em(INTER, 0, 17.0), 0.0);
+        assert_eq!(trak_em(b"not a font", 0, 17.0), 0.0);
+        let pts = [(9.0, 40.0), (17.0, -70.0), (28.0, 30.0)];
+        assert_eq!(track_at(&pts, 4.0), 40.0, "below the first size: its value");
+        assert_eq!(track_at(&pts, 9.0), 40.0);
+        assert_eq!(track_at(&pts, 13.0), -15.0);
+        assert_eq!(track_at(&pts, 17.0), -70.0);
+        assert_eq!(track_at(&pts, 100.0), 30.0, "above the last size: its value");
+        assert_eq!(track_at(&[], 12.0), 0.0);
+        assert_eq!(track_at(&[(12.0, 5.0), (12.0, 9.0)], 12.0), 5.0);
     }
 
     #[test]

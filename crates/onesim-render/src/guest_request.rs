@@ -41,6 +41,8 @@ pub fn handle(fonts: &mut Fonts, method: &str, params: &Value) -> Result<Value, 
             })
         }
         "print.pdf" => print::render(fonts, params),
+        "svg.query" => crate::rn_svg::query(fonts, params),
+        "svg.render" => crate::rn_svg::data_url(fonts, params),
         "image.decode_hash" => {
             let uri = params.get("uri").and_then(Value::as_str).ok_or("no hash uri")?;
             let pm = decode_hash(uri, params).ok_or_else(|| format!("Unable to generate an image from the given hash {uri:?}"))?;

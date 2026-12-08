@@ -24,6 +24,7 @@ lists only what differs. `scripts/compare-ios.sh` renders every state with `--io
 | `rn-media-ios` | `examples/expo-media` in Expo Go 58.0.7 | media and files screen in light and dark, favorite-video query result |
 | `rn-router-ios` | `examples/expo-default`, `examples/expo-router-stack` in Expo Go 58.0.7 | the 9 states of `../rn-router-ios` |
 | `rn-nativewind-ios` | `examples/expo-nativewind-v4`, `examples/expo-nativewind-v5` in Expo Go 58.0.7 | 8 states: light, dark, app-toggled dark and a settled `transition-all` per NativeWind version (iOS 27.0, see its README) |
+| `rn-svg-ios` | `examples/expo-svg` in Expo Go 58.0.7 | 14 states: react-native-svg shapes, strokes, viewBox, transforms, gradients, clips / masks / patterns, text, defs and markers, filters, SvgXml / SvgUri / SvgCss, lucide icons and `.svg` imports, touch (iOS 27.0, see its README) |
 | `devices` | `examples/swiftui-showcase` `home` + `keyboard-shift` | iPhone 18 Pro Max, 17e, Duo |
 
 ## Capture notes (differences from iOS 26.5)

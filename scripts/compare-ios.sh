@@ -557,6 +557,24 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot textures    --click Textures --wait 1000 # the play-once GIF ends on its last frame
     }
     [ ! -d "$fx/rn-skia-ios" ] || rr_group examples/expo-skia skia rr_states_skia rn-skia-ios # iOS 27.2 only so far
+    # examples/expo-svg: tests/fixtures/ios27/rn-svg-ios (see its README). XML waits for SvgUri's fetch.
+    rr_states_svg() {
+      rrshot shapes
+      rrshot stroke        --click Stroke
+      rrshot viewbox       --click ViewBox
+      rrshot transform     --click Transform
+      rrshot gradient      --click Gradient
+      rrshot clip          --click Clip
+      rrshot text          --click Text
+      rrshot defs          --click Defs
+      rrshot filter        --click Filter
+      rrshot xml           --click XML --wait 1500
+      rrshot icons         --click Icons
+      rrshot icons-dark    --dark --click Icons
+      rrshot touch         --click Touch
+      rrshot touch-pressed --click Touch --click 114,267 --click 274,267 --click 114,407
+    }
+    [ ! -d "$fx/rn-svg-ios" ] || rr_group examples/expo-svg svg rr_states_svg rn-svg-ios # iOS 27.2 only so far
     # NativeWind v4 (react-native-css-interop) and v5 (react-native-css): tests/fixtures/ios27/rn-nativewind-ios (see its README).
     # Light, dark, the app's own Appearance.setColorScheme toggle and a settled transition-all, per major version.
     nw_states() {
