@@ -555,7 +555,8 @@ function Atlases() {
       c.drawRRect(rrect(rect((i % 2) * 80 + 6, Math.floor(i / 2) * 80 + 6, 68, 68), 14, 14), paint);
     });
     surface.flush();
-    return surface.makeImageSnapshot();
+    // An offscreen surface's image lives on its GPU context: copy it to the CPU to draw it on the canvas's own.
+    return surface.makeImageSnapshot().makeNonTextureImage();
   }, []);
   const transforms = SPRITES.map((_, i) => Skia.RSXform(Math.cos(i * 0.3) * 0.8, Math.sin(i * 0.3) * 0.8, 16 + i * 84, 20));
   const p = useSharedValue(0);

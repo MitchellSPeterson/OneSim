@@ -556,7 +556,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot gesture     --click Gesture --click 288,386 --wait 500 # tap: the circle moves there and turns pink
       rrshot textures    --click Textures --wait 1000 # the play-once GIF ends on its last frame
       rrshot atlas       --click Atlas --wait 1000 # useImage, and the RSXform buffer's 600 ms timing
-      rrshot vertices    --click Vertices --wait 500 # useImage decodes the texture first
+      rrshot vertices    --click Vertices --wait 1000 # useImage decodes the texture first
       rrshot skottie     --click Skottie --wait 2500 # the clock-driven Skottie frame stops at frame 59 (about 2 s)
       rrshot viewshot    --click ViewShot --wait 1500 # makeImageFromView runs 1 s after mount
     }
