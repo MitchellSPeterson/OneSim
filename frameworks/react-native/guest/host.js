@@ -14,7 +14,8 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const expoUI = require('./expo-ui.js');
-const { patchAnimated } = require('./bundle-patches.js');
+const { patchAnimated, patchAnimationTime } = require('./bundle-patches.js');
+const { createClock } = require('./clock.js');
 const { createFetch, createFetchSupervisor } = require('./http.js');
 const { Worker, isMainThread, parentPort, workerData, MessageChannel, receiveMessageOnPort } = require('node:worker_threads');
 
@@ -190,6 +191,14 @@ class Runtime {
     this.rootChildren = [];
     this.rootNode = { reactTag: ROOT_TAG, viewName: 'RootView', props: {}, children: [], instanceHandle: null };
     this.pending = false;
+    this.activity = 0; // bumped by work that leads to a tree: emits, UI-realm jobs, calls back into the JS thread
+    // The session clock (clock.js): frame callbacks and animation time move only with the host's `tick`. A reloaded
+    // guest carries on from the time the previous one last heard; its first `schedule` answers a tick the old one missed.
+    this.clock = createClock({
+      start: workerData?.clockMs, send, defer: (f) => node.setImmediate(f), later: (f, ms) => node.setTimeout(f, ms), wall: () => node.performance.now(),
+      guard: (f) => this.guard(f), onError: (e) => this.onUncaught(e),
+    });
+    this.clock.answer();
     this.inputs = new Map(); // tag -> {text, eventCount} (TextInput state; the guest owns the text)
     this.focused = null; // tag of the focused TextInput
     this.kbFrame = null; // software keyboard frame while the host shows it (KeyboardObserver)
@@ -210,7 +219,7 @@ class Runtime {
     this.eventHandler = null;
     this.simQueue = [];
     this.eventPriority = 32;
-    this.worklets = require('./worklets.js')(this, { node, log, sendError, unsupported }); // react-native-worklets / -reanimated natives
+    this.worklets = require('./worklets.js')(this, { node, log, sendError, unsupported, clock: this.clock }); // react-native-worklets / -reanimated natives
     this.gestures = require('./gestures.js')(this, { node, log, unsupported }); // react-native-gesture-handler natives
     this.svg = require('./svg.js')(this, { loadImage, log, unsupported, cfg }); // react-native-svg natives (drawn by the host)
     this.nav = { stacks: new Map(), tabs: new Map(), providers: new Map(), headers: new Set() }; // native navigation state, see navCommit
@@ -258,12 +267,9 @@ class Runtime {
     return {
       setTimeout: mk(node.setTimeout, 0, false), setInterval: mk(node.setInterval, 0, true),
       clearTimeout: clr(node.clearTimeout), clearInterval: clr(node.clearInterval),
-      requestAnimationFrame: (cb) => {
-        const id = ++next;
-        live.set(id, node.setTimeout(this.guard(() => { live.delete(id); cb(node.performance.now()); }), 16));
-        return id;
-      },
-      cancelAnimationFrame: clr(node.clearTimeout),
+      // Frames come from the session clock (the host's ticks), stamped with its time; timers stay on the wall clock.
+      requestAnimationFrame: (cb) => this.clock.requestFrame(this.guard(cb)),
+      cancelAnimationFrame: (id) => this.clock.cancelFrame(id),
       queueMicrotask: (fn) => node.queueMicrotask(this.guard(fn)),
     };
   }
@@ -386,71 +392,83 @@ class Runtime {
 
   // ---- tree emission ----
   scheduleEmit() {
+    this.activity++;
     if (this.pending) return;
     this.pending = true;
-    node.setImmediate(() => {
-      this.pending = false;
-      if (this.dead) return;
-      this.parents.clear();
-      this.worklets.beforeEmit(this.rootChildren);
-      const after = []; // events to dispatch once the tree is out (first emit of an image / visible modal)
-      const found = { stacks: [], tabs: [], providers: [], headers: [] };
-      const ser = (n, parent) => {
-        this.parents.set(n.reactTag, parent);
-        const kind = NAV_KIND[n.viewName];
-        if (kind) found[kind].push(n);
-        const props = {};
-        const animated = this.worklets.overlay(n.reactTag);
-        for (const [k, v] of Object.entries(animated ? Object.assign({}, n.props, animated) : n.props)) {
-          if (typeof v === 'function' || v === undefined) continue;
-          props[k] = v;
-        }
-        if (TEXT_INPUTS.has(n.viewName)) props.__simcoreText = this.input(n).text;
-        else if (expoUI.isField(n.viewName)) {
-          props.__simcoreText = this.expoFieldText(n);
-          if (props.autoFocus && !this.shown.has(n.reactTag)) {
-            this.shown.add(n.reactTag);
-            after.push(() => this.requestFocus(n.reactTag));
-          }
-        }
-        else if (n.viewName === 'RCTImageView' || n.viewName === EXPO_IMAGE) this.imageProps(n, props, after);
-        else if (n.viewName === 'ViewManagerAdapter_ExpoVideo_VideoView') this.registry.playback?.videoProps?.(n, props, after);
-        else if (n.viewName === 'RNSTabsScreenIOS') this.tabIcons(n, props);
-        else if (n.viewName === 'SkiaPictureView') this.skia?.viewProps(n, props);
-        else if (n.viewName.startsWith('RNSVG')) this.svg.viewProps(n, props, after);
-        else if (n.viewName === 'ModalHostView') {
-          if (props.visible && !this.shown.has(n.reactTag)) { this.shown.add(n.reactTag); after.push(() => this.dispatch(n, 'topShow', { target: n.reactTag })); }
-          else if (!props.visible) this.shown.delete(n.reactTag);
-        }
-        // RN's Fabric name is ModalHostView; the wire contract says RCTModalHostView
-        const children = n.children.flatMap((c) => ser(c, n.reactTag));
-        if (props.display === 'contents') return children; // no box of its own (RNGH detectors): children join the parent's layout
-        const view = { kind: 'rn', id: String(n.reactTag), component: n.viewName === 'ModalHostView' ? 'RCTModalHostView' : n.viewName, props, children };
-        if (n.viewName === expoUI.HOST) view.children = [expoUI.nativeTree(view, cfg.platform === 'android', this.appearance)];
-        this.registry.playback?.controls?.decorate(view);
-        if (n.viewName.startsWith('RNSVG')) this.svg.emitted(view);
-        return view;
-      };
-      let rootProps = this.rootProps;
-      const la = this.layoutAnim;
-      if (la) { // once: later trees of the same commit (or unrelated ones) do not animate
-        this.layoutAnim = null;
-        rootProps = { ...rootProps, __simcoreLayoutAnimation: { ...la.config, token: ++this.layoutAnimSeq } };
-        node.setTimeout(la.done, la.total);
+    node.setImmediate(() => { if (this.pending) this.emitNow(); });
+  }
+
+  // Run `fn` once the work this turn set off has run: turns of the JS thread go by until one passes without new
+  // activity (a frame's `runOnJS` -> React commit -> an effect that starts another animation) or a zero-time frame on
+  // its way, at most 100.
+  whenSettled(fn, hops = 0) {
+    const seen = this.activity;
+    node.setImmediate(this.guard(() => ((this.activity !== seen || this.clock.queued) && hops < 100 ? this.whenSettled(fn, hops + 1) : fn())));
+  }
+
+  // Send the tree now (a scheduled emit that already ran is a no-op).
+  emitNow() {
+    this.pending = false;
+    if (this.dead) return;
+    this.parents.clear();
+    this.worklets.beforeEmit(this.rootChildren);
+    const after = []; // events to dispatch once the tree is out (first emit of an image / visible modal)
+    const found = { stacks: [], tabs: [], providers: [], headers: [] };
+    const ser = (n, parent) => {
+      this.parents.set(n.reactTag, parent);
+      const kind = NAV_KIND[n.viewName];
+      if (kind) found[kind].push(n);
+      const props = {};
+      const animated = this.worklets.overlay(n.reactTag);
+      for (const [k, v] of Object.entries(animated ? Object.assign({}, n.props, animated) : n.props)) {
+        if (typeof v === 'function' || v === undefined) continue;
+        props[k] = v;
       }
-      const root = { kind: 'rn', id: String(ROOT_TAG), component: 'RootView', props: rootProps, children: this.rootChildren.flatMap((c) => ser(c, ROOT_TAG)) };
-      this.registry.playback?.finish?.(root);
-      if (env.SIMCORE_DEBUG) log('emit tree', version + 1);
-      // An alert up: the RN root becomes a `presentation`'s content (protocol G/H).
-      const treeRoot = this.alerts.length ? { kind: 'presentation', id: 'presentation', content: root, layers: this.alerts.map((a) => a.layer) } : root;
-      send({ type: '__treeJson', version: ++version, rootJson: JSON.stringify(treeRoot) });
-      this.skia?.prune(this.parents);
-      this.svg.prune(this.parents);
-      if (this.navCheck && !this.navSeen) this.navCheck();
-      this.navCommit(found, after);
-      after.forEach((f) => f());
-      this.fireLayouts();
-    });
+      if (TEXT_INPUTS.has(n.viewName)) props.__simcoreText = this.input(n).text;
+      else if (expoUI.isField(n.viewName)) {
+        props.__simcoreText = this.expoFieldText(n);
+        if (props.autoFocus && !this.shown.has(n.reactTag)) {
+          this.shown.add(n.reactTag);
+          after.push(() => this.requestFocus(n.reactTag));
+        }
+      }
+      else if (n.viewName === 'RCTImageView' || n.viewName === EXPO_IMAGE) this.imageProps(n, props, after);
+      else if (n.viewName === 'ViewManagerAdapter_ExpoVideo_VideoView') this.registry.playback?.videoProps?.(n, props, after);
+      else if (n.viewName === 'RNSTabsScreenIOS') this.tabIcons(n, props);
+      else if (n.viewName === 'SkiaPictureView') this.skia?.viewProps(n, props);
+      else if (n.viewName.startsWith('RNSVG')) this.svg.viewProps(n, props, after);
+      else if (n.viewName === 'ModalHostView') {
+        if (props.visible && !this.shown.has(n.reactTag)) { this.shown.add(n.reactTag); after.push(() => this.dispatch(n, 'topShow', { target: n.reactTag })); }
+        else if (!props.visible) this.shown.delete(n.reactTag);
+      }
+      // RN's Fabric name is ModalHostView; the wire contract says RCTModalHostView
+      const children = n.children.flatMap((c) => ser(c, n.reactTag));
+      if (props.display === 'contents') return children; // no box of its own (RNGH detectors): children join the parent's layout
+      const view = { kind: 'rn', id: String(n.reactTag), component: n.viewName === 'ModalHostView' ? 'RCTModalHostView' : n.viewName, props, children };
+      if (n.viewName === expoUI.HOST) view.children = [expoUI.nativeTree(view, cfg.platform === 'android', this.appearance)];
+      this.registry.playback?.controls?.decorate(view);
+      if (n.viewName.startsWith('RNSVG')) this.svg.emitted(view);
+      return view;
+    };
+    let rootProps = this.rootProps;
+    const la = this.layoutAnim;
+    if (la) { // once: later trees of the same commit (or unrelated ones) do not animate
+      this.layoutAnim = null;
+      rootProps = { ...rootProps, __simcoreLayoutAnimation: { ...la.config, token: ++this.layoutAnimSeq } };
+      this.clock.setTimer(la.done, la.total); // the host plays it on the session clock
+    }
+    const root = { kind: 'rn', id: String(ROOT_TAG), component: 'RootView', props: rootProps, children: this.rootChildren.flatMap((c) => ser(c, ROOT_TAG)) };
+    this.registry.playback?.finish?.(root);
+    if (env.SIMCORE_DEBUG) log('emit tree', version + 1);
+    // An alert up: the RN root becomes a `presentation`'s content (protocol G/H).
+    const treeRoot = this.alerts.length ? { kind: 'presentation', id: 'presentation', content: root, layers: this.alerts.map((a) => a.layer) } : root;
+    send({ type: '__treeJson', version: ++version, rootJson: JSON.stringify(treeRoot) });
+    this.skia?.prune(this.parents);
+    this.svg.prune(this.parents);
+    if (this.navCheck && !this.navSeen) this.navCheck();
+    this.navCommit(found, after);
+    after.forEach((f) => f());
+    this.fireLayouts();
   }
 
   fireLayouts() {
@@ -654,6 +672,10 @@ class Runtime {
         break;
       }
       case 'scene_phase': this.setAppState(m.phase); break;
+      case 'tick': // one frame at the session clock's `time`; its tree goes out before the `schedule` that answers it
+        this.clock.tick(m.time);
+        this.whenSettled(() => { if (this.pending) this.emitNow(); this.clock.answer(); });
+        break;
       case 'native_back': this.nativeBack(m.tag); break;
       case 'select_tab': this.selectTab(m); break;
       case 'focus': this.focus(m.tag); break;
@@ -1138,6 +1160,9 @@ class Runtime {
       const p = patchAnimated(src);
       src = p.src;
       if (p.hasAnimated && !p.flushQueue) log('warning: Animated.flushQueue patch found no match; Animated views may fail to mount');
+      const time = patchAnimationTime(src);
+      src = time.src;
+      if (p.hasAnimated && !time.count) log('warning: Animated time patch found no match; Animated animations run on the wall clock');
     } catch (e) { sendEvent('bundle.error', { message: e.message, url: bundleUrl }); return sendError(`bundle fetch failed (${bundleUrl}): ${e.message}`); }
     if (this.dead) return;
     // react-native-skia draws in the guest with CanvasKit, which loads asynchronously: before the bundle asks for it.
@@ -1157,6 +1182,7 @@ class Runtime {
       globalEvalWithSourceUrl: (code, url) => vm.runInThisContext(code, { filename: url }),
       nativeLoggingHook: (msg, level) => log(`[${level}] ${msg}`),
       nativePerformanceNow: () => node.performance.now(),
+      __simcoreAnimationTime: () => this.clock.now(), // React Native Animated's animation time (bundle-patches.js)
       RN$Bridgeless: true,
       // RN's iOS and Android hosts have Fusebox (React Native DevTools): console warnings go to the debugger, not to a
       // yellow LogBox toast. Without a session LogBox shows an "Open debugger to view warnings." notice, which Expo Go
@@ -1264,7 +1290,7 @@ rt.boot();
 
 // Main thread: protocol I/O + worker supervisor.
 function mainThread() {
-  let worker = null, base = 0, last = 0, generation = -1, syncReply = () => false;
+  let worker = null, base = 0, last = 0, generation = -1, syncReply = () => false, clockMs = 0; // last `tick` time
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onesim-session-'));
   process.on('exit', () => fs.rmSync(dataDir, { recursive: true, force: true }));
   const simulated = new Map(); // module -> merged `simulate` state, replayed into every new worker (state survives reloads)
@@ -1284,7 +1310,7 @@ function mainThread() {
       Atomics.notify(flag, 0);
       return true;
     };
-    const w = (worker = new Worker(__filename, { argv: process.argv.slice(2), stdout: false, stderr: false, workerData: { generation: ++generation, dataDir, launch, syncPort: sync.port2 }, transferList: [sync.port2] }));
+    const w = (worker = new Worker(__filename, { argv: process.argv.slice(2), stdout: false, stderr: false, workerData: { generation: ++generation, dataDir, launch, clockMs, syncPort: sync.port2 }, transferList: [sync.port2] }));
     for (const [module, state] of simulated) w.postMessage({ type: 'simulate', module, state, replay: true });
     const sockets = new Map();
     const fetching = createFetchSupervisor((message) => {
@@ -1335,6 +1361,7 @@ function mainThread() {
     else if (m.type === 'reload') start();
     else if (m.type === 'simulate') { simulated.set(m.module, { ...simulated.get(m.module), ...m.state }); if (worker) worker.postMessage(m); }
     else if (m.type === 'response' && syncReply(m)) { /* answered a blocked worker */ }
+    else if (m.type === 'tick') { if (m.time > clockMs) clockMs = m.time; if (worker) worker.postMessage(m); }
     else if (worker) worker.postMessage(m);
   });
   rl.on('close', () => process.exit(0));

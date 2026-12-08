@@ -489,7 +489,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     rr_states_tabs() {
       rrshot tabs-home
       rrshot tabs-explore          --click 244,822
-      rrshot tabs-explore-expanded --click 244,822 --click 100,389
+      rrshot tabs-explore-expanded --click 244,822 --click 100,389 --wait 300 # the reference shows the settled 200 ms FadeIn; without --wait a shot shows its first frame (session clock, as SwiftUI)
       rrshot tabs-home-dark        --dark
       rrshot tabs-explore-dark     --dark --click 244,822
     }

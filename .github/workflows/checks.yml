@@ -154,7 +154,7 @@ jobs:
           npm ci --prefix frameworks/react-native/guest/skia # CanvasKit for react-native-skia (skia.test.mjs, #192)
           frameworks/react-native/guest/skia/canvaskit/fetch.sh # OneSim's CanvasKit build (pinned release asset)
           apps="expo-showcase"
-          [ "$LEVEL" = fast ] || apps="expo-showcase expo-router-stack expo-default expo-ui expo-apis expo-prism expo-media expo-modules expo-notifications expo-playback expo-web-share expo-communication expo-skia expo-svg expo-nativewind-v4 expo-nativewind-v5"
+          [ "$LEVEL" = fast ] || apps="expo-showcase expo-router-stack expo-default expo-ui expo-apis expo-prism expo-media expo-modules expo-notifications expo-playback expo-web-share expo-communication expo-skia expo-svg expo-nativewind-v4 expo-nativewind-v5 expo-gestures"
           for a in $apps; do npm ci --prefix "examples/$a"; done
       - name: Install Pillow for screenshot comparisons
         run: python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow

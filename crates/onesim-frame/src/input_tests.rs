@@ -202,11 +202,19 @@ fn every_input_waits_for_a_lagging_swiftui_clock_first_scroll_included() {
     // In step: no tick the next time.
     let step = fl.handle(pointer(PointerKind::Click, at), &mut f).unwrap();
     assert!(step.send.iter().all(|m| !matches!(m, HostMessage::Tick { .. })) && step.done.len() == 1);
-    // Only SwiftUI keeps a clock.
+    // React Native keeps the session clock too, and hears every tick: in step before its press.
     let (mut rn, mut f) = loop_with(Framework::ReactNative, &rn_list());
-    rn.handle(tick(40.0), &mut f).unwrap();
+    let step = rn.handle(tick(40.0), &mut f).unwrap();
+    assert_eq!(step.send, [HostMessage::Tick { time: 40.0 }]);
+    rn.handle(schedule(None), &mut f).unwrap();
     let step = rn.handle(pointer(PointerKind::Click, (5.0, 300.0)), &mut f).unwrap();
     assert!(step.send.iter().all(|m| !matches!(m, HostMessage::Tick { .. })) && step.done.len() == 1);
+    // Compose runs its frame clock in real time: no tick.
+    let (mut compose, mut f) = loop_with(Framework::Compose, SCROLLER);
+    compose.handle(tick(40.0), &mut f).unwrap();
+    let at = center(&compose, "scroll");
+    let step = compose.handle(pointer(PointerKind::Click, at), &mut f).unwrap();
+    assert!(step.send.iter().all(|m| !matches!(m, HostMessage::Tick { .. })));
 }
 
 #[test]

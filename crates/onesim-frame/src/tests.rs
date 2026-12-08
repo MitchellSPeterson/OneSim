@@ -576,17 +576,53 @@ fn sync_clock_brings_only_a_lagging_swiftui_guest_up_to_time() {
     fl.handle(schedule(None), &mut f).unwrap();
     assert!(fl.handle(Input::SyncClock, &mut f).unwrap().send.is_empty());
 
-    // Compose and React Native Guests keep no clock of their own: no tick, no barrier, a `schedule` is not theirs.
+    // A Compose Guest keeps no clock of its own: no tick, no barrier, a `schedule` is not its.
     let android = Environment::for_device(*device(DEFAULT_ANDROID_DEVICE).unwrap());
-    for mut fl in [FrameLoop::new(Framework::Compose, android), FrameLoop::new(Framework::ReactNative, env())] {
-        let step = fl.handle(schedule(Some(0.0)), &mut f).unwrap();
-        assert_eq!(step.unhandled.len(), 1);
-        assert_eq!(fl.view().clock.guest_due_ms, None);
-        for input in [tick(50.0), Input::SyncClock] {
-            let step = fl.handle(input, &mut f).unwrap();
-            assert!(step.send.is_empty() && step.awaiting.is_none());
-        }
+    let mut fl = FrameLoop::new(Framework::Compose, android);
+    let step = fl.handle(schedule(Some(0.0)), &mut f).unwrap();
+    assert_eq!(step.unhandled.len(), 1);
+    assert_eq!(fl.view().clock.guest_due_ms, None);
+    for input in [tick(50.0), Input::SyncClock] {
+        let step = fl.handle(input, &mut f).unwrap();
+        assert!(step.send.is_empty() && step.awaiting.is_none());
     }
+}
+
+#[test]
+fn a_react_native_guest_keeps_the_session_clock_and_hears_every_tick() {
+    let mut f = fonts();
+    let mut fl = FrameLoop::new(Framework::ReactNative, env());
+    fl.handle(tree(1, RN_TREE), &mut f).unwrap();
+    // A frame callback waits: the guest asks for a tick 16 ms out, which keeps a live viewer ticking.
+    let step = fl.handle(schedule(Some(16.0)), &mut f).unwrap();
+    assert!(step.unhandled.is_empty(), "the Frame Loop's, not the Driver's");
+    assert_eq!(fl.view().clock.guest_due_ms, Some(16.0));
+    assert!(fl.view().animating);
+    // Every tick reaches it, due or not (a JS timer may start an animation between frames: its clock must not lag).
+    let step = fl.handle(tick(10.0), &mut f).unwrap();
+    assert_eq!((ticks_sent(&step), step.awaiting), (vec![10.0], Some(Awaiting::TickSchedule)));
+    // Its frame's tree comes first, then the schedule answering the tick.
+    let step = fl.handle(tree(2, &RN_TREE.replace("\"height\":60", "\"height\":61")), &mut f).unwrap();
+    assert!(step.scene_changed);
+    assert_eq!(step.awaiting, Some(Awaiting::TickSchedule), "a tree does not answer a tick");
+    let step = fl.handle(schedule(Some(6.0)), &mut f).unwrap();
+    assert_eq!(step.awaiting, None);
+    assert_eq!(fl.view().clock.guest_due_ms, Some(16.0));
+    let step = fl.handle(tick(6.0), &mut f).unwrap();
+    assert_eq!(ticks_sent(&step), [16.0]);
+    fl.handle(schedule(None), &mut f).unwrap();
+    assert!(!fl.view().animating, "at rest: a live viewer stops ticking");
+    assert_eq!(ticks_sent(&fl.handle(tick(0.0), &mut f).unwrap()), [16.0], "a zero tick too");
+    fl.handle(schedule(None), &mut f).unwrap();
+    // In step after every tick: an input needs no catching up.
+    assert!(fl.handle(Input::SyncClock, &mut f).unwrap().send.is_empty());
+    // A guest that gave no answer is caught up before the next input.
+    fl.handle(tick(50.0), &mut f).unwrap();
+    fl.handle(Input::NoReply, &mut f).unwrap();
+    assert!(fl.handle(Input::SyncClock, &mut f).unwrap().send.is_empty(), "the tick went out: in step");
+    // A guest that restarted (a reload) keeps the session clock: it is not ticked back to zero.
+    fl.handle(Input::GuestRestarted, &mut f).unwrap();
+    assert_eq!(fl.view().clock.clock_ms, 66.0);
 }
 
 pub(crate) const SCROLLER: &str = r#"{"kind":"scroll","id":"scroll","child":{"kind":"rectangle","id":"rect","modifiers":[{"frame":{"height":3000}}]}}"#;
@@ -754,13 +790,17 @@ fn react_native_hears_where_a_tick_moved_its_scrollers() {
         fl.refresh(&mut f);
     }
     assert!(fl.view().animating, "the fling coasts");
+    // The guest's tick goes first (its frame at the new time); where its scrollers went follows its answer.
     let step = fl.handle(tick(16.0), &mut f).unwrap();
+    assert_eq!((ticks_sent(&step), step.awaiting), (vec![16.0], Some(Awaiting::TickSchedule)));
+    let step = fl.handle(schedule(None), &mut f).unwrap();
     let scrolls: Vec<_> = step.send.iter().filter_map(|m| if let HostMessage::Scroll { tag, phase, y, .. } = m { Some((*tag, *phase, *y)) } else { None }).collect();
     assert!(matches!(scrolls[..], [(2, onesim_protocol::ScrollPhase::Scroll, y)] if y > 0.0), "{scrolls:?}");
     assert!(step.awaiting.is_none(), "scroll events need no answer");
     let mut ended = false;
     for _ in 0..600 {
-        let step = fl.handle(tick(16.0), &mut f).unwrap();
+        let mut step = fl.handle(tick(16.0), &mut f).unwrap();
+        step.merge(fl.handle(schedule(None), &mut f).unwrap());
         ended |= step.send.iter().any(|m| matches!(m, HostMessage::Scroll { phase: onesim_protocol::ScrollPhase::MomentumEnd, .. }));
         if !fl.view().animating {
             break;

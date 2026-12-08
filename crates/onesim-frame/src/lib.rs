@@ -50,6 +50,12 @@ impl Framework {
             _ => None,
         }
     }
+
+    /// Whether the Guest keeps its animation clock on the session clock (`tick` / `schedule`): SwiftUI and React
+    /// Native. Compose runs its frame clock in real time.
+    pub fn keeps_clock(self) -> bool {
+        self != Self::Compose
+    }
 }
 
 /// What the Scene is laid out for.
@@ -114,8 +120,8 @@ pub enum Input {
     /// `dt_ms` milliseconds passed: the clock, a due Guest tick, animations, scroll momentum and a held finger move on,
     /// in that order. A negative or non-finite `dt_ms` is refused.
     Tick { dt_ms: f64 },
-    /// An input is about to reach the Guest: bring a SwiftUI Guest's clock up to the session clock first (a `tick`,
-    /// answered by its `schedule`), so what the input starts runs on the right time. Nothing for the other frameworks.
+    /// An input is about to reach the Guest: bring a SwiftUI or React Native Guest's clock up to the session clock first
+    /// (a `tick`, answered by its `schedule`), so what the input starts runs on the right time. Nothing for Compose.
     SyncClock,
     /// A pointer event in points (taps, scrolls, whole drags and gestures, hover, cancel). A double click off a gesture
     /// view is two clicks.
@@ -246,9 +252,9 @@ impl std::error::Error for Refused {}
 pub struct Clock {
     /// Monotonic animation clock (starts at 0).
     pub clock_ms: f64,
-    /// Last `clock_ms` delivered to a SwiftUI guest as a `tick`.
+    /// Last `clock_ms` delivered to a SwiftUI or React Native guest as a `tick`.
     pub guest_clock_ms: f64,
-    /// When a SwiftUI guest next needs a `tick`.
+    /// When a SwiftUI or React Native guest next needs a `tick`.
     pub guest_due_ms: Option<f64>,
 }
 
@@ -443,7 +449,7 @@ impl FrameLoop {
                     self.answered(fonts, step);
                 }
             }
-            GuestMessage::Schedule { after_ms } if self.framework == Framework::SwiftUi => {
+            GuestMessage::Schedule { after_ms } if self.framework.keeps_clock() => {
                 self.schedule(after_ms);
                 if self.awaiting == Some(Awaiting::TickSchedule) {
                     self.answered(fonts, step);
