@@ -32,9 +32,13 @@ tap Timing; shot timing 2
 tap Clock; shot clock 3 # the clock-driven values stop at 1.2 s
 # Gesture: tap the canvas at (264, 96) dp (768, 930 px): the circle moves there and turns pink
 tap Gesture; sleep 1
-"$AGENT_DEVICE" press 768 930 >/dev/null
+"$AGENT_DEVICE" press 768 1040 >/dev/null
 shot gesture 2
 tap Textures; shot textures 3 # the play-once GIF ends on its last frame
+tap Atlas; shot atlas 3 # the RSXform buffer animates for 600 ms
+tap Vertices; shot vertices 3 # the textured triangle waits for useImage
+tap Skottie; shot skottie 3 # the clock-driven animation stops on its last frame (2 s)
+tap ViewShot; shot viewshot 3 # makeImageFromView runs 1 s after mount
 tap Shapes
 "$AGENT_DEVICE" settings appearance dark >/dev/null
 shot canvas-dark 2

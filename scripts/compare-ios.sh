@@ -553,8 +553,12 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       # Reanimated-driven values, settled (OneSim's frames on the way: skia.test.mjs / run-skia.mjs)
       rrshot timing      --click Timing --wait 1000
       rrshot clock       --click Clock --wait 1500
-      rrshot gesture     --click Gesture --click 288,344 --wait 500 # tap: the circle moves there and turns pink
+      rrshot gesture     --click Gesture --click 288,386 --wait 500 # tap: the circle moves there and turns pink
       rrshot textures    --click Textures --wait 1000 # the play-once GIF ends on its last frame
+      rrshot atlas       --click Atlas --wait 1000 # useImage, and the RSXform buffer's 600 ms timing
+      rrshot vertices    --click Vertices --wait 500 # useImage decodes the texture first
+      rrshot skottie     --click Skottie --wait 2500 # the clock-driven Skottie frame stops at frame 59 (about 2 s)
+      rrshot viewshot    --click ViewShot --wait 1500 # makeImageFromView runs 1 s after mount
     }
     [ ! -d "$fx/rn-skia-ios" ] || rr_group examples/expo-skia skia rr_states_skia rn-skia-ios # iOS 27.2 only so far
     # examples/expo-svg: tests/fixtures/ios27/rn-svg-ios (see its README). XML waits for SvgUri's fetch.

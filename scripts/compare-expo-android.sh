@@ -71,8 +71,12 @@ shot svg         --click SVG
 shot snapshot    --click Snapshot --wait 1500 # makeImageSnapshot runs 1 s after mount
 shot timing      --click Timing --wait 1000
 shot clock       --click Clock --wait 1500
-shot gesture     --click Gesture --click 292.57,354.29 --wait 500 # tap: the circle moves there and turns pink
+shot gesture     --click Gesture --click 292.57,396.19 --wait 500 # tap: the circle moves there and turns pink
 shot textures    --click Textures --wait 1000 # the play-once GIF ends on its last frame
+shot atlas       --click Atlas --wait 1000 # useImage, and the RSXform buffer's 600 ms timing
+shot vertices    --click Vertices --wait 500 # useImage decodes the texture first
+shot skottie     --click Skottie --wait 2500 # the clock-driven Skottie frame stops at frame 59 (about 2 s)
+shot viewshot    --click ViewShot --wait 1500 # makeImageFromView runs 1 s after mount
 shot canvas-dark --dark
 python3 scripts/compare_ios.py "$fixtures" "$out/onesim" "$out"
 scripts/compare-expo-ui.sh android

@@ -784,8 +784,12 @@ the package ships (m154), with bindings for what stock CanvasKit lacks (every im
 - `install()` cannot wait for the host, so these requests block the guest's JS thread: the Node guest's worker sends
   the request with a `SharedArrayBuffer` flag and waits on it (`Atomics.wait`, 60 s) until the main thread has the
   response. The request on the wire is an ordinary guest request.
-- Not supported (an error naming the method): `Skia.Video`, `getNativeDevice` (WebGPU) and
-  `Image.MakeImageFromViewTag` (`makeImageFromView`). Without the pinned package installed, `install()` reports
+- `makeImageFromView` (`Image.MakeImageFromViewTag`) is the guest request `view.snapshot` `{tag}` → `{png, width,
+  height}` (base64 PNG, in pixels): the host draws view `tag` and its descendants from the presented scene at the device
+  scale, cropped to the view's bounds (to the screen where it sticks out), without its ancestors or the views over it, as
+  the native view snapshot does. Skia canvases inside it are drawn from their bitmaps. It needs the scene, so the native
+  host answers it on the API thread at its next drain (a tick, wait, input or screenshot); an unknown tag, or a view entirely off screen, is an error, which rejects the promise.
+- Not supported (an error naming the method): `Skia.Video` and `getNativeDevice` (WebGPU). Without the pinned package installed, `install()` reports
   `RNSkiaModule` unsupported with the `npm ci` command to run; without the OneSim CanvasKit (or with a stock one), it
   names `fetch.sh`.
 

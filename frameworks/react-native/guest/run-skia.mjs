@@ -2,10 +2,13 @@
 // each <Canvas> for the frame the host lays it out at, and sends the PNG in `__simcoreSkia` (protocol section H).
 // Needs: npm ci --prefix examples/expo-skia, npm ci --prefix frameworks/react-native/guest/skia, cargo build -p onesim-cli.
 //   node frameworks/react-native/guest/run-skia.mjs [port]
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { root, run, sleep, startHost, startMetro, walk } from './lib.mjs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { onesimBin, root, run, sleep, startHost, startMetro, walk } from './lib.mjs';
 
 // The drawn PNGs are read back with OneSim's CanvasKit.
 const ckDir = `${root}frameworks/react-native/guest/skia/canvaskit/out`;
@@ -88,7 +91,8 @@ run(async () => {
     return Array.from(px.slice(0, 3));
   };
   const rgb = (x, y) => rgbOf(drawn(canvases(h.tree)[0]), x, y);
-  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 3);
+  // `want` null: anything but the white background.
+  const near = (a, b) => (b ? a.every((v, i) => Math.abs(v - b[i]) <= 3) : !a.every((v) => v >= 252));
   const expect = (screen, x, y, want) => { const got = rgb(x, y); if (!near(got, want)) throw new Error(`${screen} (${x}, ${y}): ${got} instead of ${want} (${drawn(canvases(h.tree)[0])})`); };
   // Waits until the canvas has not changed for 600 ms (the animations are over).
   const settled = async (what) => {
@@ -98,7 +102,7 @@ run(async () => {
     }
     throw new Error(`${what} did not settle`);
   };
-  const BLUE = [0, 122, 255], PINK = [255, 45, 85], ORANGE = [255, 149, 0], INDIGO = [88, 86, 214], GREY6 = [242, 242, 247];
+  const BLUE = [0, 122, 255], PINK = [255, 45, 85], ORANGE = [255, 149, 0], INDIGO = [88, 86, 214], GREY6 = [242, 242, 247], RED = [255, 59, 48];
   const checks = {
     Timing: [[260, 50, BLUE]], // withTiming 0 -> 1: the circle moved, turned blue
     // useClock past 1200 ms: the tilted square, the circle at the end of its vector interpolation; usePointBuffer's
@@ -107,6 +111,12 @@ run(async () => {
     Gesture: [[197, 177, BLUE]],
     // The play-once GIF ends on its last (blue) frame; the paused one stays on the frame its first callback decoded.
     Textures: [[96, 76, BLUE], [210, 76, ORANGE], [255, 200, ORANGE], [280, 290, INDIGO]],
+    // The sprite sheet's red tile at 0.8 scale, and the RSXform buffer's first tile once its timing ended (angle 0).
+    Atlas: [[48, 52, RED], [43, 253, RED]],
+    // Per-vertex colours (triangles, strip, indexed fan), a textured triangle and a coons patch: painted, not white.
+    Vertices: [[60, 60, null], [260, 45, null], [90, 270, null], [230, 250, null], [262, 135, null]],
+    // Skottie frame 0 (the square at its start) and the clock-driven copy on frame 59 (the square at its end).
+    Skottie: [[36, 36, INDIGO], [241, 294, INDIGO]],
   };
   const gestures = async () => {
     // Gesture: a pan moves the circle by exactly the drag (the line follows); a tap moves it to the tap point, pink.
@@ -142,7 +152,7 @@ run(async () => {
     pngs.add(content(canvases(h.tree)[0]));
     if (screen === 'Gesture') await gestures();
   }
-  if (pngs.size !== 16) throw new Error(`expected 16 distinct drawings, got ${pngs.size}`);
+  if (pngs.size !== 19) throw new Error(`expected 19 distinct drawings, got ${pngs.size}`);
   if (h.errors.length) throw new Error(`errors: ${h.errors.join('\n')}`);
   h.kill();
 
@@ -185,5 +195,20 @@ run(async () => {
   const c0 = await frameAt('Clock', []), cEnd = await frameAt('Clock', [1300]);
   if (!c300.bytes.equals(c300b.bytes)) throw new Error('Clock at 300 ms differs between --wait 300 and --wait 150 --wait 150');
   if (c300.bytes.equals(c0.bytes) || c300.bytes.equals(cEnd.bytes)) throw new Error('Clock at 300 ms is not mid-animation');
+
+  // makeImageFromView needs the host's scene (`view.snapshot`), so it runs through the Rust host: the copy of the view in
+  // the second canvas shows the view's indigo card, its Text and both circles, the Canvas one included.
+  const shotFile = join(tmpdir(), `onesim-viewshot-${process.pid}.png`);
+  const r = spawnSync(onesimBin(), ['expo', '--url', `http://localhost:${port}`, '--device', 'iphone-18-pro', '--click', 'ViewShot', '--wait', '1500', '--screenshot', shotFile], { encoding: 'utf8', timeout: 180000, env: { ...process.env, SIMCORE_FALLBACK: '1' } });
+  if (r.status !== 0) throw new Error(`onesim expo --click ViewShot: ${r.stderr.slice(-2000)}`);
+  // Screen points: the view sits at (24, 290 + 42 · header rows); its copy is drawn 1:1 at (32, 430) in the canvas below.
+  const screen = (x, y) => { const img = CK.MakeImageFromEncoded(readFileSync(shotFile)); const px = img.readPixels(x * 3, y * 3, { width: 1, height: 1, colorType: CK.ColorType.RGBA_8888, alphaType: CK.AlphaType.Unpremul, colorSpace: CK.ColorSpace.SRGB }); img.delete(); return Array.from(px.slice(0, 3)); };
+  const view = { x: 24, y: 290 }, copy = { x: 32, y: 430 };
+  for (const [dx, dy, want, what] of [[150, 100, INDIGO, 'card'], [32, 64, ORANGE, 'View circle'], [80, 64, [52, 199, 89], 'Canvas circle']]) {
+    for (const [o, where] of [[view, 'view'], [copy, 'snapshot']]) {
+      const got = screen(o.x + dx, o.y + dy);
+      if (!near(got, want)) throw new Error(`ViewShot ${where} ${what} at (${o.x + dx}, ${o.y + dy}): ${got} instead of ${want} (${shotFile})`);
+    }
+  }
   console.log('PASS react-native-skia');
 }, 300000);
