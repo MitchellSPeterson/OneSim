@@ -27,7 +27,6 @@ const STATIC_FLAGS = { // package defaults (staticFlags.json); cross-runtime sta
   USE_COMMIT_HOOK_ONLY_FOR_REACT_COMMITS: true, ENABLE_SHARED_ELEMENT_TRANSITIONS: false, USE_LEGACY_LAYOUT_ANIMATIONS_PROXY: false,
   FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS: true, USE_ANIMATION_BACKEND: false,
 };
-const FRAME_MS = 1000 / 60;
 
 // A Serializable. `__serializableRef` is the marker the JS side looks for.
 // t: s scalar | o object | a array | h host object | f remote function | w worklet | m map | st set | e error | rx regexp
@@ -37,7 +36,7 @@ class Ref {
   get __serializableRef() { return true; }
 }
 
-module.exports = function createWorklets(rt, { node, log, sendError, unsupported }) {
+module.exports = function createWorklets(rt, { node, log, sendError, unsupported, clock }) {
   const rn = { id: RN, name: 'ReactNative', get g() { return globalThis; } };
   const ctx = vm.createContext({});
   const ui = { id: UI, name: 'UI', ctx, g: vm.runInContext('globalThis', ctx) };
@@ -113,12 +112,32 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
   function reportUI(e) { sendError(`UI runtime: ${e && e.stack ? e.stack : e}`); }
   function runJob(fn) { try { fn(); } catch (e) { reportUI(e); } }
   function drainUI() {
-    if (draining) return;
+    if (draining || !uiQueue.length) return;
     draining = true;
     try { while (uiQueue.length) runJob(uiQueue.shift()); } finally { draining = false; }
+    // UI work outside a frame (an event, or the JS thread moved a shared value) may have dirtied mappers, which
+    // Reanimated runs at the end of a display-link frame: one is due now (a zero-time frame, clock.js).
+    if (!clock.inFrame) wantLink(true);
   }
-  const pushUI = (job) => { uiQueue.push(job); node.setImmediate(rt.guard(drainUI)); };
-  const onRN = (fn) => node.setImmediate(rt.guard(fn)); // scheduleOnRN: a later turn of the JS thread
+  // The UI runtime's display link. react-native-worklets re-requests it after every frame (a CADisplayLink that never
+  // stops, its frame callbacks queued in JS); on the session clock it runs only when that queue has work (a UI-realm
+  // requestAnimationFrame) or mappers may be dirty, so an app at rest lets the host stop ticking.
+  let link = null, linkFrame = null, linkWanted = false;
+  function runLink(ts) {
+    linkFrame = null; linkWanted = false;
+    const f = link;
+    link = null;
+    if (f) runJob(() => { drainUI(); f(ts); });
+  }
+  // `now`: from outside a frame, run at once at the current time (replacing a request waiting for the next tick).
+  function wantLink(now) {
+    linkWanted = true;
+    if (!link) return; // running: it asks again when it is done
+    if (linkFrame !== null) { if (!now || clock.inFrame) return; clock.cancelFrame(linkFrame); }
+    linkFrame = clock.requestFrame(runLink);
+  }
+  const pushUI = (job) => { rt.activity++; uiQueue.push(job); node.setImmediate(rt.guard(drainUI)); };
+  const onRN = (fn) => { rt.activity++; node.setImmediate(rt.guard(fn)); }; // scheduleOnRN: a later turn of the JS thread
   const realmOf = (id) => { const r = realms[typeof id === 'object' ? id && id.__runtimeId : id]; if (!r) throw new Error(`[Worklets] unknown runtime ${id}`); return r; };
   const flagOf = (n) => STATIC_FLAGS[n] === true;
 
@@ -184,7 +203,7 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
     g.global = g; g._WORKLET = true; g.__RUNTIME_KIND = UI; g.__RUNTIME_NAME = ui.name; g.__DEV__ = true;
     g.__customSerializationRegistry = [];
     g.__workletsModuleProxy = proxyFor(ui);
-    g.performance = { now: () => node.performance.now() };
+    g.performance = { now: () => clock.now() }; // the session clock (clock.js)
     g.HermesInternal = { enqueueJob: (job) => g.Promise.resolve().then(job) };
     g.__drainMicrotasks = () => {}; // microtasks drain on their own between turns
     g.evalWithSourceUrl = (code, url) => vm.runInContext(code, ctx, { filename: url });
@@ -198,11 +217,16 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
       _createSerializableArray: (a) => new Ref('a', Array.from(a, (e) => from(e))), _createSerializableObject: (o, retain) => obj(o, retain), _createSerializableWorklet: (w) => worklet(w),
       _createSerializableSynchronizable: (s) => s, _scheduleOnRuntime: (r, w) => proxyFor(ui).scheduleOnRuntime(r, w) };
     Object.assign(g, make);
-    // The display link: every frame callback runs on the UI realm, on the JS thread's timer.
-    g.__nativeRequestAnimationFrame = (cb) => {
-      node.setTimeout(rt.guard(() => runJob(() => { drainUI(); cb(node.performance.now()); })), FRAME_MS);
-    };
-    g._getAnimationTimestamp = () => node.performance.now();
+    // The display link: every frame callback runs on the UI realm at the host's next tick, stamped with its time.
+    g.__nativeRequestAnimationFrame = (cb) => { link = cb; if (linkWanted) wantLink(false); };
+    // Its queue: worklets installs requestAnimationFrame later; every call wants the next frame.
+    let raf;
+    Object.defineProperty(g, 'requestAnimationFrame', {
+      configurable: true, enumerable: true,
+      get: () => raf && ((cb) => { const h = raf(cb); wantLink(false); return h; }),
+      set: (f) => { raf = f; },
+    });
+    g._getAnimationTimestamp = () => clock.now();
   }
 
   // ---- TurboModules ----
@@ -227,7 +251,8 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
   // AnimatedPropsRegistry bookkeeping for getSettledUpdates: last _updateProps time per view, and the views whose settled
   // props were already handed back to React (synced) or changed again after that (invalidated).
   const updatedAt = new Map(), synced = new Set(), invalidated = new Set();
-  const css = require('./reanimated-css.js')({ rt, node, unsupported, animatedProps: (tag) => overlay.get(tag) });
+  const css = require('./reanimated-css.js')({ rt, node, unsupported, animatedProps: (tag) => overlay.get(tag),
+    now: clock.now, setTimer: (fn, ms) => clock.setTimer(rt.guard(fn), ms), clearTimer: clock.clearTimer });
   const nodeOf = (w) => (typeof w === 'number' ? rt.nodes.get(w) : w && rt.nodes.get(w.reactTag));
   const merge = (map, tag, props) => {
     const cur = Object.assign({}, map.get(tag));
@@ -341,7 +366,7 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
     onEvent(tag, type, payload) {
       for (const h of handlers.values()) {
         if (h.tag !== tag || h.name !== type) continue;
-        pushUI(() => des(h.ref, ui)(node.performance.now(), Object.assign(des(from(payload), ui), { eventName: type }))); // Reanimated's handleEvent(eventTimestamp, event)
+        pushUI(() => des(h.ref, ui)(clock.now(), Object.assign(des(from(payload), ui), { eventName: type }))); // Reanimated's handleEvent(eventTimestamp, event)
       }
     },
   };

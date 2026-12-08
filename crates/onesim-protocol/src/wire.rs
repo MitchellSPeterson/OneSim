@@ -40,8 +40,8 @@ pub enum GuestMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         anchor: Option<[f64; 2]>,
     },
-    /// SwiftUI animation/timeline wake-up request (section P): ask host for a `tick` after `afterMs` ms,
-    /// or cancel pending guest ticks when `None`.
+    /// Session clock wake-up request of a SwiftUI or React Native guest (section P): ask the host for a `tick` after
+    /// `afterMs` ms, or cancel pending guest ticks when `None`. Also the answer to every `tick`.
     Schedule {
         #[serde(default, rename = "afterMs", skip_serializing_if = "Option::is_none")]
         after_ms: Option<f64>,
@@ -526,8 +526,9 @@ pub enum HostMessage {
     /// SwiftUI `.scrollPosition` writeback: the id of the topmost visible anchored view, or null.
     #[serde(rename = "scroll_position")]
     ScrollPosition { scroll: String, target: Option<String> },
-    /// SwiftUI guest clock tick (section P): session animation time in ms for `TimelineView`,
-    /// `PhaseAnimator`, `KeyframeAnimator`, and animation completion callbacks.
+    /// Session clock tick (section P): session animation time in ms. SwiftUI: `TimelineView`, `PhaseAnimator`,
+    /// `KeyframeAnimator` and animation completion callbacks. React Native: one display frame at that time (frame
+    /// callbacks, Reanimated, CSS animations and transitions, Animated).
     Tick { time: f64 },
     /// React Native: host focus moved to / away from the text input `tag`.
     Focus { tag: u64 },

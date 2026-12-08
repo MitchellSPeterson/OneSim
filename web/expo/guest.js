@@ -8,7 +8,7 @@
 // to the page (Metro sends no CORS headers: serve it through a same-origin proxy, or use a prebuilt bundle).
 export function startGuest({ workerUrl, env = {}, onMessage, onFile }) {
   const files = new Map(), simulated = new Map(), dataDir = '/session';
-  let worker = null, stop = () => {}, generation = -1, base = 0, last = 0;
+  let worker = null, stop = () => {}, generation = -1, base = 0, last = 0, clockMs = 0; // clockMs: last `tick` time, a reloaded guest's start
 
   async function pageFetch(w, m, fetching) {
     const ac = new AbortController(), post = (x, t) => w.postMessage({ id: m.id, ...x }, t || []);
@@ -44,7 +44,7 @@ export function startGuest({ workerUrl, env = {}, onMessage, onFile }) {
     const w = (worker = new Worker(workerUrl));
     const sockets = new Map(), fetching = new Map();
     stop = () => { w.terminate(); sockets.forEach((ws) => ws.close()); fetching.forEach((ac) => ac.abort()); };
-    w.postMessage({ type: '__init', env, pageOrigin: location.origin, workerData: { generation: ++generation, dataDir, launch }, files });
+    w.postMessage({ type: '__init', env, pageOrigin: location.origin, workerData: { generation: ++generation, dataDir, launch, clockMs }, files });
     for (const [module, state] of simulated) w.postMessage({ type: 'simulate', module, state, replay: true });
     w.onmessage = ({ data: m }) => {
       if (m.type === '__treeJson') {
@@ -71,6 +71,7 @@ export function startGuest({ workerUrl, env = {}, onMessage, onFile }) {
       if (m.type === 'shutdown') return this.terminate();
       if (m.type === 'reload') return start();
       if (m.type === 'simulate') simulated.set(m.module, { ...simulated.get(m.module), ...m.state });
+      if (m.type === 'tick' && m.time > clockMs) clockMs = m.time;
       worker?.postMessage(m);
     },
     reload: () => start(),

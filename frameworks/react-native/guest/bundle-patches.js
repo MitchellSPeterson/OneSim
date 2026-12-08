@@ -37,4 +37,26 @@ function patchAnimated(src) {
   return { src: out, flushQueue, warning, hasAnimated: src.includes(MSG) };
 }
 
-module.exports = { patchAnimated };
+// React Native Animated (JS driver) reads its animation time from AnimationTimingUtils' default provider,
+// `() => Date.now()`: point it at the session clock (host.js `__simcoreAnimationTime`, clock.js) so `--wait` moves
+// Animated.timing / spring / decay as it moves Reanimated. The module is the Metro module (`__d(...)`, up to the next
+// one) that defines both exports; its one `Date.now()` is the provider. Shapes seen in RN 0.88:
+//   dev  exports.setAnimationTimeProvider = setAnimationTimeProvider;\n  var defaultAnimationTimeProvider = () => Date.now();
+//   min  e.setAnimationTimeProvider=function(o){t=o??n};var n=()=>Date.now(),t=n},356,[]);
+const TIME_NOW = '(globalThis.__simcoreAnimationTime||Date.now)()';
+function patchAnimationTime(src) {
+  let count = 0, out = '', from = 0;
+  for (let i = src.indexOf('setAnimationTimeProvider'); i >= 0; i = src.indexOf('setAnimationTimeProvider', i + 1)) {
+    const start = src.lastIndexOf('__d(', i), next = src.indexOf('__d(', i), end = next < 0 ? src.length : next;
+    if (start < from) continue; // a module already patched (or before the last one)
+    const mod = src.slice(start, end);
+    if (!/getCurrentAnimationTime\s*=/.test(mod) || mod.split('Date.now()').length !== 2) continue;
+    out += src.slice(from, start) + mod.replace('Date.now()', TIME_NOW);
+    from = end;
+    count++;
+    i = end - 1;
+  }
+  return { src: from ? out + src.slice(from) : src, count };
+}
+
+module.exports = { patchAnimated, patchAnimationTime };
