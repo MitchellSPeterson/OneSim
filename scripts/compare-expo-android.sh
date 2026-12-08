@@ -52,7 +52,7 @@ shot visuals --click Visuals
 python3 scripts/compare_ios.py "$fixtures" "$out/onesim" "$out"
 
 # react-native-skia (examples/expo-skia, issue #192): tests/fixtures/expo-skia-android. Needs
-# npm ci --prefix frameworks/react-native/guest/skia.
+# npm ci --prefix frameworks/react-native/guest/skia and frameworks/react-native/guest/skia/canvaskit/fetch.sh.
 fixtures=tests/fixtures/expo-skia-android
 out=target/compare/expo-skia-android
 mkdir -p "$out/onesim"
@@ -61,6 +61,14 @@ shot shapes
 shot paths       --click Paths
 shot paint       --click Paint
 shot text        --click Text --wait 500 # useFont loads its file first
+shot images      --click Images --wait 500
+shot gradients   --click Gradients
+shot shaders     --click Shaders
+shot filters     --click Filters --wait 500
+shot effects     --click Effects
+shot paragraph   --click Paragraph --wait 500
+shot svg         --click SVG
+shot snapshot    --click Snapshot --wait 1500 # makeImageSnapshot runs 1 s after mount
 shot canvas-dark --dark
 python3 scripts/compare_ios.py "$fixtures" "$out/onesim" "$out"
 scripts/compare-expo-ui.sh android

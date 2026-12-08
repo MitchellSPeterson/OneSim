@@ -7,6 +7,8 @@ Start Metro for `examples/expo-skia` with `npm ci` and `CI=1 npx expo start --po
 `adb reverse tcp:8081 tcp:8081`, open the emulator with the T3 device tools and pass its `agent-device` command as
 `AGENT_DEVICE` to `capture.sh`. `scripts/compare-expo-android.sh` renders the same states at the 2% threshold.
 
-The states are the iOS ones (`tests/fixtures/ios27/rn-skia-ios/README.md`). On Android the Text screen matches
-`sans-serif` and `sans-serif-light`: Android's Skia font manager has no `System` family, so `matchFont()` with its
+The states are the iOS ones (`tests/fixtures/ios27/rn-skia-ios/README.md`). On Android the Text, Filters and Effects
+screens match `sans-serif` and `sans-serif-light`: Android's Skia font manager has no `System` family, so `matchFont()` with its
 default family draws nothing there (OneSim does the same, see protocol section H).
+
+`capture.sh` captures all 13 states in one pass.

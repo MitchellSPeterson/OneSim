@@ -23,12 +23,10 @@ trap '"$AGENT_DEVICE" settings appearance light >/dev/null' EXIT
 "$AGENT_DEVICE" open host.exp.exponent "$url" --relaunch >/dev/null
 tap Shapes
 shot shapes
-tap Paths
-shot paths
-tap Paint
-shot paint
-tap Text
-shot text 3 # useFont loads its file first
+for screen in Paths Paint Text Images Gradients Shaders Filters Effects Paragraph SVG Snapshot; do
+  tap "$screen"
+  case $screen in Text | Images | Filters | Paragraph) shot "$(echo "$screen" | tr A-Z a-z)" 3 ;; *) shot "$(echo "$screen" | tr A-Z a-z)" ;; esac
+done
 tap Shapes
 "$AGENT_DEVICE" settings appearance dark >/dev/null
 shot canvas-dark 2

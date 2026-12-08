@@ -534,12 +534,21 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot print-file --click Print --click "To file" --wait 500
     }
     rr_group examples/expo-communication communication rr_states_communication rn-communication-ios
-    # examples/expo-skia: tests/fixtures/ios27/rn-skia-ios (see its README). Needs npm ci --prefix frameworks/react-native/guest/skia.
+    # examples/expo-skia: tests/fixtures/ios27/rn-skia-ios (see its README). Needs npm ci --prefix frameworks/react-native/guest/skia
+    # and frameworks/react-native/guest/skia/canvaskit/fetch.sh.
     rr_states_skia() {
       rrshot shapes
       rrshot paths       --click Paths
       rrshot paint       --click Paint
       rrshot text        --click Text --wait 500 # useFont loads its file first
+      rrshot images      --click Images --wait 500 # useImage decodes the asset first
+      rrshot gradients   --click Gradients
+      rrshot shaders     --click Shaders
+      rrshot filters     --click Filters --wait 500
+      rrshot effects     --click Effects
+      rrshot paragraph   --click Paragraph --wait 500 # useFonts loads its file first
+      rrshot svg         --click SVG
+      rrshot snapshot    --click Snapshot --wait 1500 # makeImageSnapshot runs 1 s after mount (after the host laid the canvas out)
       rrshot canvas-dark --dark
     }
     [ ! -d "$fx/rn-skia-ios" ] || rr_group examples/expo-skia skia rr_states_skia rn-skia-ios # iOS 27.2 only so far

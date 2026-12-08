@@ -112,6 +112,8 @@ check_compose() {
 check_expo() {
   need_pillow
   [ -d frameworks/react-native/guest/skia/node_modules ] || { echo "error: run npm ci --prefix frameworks/react-native/guest/skia first" >&2; exit 1; }
+  step frameworks/react-native/guest/skia/canvaskit/fetch.sh # OneSim's CanvasKit build (#192)
+  step node frameworks/react-native/guest/skia/canvaskit/smoke.mjs
   step node --test frameworks/react-native/guest/*.test.mjs
   step node frameworks/react-native/guest/run-media.mjs
   if fast; then
