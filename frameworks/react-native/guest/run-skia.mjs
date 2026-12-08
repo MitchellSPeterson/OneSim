@@ -79,14 +79,15 @@ run(async () => {
   if (pngs.size !== 12) throw new Error(`expected 12 distinct drawings, got ${pngs.size}`);
 
   // Reanimated-driven screens (Skia objects in worklets and shared values, mapper redraws, frame callbacks, animated
-  // images, textures): each settles on its device end state. The guest's animation clock is the wall clock, so only
-  // the settled state is checked here.
-  const rgb = (x, y) => {
-    const img = CK.MakeImageFromEncoded(readFileSync(drawn(canvases(h.tree)[0])));
+  // images, textures): each settles on its device end state (this host runs a live clock; the manual-clock frames are
+  // checked below).
+  const rgbOf = (file, x, y) => {
+    const img = CK.MakeImageFromEncoded(readFileSync(file));
     const px = img.readPixels(Math.round(x * scale), Math.round(y * scale), { width: 1, height: 1, colorType: CK.ColorType.RGBA_8888, alphaType: CK.AlphaType.Unpremul, colorSpace: CK.ColorSpace.SRGB });
     img.delete();
     return Array.from(px.slice(0, 3));
   };
+  const rgb = (x, y) => rgbOf(drawn(canvases(h.tree)[0]), x, y);
   const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 3);
   const expect = (screen, x, y, want) => { const got = rgb(x, y); if (!near(got, want)) throw new Error(`${screen} (${x}, ${y}): ${got} instead of ${want} (${drawn(canvases(h.tree)[0])})`); };
   // Waits until the canvas has not changed for 600 ms (the animations are over).
@@ -139,5 +140,46 @@ run(async () => {
   }
   if (pngs.size !== 16) throw new Error(`expected 16 distinct drawings, got ${pngs.size}`);
   if (h.errors.length) throw new Error(`errors: ${h.errors.join('\n')}`);
+  h.kill();
+
+  // Mid-animation frames on the session clock (issue #201): with a manual clock a screen draws exactly what `--wait`
+  // asks for, the same every time, and two waits of 150 draw what one of 300 does.
+  const frameAt = async (screen, waits) => {
+    const m = startHost({ SIMCORE_METRO_URL: `http://localhost:${port}`, SIMCORE_SCALE: String(scale), SIMCORE_FALLBACK: '1' }, null, { clock: 'manual' });
+    const canvas = () => m.tree && canvases(m.tree)[0];
+    const lay = () => m.send({ type: 'layout', frames: { [canvas().id]: [24, 128, 354, 354] } });
+    await m.until(() => canvas(), 'a canvas', 120000);
+    lay();
+    await m.until(() => drawn(canvas()), 'the first canvas drawn');
+    const first = canvas().id;
+    m.tap(screen);
+    await m.until(() => canvas() && canvas().id !== first, `${screen} mounted`);
+    lay();
+    await m.until(() => drawn(canvas()), `${screen} drawn`);
+    await m.advance(0);
+    for (const w of waits) await m.advance(w);
+    await sleep(300); // the last tick's redraw
+    if (m.errors.length) throw new Error(`errors: ${m.errors.join('\n')}`);
+    const file = drawn(canvas());
+    m.kill();
+    return { file, bytes: readFileSync(file) };
+  };
+  // withTiming(1, 600 ms, Easing.out(cubic)) at 300 ms: p = 1 - 0.5^3 = 0.875, the circle at cx 232.5 with r 33.75.
+  const t0 = await frameAt('Timing', []), t300 = await frameAt('Timing', [300]);
+  const t300b = await frameAt('Timing', [300]), t150 = await frameAt('Timing', [150, 150]), tEnd = await frameAt('Timing', [700]);
+  if (!t300.bytes.equals(t300b.bytes)) throw new Error('Timing at 300 ms drew two different frames');
+  if (!t300.bytes.equals(t150.bytes)) throw new Error('Timing: two waits of 150 differ from one of 300');
+  if (t300.bytes.equals(t0.bytes) || t300.bytes.equals(tEnd.bytes)) throw new Error('Timing at 300 ms is not mid-animation');
+  const WHITE = [255, 255, 255];
+  for (const [f, at, want] of [[t0, 0, WHITE], [t300, 300, null], [tEnd, 700, WHITE]]) {
+    const got = rgbOf(f.file, 205, 50); // inside the circle only at 300 ms
+    if (want ? !near(got, want) : near(got, WHITE)) throw new Error(`Timing at ${at} ms (205, 50): ${got} (${f.file})`);
+  }
+  if (!near(rgbOf(tEnd.file, 260, 50), BLUE)) throw new Error(`Timing settled: ${rgbOf(tEnd.file, 260, 50)}`);
+  // useClock: the frame at 300 ms (t = 0.25) is the same every time, and differs from the start and the end (1200 ms).
+  const c300 = await frameAt('Clock', [300]), c300b = await frameAt('Clock', [150, 150]);
+  const c0 = await frameAt('Clock', []), cEnd = await frameAt('Clock', [1300]);
+  if (!c300.bytes.equals(c300b.bytes)) throw new Error('Clock at 300 ms differs between --wait 300 and --wait 150 --wait 150');
+  if (c300.bytes.equals(c0.bytes) || c300.bytes.equals(cEnd.bytes)) throw new Error('Clock at 300 ms is not mid-animation');
   console.log('PASS react-native-skia');
 }, 300000);
