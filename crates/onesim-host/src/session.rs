@@ -109,12 +109,15 @@ struct Inner {
     schedule_gen: u64,
     /// Bumped on every `swift_input_answer` and `touch_answer`: a wait for either ends on it.
     answer_gen: u64,
+    /// `view.snapshot` guest requests (`id`, `params`) waiting for the API thread, which has the presented scene.
+    view_snapshots: Vec<(u64, Value)>,
 }
 
 impl Default for Inner {
     fn default() -> Self {
         Self {
             inbox: Inbox::default(),
+            view_snapshots: Vec::new(),
             tree_version: None,
             generation: 0,
             errors: Vec::new(),
@@ -284,7 +287,26 @@ impl Session {
     /// Loop in arrival order, and deliver what that released.
     pub fn drain(&mut self) -> Result<(), ApiError> {
         let step = self.feed_inbox();
-        self.deliver(step).map(drop)
+        self.deliver(step)?;
+        self.answer_view_snapshots()
+    }
+
+    /// Answer the guest's `view.snapshot` requests from the presented scene: `{png, width, height}` (base64 PNG of the
+    /// view `tag` and its descendants at the device scale, in pixels), or an error when no view has that tag.
+    fn answer_view_snapshots(&mut self) -> Result<(), ApiError> {
+        let pending = std::mem::take(&mut self.shared.lock().view_snapshots);
+        for (id, params) in pending {
+            let scale = self.env().scale;
+            let answer = {
+                let mut g = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
+                onesim_render::guest_request::view_snapshot(self.frame.view().scene.map(|s| &**s), g.get_or_insert_with(Fonts::new), &params, scale)
+            };
+            let (result, error) = match answer { Ok(v) => (Some(v), None), Err(e) => (None, Some(e)) };
+            let mut line = serde_json::to_string(&HostMessage::Response { id, result, error }).expect("serialize");
+            line.push('\n');
+            write_line(&self.stdin, &line)?;
+        }
+        Ok(())
     }
 
     fn feed_inbox(&mut self) -> Step {
@@ -639,6 +661,13 @@ impl Session {
                     Ok(m @ GuestMessage::Hello { .. }) => sh.lock().inbox.push(m),
                     Ok(GuestMessage::Modules { modules }) => sh.lock().modules = Some(modules),
                     // Answered here, off the API thread: the guest awaits it while the host may be waiting for a tree.
+                    // A view snapshot needs the scene: the API thread answers it on its next drain.
+                    Ok(GuestMessage::Request { id, method, params }) if method == "view.snapshot" => {
+                        let mut g = sh.lock();
+                        g.view_snapshots.push((id, params));
+                        g.last_event = Some(Instant::now());
+                        sh.cv.notify_all();
+                    }
                     Ok(GuestMessage::Request { id, method, params }) => {
                         let answer = {
                             let mut g = fonts.lock().unwrap_or_else(|e| e.into_inner());

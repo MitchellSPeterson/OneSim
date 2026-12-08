@@ -617,8 +617,13 @@ module.exports = function createSkia(rt, h) {
     const error = (what) => unsupported('RNSkiaModule', what, '@shopify/react-native-skia');
     Skia.getNativeDevice = () => { throw error('getNativeDevice (WebGPU)'); };
     Skia.Video = () => { throw error('Video'); };
-    // makeImageFromView is async: its failure is a rejected promise.
-    Skia.Image.MakeImageFromViewTag = () => Promise.reject(error('Image.MakeImageFromViewTag (makeImageFromView)'));
+    // makeImageFromView: the host draws the view and its descendants as it presents them (protocol §H, `view.snapshot`),
+    // at the device scale as the native view snapshot is; a missing view is a rejected promise.
+    Skia.Image.MakeImageFromViewTag = async (tag) => {
+      const { png } = await rt.request('view.snapshot', { tag: Number(tag) });
+      const bytes = node.Buffer.from(png, 'base64');
+      return Skia.Image.MakeImageFromEncoded(Skia.Data.fromBytes(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length)));
+    };
     globalThis.SkiaApi = asHostObject(Skia);
     globalThis.SkiaViewApi = asHostObject(viewApi);
     return true;

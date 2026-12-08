@@ -36,7 +36,7 @@ shot() { # shot <name> <settle seconds>
 "$AGENT_DEVICE" settings appearance light >/dev/null
 "$AGENT_DEVICE" open host.exp.Exponent "$url" --relaunch >/dev/null
 tap Shapes
-for state in ${STATES:-shapes paths paint text images gradients shaders filters effects paragraph svg snapshot canvas-dark timing clock gesture textures}; do
+for state in ${STATES:-shapes paths paint text images gradients shaders filters effects paragraph svg snapshot canvas-dark timing clock gesture textures atlas vertices skottie viewshot}; do
   case $state in
     shapes) tap Shapes; shot shapes 1 ;;
     paths) tap Paths; shot paths 1 ;;
@@ -55,8 +55,12 @@ for state in ${STATES:-shapes paths paint text images gradients shaders filters 
     clock) tap Clock; shot clock 3 ;; # the clock-driven values stop at 1.2 s
     gesture) # tap the canvas at (264, 96): the circle moves there and turns pink
       tap Gesture; sleep 1
-      "$AGENT_DEVICE" press 288 344 >/dev/null
+      "$AGENT_DEVICE" press 288 386 >/dev/null
       shot gesture 2 ;;
     textures) tap Textures; shot textures 3 ;; # the play-once GIF ends on its last frame
+    atlas) tap Atlas; shot atlas 3 ;; # the RSXform buffer animates for 600 ms
+    vertices) tap Vertices; shot vertices 3 ;; # the textured triangle waits for useImage
+    skottie) tap Skottie; shot skottie 3 ;; # the clock-driven animation stops on its last frame (2 s)
+    viewshot) tap ViewShot; shot viewshot 3 ;; # makeImageFromView runs 1 s after mount
   esac
 done
