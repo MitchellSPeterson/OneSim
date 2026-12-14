@@ -10,6 +10,21 @@ use tiny_skia::Pixmap;
 #[path = "print.rs"]
 mod print;
 
+/// `view.snapshot` `{tag}` → `{png, width, height}` (react-native-skia `makeImageFromView`): the view `tag` of the presented
+/// `scene` and its descendants at `scale`, in pixels. Needs the scene, so the host answers it where it has one, not in
+/// [`handle`].
+pub fn view_snapshot(scene: Option<&Scene>, fonts: &mut Fonts, params: &Value, scale: f64) -> Result<Value, String> {
+    let tag = match params.get("tag") {
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("view.snapshot needs a tag".into()),
+    };
+    let scene = scene.ok_or("makeImageFromView: nothing on screen yet")?;
+    let (png, width, height) =
+        crate::render_view_png(scene, &tag, fonts, scale).ok_or_else(|| format!("makeImageFromView: no view with tag {tag} on screen"))?;
+    Ok(json!({ "png": base64(&png), "width": width, "height": height }))
+}
+
 /// Answer `method` with `params`; `Err` is the message the guest rejects with.
 pub fn handle(fonts: &mut Fonts, method: &str, params: &Value) -> Result<Value, String> {
     let path = || params.get("path").and_then(Value::as_str).ok_or("no image path");
@@ -535,6 +550,49 @@ mod tests {
         let mut pm = Pixmap::new(w, h).unwrap();
         pm.fill(tiny_skia::Color::from_rgba8(c[0], c[1], c[2], c[3]));
         pm
+    }
+
+    #[test]
+    fn view_snapshot_draws_the_view_and_its_descendants_only_cropped_to_its_bounds() {
+        let node = |id: &str, parent: Option<usize>, (x, y, w, h): (f64, f64, f64, f64), c: Color| Node {
+            parent,
+            bounds: Rect { x, y, w, h },
+            fill: Some(c),
+            ..Node::new(id, "view")
+        };
+        let (red, green, blue) = (Color::rgba(1.0, 0.0, 0.0, 1.0), Color::rgba(0.0, 1.0, 0.0, 1.0), Color::rgba(0.0, 0.0, 1.0, 1.0));
+        let scene = Scene {
+            size: (100.0, 100.0),
+            appearance: onesim_protocol::Appearance::Light,
+            ios: Default::default(),
+            // A page (red) holding view 7 (green, 40 x 20 at 10, 30) with a child (blue, right half); view 9 is a sibling over it.
+            nodes: vec![
+                node("1", None, (0.0, 0.0, 100.0, 100.0), red),
+                node("7", Some(0), (10.0, 30.0, 40.0, 20.0), green),
+                node("8", Some(1), (30.0, 30.0, 20.0, 20.0), blue),
+                node("9", Some(0), (10.0, 30.0, 10.0, 10.0), red),
+            ],
+            unsupported_symbols: vec![],
+            notes: vec![],
+        };
+        let mut fonts = Fonts::with_fallback(true);
+        let shot = view_snapshot(Some(&scene), &mut fonts, &json!({"tag": 7}), 2.0).unwrap();
+        assert_eq!((shot["width"].as_u64(), shot["height"].as_u64()), (Some(80), Some(40)), "40 x 20 points at 2x");
+        let png = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, shot["png"].as_str().unwrap()).unwrap();
+        let pm = Pixmap::decode_png(&png).unwrap();
+        let px = |x: u32, y: u32| { let c = pm.pixel(x, y).unwrap(); [c.red(), c.green(), c.blue(), c.alpha()] };
+        assert_eq!(px(2, 2), [0, 255, 0, 255], "the view itself, without the sibling drawn over it or the page under it");
+        assert_eq!(px(70, 30), [0, 0, 255, 255], "its child");
+        // A string tag works too; an unknown tag, a missing tag and no scene are errors.
+        assert_eq!(view_snapshot(Some(&scene), &mut fonts, &json!({"tag": "8"}), 1.0).unwrap()["width"], 20);
+        assert!(view_snapshot(Some(&scene), &mut fonts, &json!({"tag": 42}), 1.0).unwrap_err().contains("no view with tag 42"));
+        assert!(view_snapshot(Some(&scene), &mut fonts, &json!({}), 1.0).is_err());
+        assert!(view_snapshot(None, &mut fonts, &json!({"tag": 7}), 1.0).is_err());
+        // A view partly off screen is cropped to the screen; one entirely off screen is an error.
+        let mut off = scene.clone_empty();
+        off.nodes = vec![node("5", None, (80.0, 90.0, 40.0, 40.0), green), node("6", None, (120.0, 0.0, 10.0, 10.0), green)];
+        assert_eq!(view_snapshot(Some(&off), &mut fonts, &json!({"tag": 5}), 1.0).unwrap()["height"], 10);
+        assert!(view_snapshot(Some(&off), &mut fonts, &json!({"tag": 6}), 1.0).is_err());
     }
 
     #[test]

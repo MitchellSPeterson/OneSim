@@ -125,7 +125,7 @@ exiting/layout/shared-element animations. Checks: `node frameworks/react-native/
 
 react-native-skia (issue #192): `skia.js` runs the package's own CanvasKit backend (`JsiSkApi(CanvasKit)`) as
 `global.SkiaApi`. Each `<Canvas>` is drawn for the frame the host laid it out at, times the device scale, and sent as a PNG
-in `__simcoreSkia`; the host waits for that drawing (a settle round, protocol section H). Reanimated-driven values redraw in the guest (Skia objects reach worklets by reference). System fonts (`matchFont`,
+in `__simcoreSkia`; the host waits for that drawing (a settle round, protocol section H). Reanimated-driven values redraw in the guest (Skia objects reach worklets by reference). `makeImageFromView` asks the host to draw the view (`view.snapshot`). System fonts (`matchFont`,
 `FontMgr.System()`) come from the host as static TrueType instances (`font.match`). The pinned Skia lives outside the app:
 run `npm ci --prefix frameworks/react-native/guest/skia` and `frameworks/react-native/guest/skia/canvaskit/fetch.sh` once,
 otherwise `RNSkiaModule` reports itself unsupported with the command to run. `fetch.sh` downloads OneSim's CanvasKit

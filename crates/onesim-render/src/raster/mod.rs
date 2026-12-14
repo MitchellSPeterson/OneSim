@@ -847,6 +847,29 @@ pub fn render_png(scene: &Scene, fonts: &mut Fonts, scale: f64) -> Result<Vec<u8
     render(scene, fonts, scale).encode_png().map_err(|e| e.to_string())
 }
 
+/// One view drawn on its own (react-native-skia `makeImageFromView`): the nodes of view `id` and their descendants, at
+/// `scale`, cropped to the view's bounds. Its ancestors (their clips, backgrounds, transforms) are left out. `None` when
+/// the scene has no node `id` or the view is empty.
+pub fn render_view_png(scene: &Scene, id: &str, fonts: &mut Fonts, scale: f64) -> Option<(Vec<u8>, u32, u32)> {
+    let bounds = scene.nodes.iter().find(|n| n.id == id)?.bounds;
+    let mut map = vec![None; scene.nodes.len()];
+    let mut nodes = Vec::new();
+    for (i, n) in scene.nodes.iter().enumerate() {
+        let parent = n.parent.and_then(|p| map[p]);
+        if parent.is_some() || n.id == id {
+            map[i] = Some(nodes.len());
+            nodes.push(crate::Node { parent, ..n.clone() });
+        }
+    }
+    let px = |v: f64| (v * scale).round() as i64;
+    let (x0, y0) = (px(bounds.x).max(0), px(bounds.y).max(0));
+    let full = render(&Scene { nodes, ..scene.clone_empty() }, fonts, scale);
+    let (x1, y1) = (px(bounds.x + bounds.w).min(full.width() as i64), px(bounds.y + bounds.h).min(full.height() as i64));
+    let rect = tiny_skia::IntRect::from_ltrb(x0 as i32, y0 as i32, x1 as i32, y1 as i32)?;
+    let out = full.clone_rect(rect)?;
+    Some((out.encode_png().ok()?, out.width(), out.height()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

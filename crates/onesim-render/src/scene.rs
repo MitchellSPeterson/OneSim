@@ -735,6 +735,20 @@ pub struct Scene {
     pub notes: Vec<String>,
 }
 
+impl Scene {
+    /// The same scene settings with no nodes.
+    pub fn clone_empty(&self) -> Scene {
+        Scene {
+            size: self.size,
+            appearance: self.appearance,
+            ios: self.ios,
+            nodes: Vec::new(),
+            unsupported_symbols: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
+}
+
 /// Inspection value. A spoken accessibility value replaces it. The scene node's `value` stays the
 /// editable string (`append` and `backspace` send that back to the guest). A secure field with no
 /// spoken value is bullet-masked; the spoken value is a description and is not.

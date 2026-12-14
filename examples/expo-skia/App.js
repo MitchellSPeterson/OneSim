@@ -5,18 +5,18 @@ import {
   DiscretePathEffect, DisplacementMap, Fill, FractalNoise, Glyphs, Group, Image, ImageSVG, ImageShader, Line, LinearGradient,
   Morphology, Offset, Oval, Paragraph, Path, Points, RadialGradient, Rect, RoundedRect, Shader, Shadow, Skia,
   SumPathEffect, SweepGradient, Text, TextAlign, TextPath, Turbulence, TwoPointConicalGradient, matchFont, rect, rrect,
-  Picture, createPicture, interpolateColors, useAnimatedImageValue, useCanvasRef, useClock, useFont, useFonts, useImage,
+  Atlas, Patch, Picture, Skottie, Vertices, createPicture, makeImageFromView, useRSXformBuffer, interpolateColors, useAnimatedImageValue, useCanvasRef, useClock, useFont, useFonts, useImage,
   useImageAsTexture, usePathInterpolation, usePathValue, usePictureAsTexture, usePointBuffer, useVectorInterpolation, vec,
 } from '@shopify/react-native-skia';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Easing, useDerivedValue, useSharedValue, withTiming } from 'react-native-reanimated';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, Text as RNText, View, useColorScheme } from 'react-native';
 
 const SCREENS = [
   ['Shapes', 'Paths', 'Paint', 'Text'], ['Images', 'Gradients', 'Shaders', 'Filters'], ['Effects', 'Paragraph', 'SVG', 'Snapshot'],
-  ['Timing', 'Clock', 'Gesture', 'Textures'],
+  ['Timing', 'Clock', 'Gesture', 'Textures'], ['Atlas', 'Vertices', 'Skottie', 'ViewShot'],
 ];
 const SIZE = 354;
 
@@ -541,9 +541,128 @@ function Textures() {
   );
 }
 
+// Atlas, Vertices, Patch, Skottie and makeImageFromView.
+const SPRITES = [rect(0, 0, 80, 80), rect(80, 0, 80, 80), rect(0, 80, 80, 80), rect(80, 80, 80, 80)];
+function Atlases() {
+  const photo = useImage(require('./assets/photo.png'));
+  // A sprite sheet drawn offscreen: four coloured tiles of 80 x 80.
+  const sheet = useMemo(() => {
+    const surface = Skia.Surface.MakeOffscreen(160, 160) ?? Skia.Surface.Make(160, 160);
+    const c = surface.getCanvas();
+    const paint = Skia.Paint();
+    ['#FF3B30', '#34C759', '#007AFF', '#FF9500'].forEach((color, i) => {
+      paint.setColor(Skia.Color(color));
+      c.drawRRect(rrect(rect((i % 2) * 80 + 6, Math.floor(i / 2) * 80 + 6, 68, 68), 14, 14), paint);
+    });
+    surface.flush();
+    // An offscreen surface's image lives on its GPU context: copy it to the CPU to draw it on the canvas's own.
+    return surface.makeImageSnapshot().makeNonTextureImage();
+  }, []);
+  const transforms = SPRITES.map((_, i) => Skia.RSXform(Math.cos(i * 0.3) * 0.8, Math.sin(i * 0.3) * 0.8, 16 + i * 84, 20));
+  const p = useSharedValue(0);
+  useEffect(() => { p.value = withTiming(1, { duration: 600 }); }, [p]);
+  const moving = useRSXformBuffer(6, (val, i) => {
+    'worklet';
+    val.set(Math.cos(p.value * i * 0.5), Math.sin(p.value * i * 0.5), 20 + i * 54, 230);
+  });
+  const tiles = [0, 1, 2, 3, 0, 1].map((i) => SPRITES[i]).map((r) => rect(r.x, r.y, 40, 40));
+  return (
+    <Canvas style={{ width: SIZE, height: SIZE }}>
+      <Fill color="#FFFFFF" />
+      <Atlas image={sheet} sprites={SPRITES} transforms={transforms} />
+      {photo && <Atlas image={photo} sprites={[rect(0, 0, 120, 120), rect(120, 0, 120, 120)]}
+        transforms={[Skia.RSXform(0.6, 0, 16, 130), Skia.RSXform(0, 0.6, 250, 130)]}
+        colors={[Skia.Color('#FF2D55'), Skia.Color('#5856D6')]} colorBlendMode="modulate" />}
+      <Atlas image={sheet} sprites={tiles} transforms={moving} />
+    </Canvas>
+  );
+}
+
+function Meshes() {
+  const photo = useImage(require('./assets/photo.png'));
+  const fan = [vec(90, 20), vec(160, 60), vec(160, 140), vec(90, 180), vec(20, 140), vec(20, 60)];
+  return (
+    <Canvas style={{ width: SIZE, height: SIZE }}>
+      <Fill color="#FFFFFF" />
+      <Vertices vertices={[vec(10, 10), vec(150, 30), vec(40, 160)]} colors={['#FF3B30', '#34C759', '#007AFF']} mode="triangles" />
+      <Vertices vertices={[vec(180, 10), vec(340, 10), vec(180, 45), vec(340, 45), vec(180, 80), vec(340, 80)]}
+        colors={['#FF9500', '#FF2D55', '#5856D6', '#AF52DE', '#34C759', '#007AFF']} mode="triangleStrip" />
+      <Group transform={[{ translate: [0, 170] }]}>
+        <Vertices vertices={fan} colors={['#FFCC00', '#FF9500', '#FF3B30', '#FF2D55', '#AF52DE', '#5856D6']}
+          indices={[0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5]} mode="triangles" />
+      </Group>
+      {photo && (
+        <Vertices vertices={[vec(190, 190), vec(340, 200), vec(200, 340)]} textures={[vec(0, 0), vec(240, 0), vec(0, 240)]} mode="triangles">
+          <ImageShader image={photo} />
+        </Vertices>
+      )}
+      <Patch
+        patch={[
+          { pos: vec(185, 95), c1: vec(240, 80), c2: vec(180, 130) },
+          { pos: vec(340, 95), c1: vec(340, 120), c2: vec(290, 80) },
+          { pos: vec(340, 175), c1: vec(300, 190), c2: vec(345, 150) },
+          { pos: vec(185, 175), c1: vec(180, 140), c2: vec(240, 160) },
+        ]}
+        colors={['#FF3B30', '#34C759', '#007AFF', '#FFCC00']}
+      />
+    </Canvas>
+  );
+}
+
+const SHAPES_JSON = JSON.stringify(require('./assets/shapes.json'));
+const ANIMATION = Skia.Skottie.Make(SHAPES_JSON);
+function Skotties() {
+  const clock = useClock();
+  const frame = useDerivedValue(() => Math.min(clock.value / 1000 * 30, 59));
+  return (
+    <Canvas style={{ width: SIZE, height: SIZE }}>
+      <Fill color="#FFFFFF" />
+      {[0, 30, 59].map((f, i) => (
+        <Group key={f} transform={[{ translate: [8 + i * 116, 8] }, { scale: 0.7 }]}>
+          <Skottie animation={ANIMATION} frame={f} />
+        </Group>
+      ))}
+      <Group transform={[{ translate: [97, 150] }, { scale: 1.2 }]}>
+        <Skottie animation={ANIMATION} frame={frame} />
+      </Group>
+    </Canvas>
+  );
+}
+
+function ViewShots() {
+  const ref = useRef(null);
+  const [shot, setShot] = useState(null);
+  useEffect(() => {
+    const t = setTimeout(() => makeImageFromView(ref).then(setShot, (e) => console.error(e)), 1000);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <View style={{ width: SIZE, height: SIZE }}>
+      <View ref={ref} collapsable={false} style={{ width: 170, height: 120, backgroundColor: '#5856D6', borderRadius: 16, padding: 12, gap: 8 }}>
+        <RNText style={{ color: '#FFFFFF', fontSize: 20, fontWeight: '600' }}>Hello, Skia</RNText>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: '#FF9500' }} />
+          <Canvas style={{ width: 40, height: 40 }}><Circle cx={20} cy={20} r={18} color="#34C759" /></Canvas>
+        </View>
+      </View>
+      <Canvas style={{ width: SIZE, height: 220, marginTop: 12 }}>
+        <Fill color="#F2F2F7" />
+        {shot && <Image image={shot} x={8} y={8} width={170} height={120} fit="fill" />}
+        {shot && (
+          <Group transform={[{ translate: [196, 20] }, { rotate: 0.2 }]}>
+            <Image image={shot} x={0} y={0} width={136} height={96} fit="contain">
+              <ColorMatrix matrix={GRAYSCALE} />
+            </Image>
+          </Group>
+        )}
+      </Canvas>
+    </View>
+  );
+}
+
 const BODIES = {
   Shapes, Paths, Paint, Text: Texts, Images, Gradients, Shaders, Filters, Effects, Paragraph: Paragraphs, SVG: Svgs, Snapshot,
-  Timing, Clock, Gesture: Gestures, Textures,
+  Timing, Clock, Gesture: Gestures, Textures, Atlas: Atlases, Vertices: Meshes, Skottie: Skotties, ViewShot: ViewShots,
 };
 
 export default function App() {

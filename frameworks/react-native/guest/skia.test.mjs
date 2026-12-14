@@ -22,6 +22,11 @@ function fixture({ fonts = null, families = ['System', 'Inter'], scale = 2, plat
       if (method === 'font.match') return fonts ? fonts(params) : null;
       throw new Error(`unexpected request ${method}`);
     },
+    async request(method, params) {
+      calls.requests.push([method, params]);
+      if (method === 'view.snapshot' && rt.view) return rt.view(params);
+      throw new Error(`unexpected request ${method}`);
+    },
   };
   const h = {
     node: { Buffer },
@@ -752,12 +757,28 @@ test('without the OneSim CanvasKit, install says to fetch it; the library alone 
   assert.match(stock.calls.unsupported[0][1], /lacks the OneSim bindings/);
 });
 
+test('makeImageFromView: the host draws the view, the guest decodes it at its pixel size', async () => {
+  const f = await installed();
+  // The host's answer: a 4 x 2 pixel PNG (a 2 x 1 point view at 2x), red.
+  const surface = f.Skia.Surface.Make(4, 2);
+  surface.getCanvas().clear(f.Skia.Color('#FF0000'));
+  const png = Buffer.from(surface.makeImageSnapshot().encodeToBytes()).toString('base64');
+  f.rt.view = ({ tag }) => {
+    if (tag !== 3) throw new Error(`makeImageFromView: no view with tag ${tag} on screen`);
+    return { png, width: 4, height: 2 };
+  };
+  const image = await f.Skia.Image.MakeImageFromViewTag('3'); // findNodeHandle's tag, as a number or a string
+  assert.deepEqual([image.width(), image.height()], [4, 2]);
+  assert.deepEqual(Array.from(image.readPixels(0, 0, image.getImageInfo())).slice(0, 4), [255, 0, 0, 255]);
+  assert.deepEqual(f.calls.requests.at(-1), ['view.snapshot', { tag: 3 }]);
+  await assert.rejects(f.Skia.Image.MakeImageFromViewTag(9), /no view with tag 9/);
+});
+
 test('data from URIs, and the parts that are not supported', async () => {
   const f = await installed();
   const data = await f.Skia.Data.fromURI('asset://x.png');
   assert.equal(Buffer.from(data.ref).toString(), 'bytes of asset://x.png');
   assert.throws(() => f.Skia.Video('a.mp4'), /Video is not supported/);
   assert.throws(() => f.Skia.getNativeDevice(), /getNativeDevice/);
-  await assert.rejects(f.Skia.Image.MakeImageFromViewTag(3), /MakeImageFromViewTag/);
   assert.ok(f.calls.unsupported.every(([m, , pkg]) => m === 'RNSkiaModule' && pkg === '@shopify/react-native-skia'));
 });

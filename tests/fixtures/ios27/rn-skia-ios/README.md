@@ -26,3 +26,7 @@ the T3 device tools and run `AGENT_DEVICE=<its agent-device command> capture.sh`
 | clock | Clock (wait 3 s) | `useClock` clamped at 1.2 s: `usePathInterpolation`, `useVectorInterpolation`, `usePathValue`, `usePointBuffer` (a no-op on the device: `Skia.Point` is read-only, every point stays at the origin), shader uniforms |
 | gesture | Gesture, tap the canvas at (264, 96) | `GestureDetector` Pan and Tap over a Canvas: the circle moves to the tap with `withTiming` and turns pink; the line follows (`useDerivedValue` path) |
 | textures | Textures (wait 3 s) | `useAnimatedImageValue` (a play-once GIF on its last frame, and paused on its second), `useImageAsTexture`, `usePictureAsTexture`, a derived `Picture` |
+| atlas | Atlas (wait 3 s) | `Atlas` from an offscreen sprite sheet with `Skia.RSXform`, a photo atlas with `colors` and `colorBlendMode` modulate, and a `useRSXformBuffer` driven by `withTiming` (settled) |
+| vertices | Vertices (wait 3 s) | `Vertices` triangles, triangle strip and indexed fan with per-vertex colours, a textured triangle (`ImageShader`), a coons `Patch` with corner colours |
+| skottie | Skottie (wait 3 s) | `Skia.Skottie.Make` on `assets/shapes.json` (shape layers: rect, ellipse, fill, stroke, animated position, rotation, scale, opacity) at frames 0, 30 and 59, and one on `useClock` stopped on frame 59 |
+| viewshot | ViewShot (wait 3 s) | `makeImageFromView` of a View (rounded background, Text, a View circle and a Skia Canvas) drawn 1:1 and rotated in grayscale |
