@@ -111,6 +111,8 @@ struct Inner {
     answer_gen: u64,
     /// `view.snapshot` guest requests (`id`, `params`) waiting for the API thread, which has the presented scene.
     view_snapshots: Vec<(u64, Value)>,
+    /// Identifies the active child process so old reader threads ignore late EOF/lines after respawn.
+    spawn_id: u64,
 }
 
 impl Default for Inner {
@@ -132,6 +134,7 @@ impl Default for Inner {
             stopped_emitted: false,
             schedule_gen: 0,
             answer_gen: 0,
+            spawn_id: 0,
         }
     }
 }
@@ -488,6 +491,17 @@ impl Session {
         g.errors.iter().chain(&g.logs).cloned().collect()
     }
 
+    pub fn clear_errors(&self) {
+        let mut g = self.shared.lock();
+        g.errors.clear();
+        g.reported.clear();
+        g.logs.clear();
+    }
+
+    pub(crate) fn push_error(&self, source: &str, message: String) {
+        self.shared.push_error(source, message);
+    }
+
     pub fn require_running(&self) -> Result<(), ApiError> {
         match self.state() {
             State::Running => Ok(()),
@@ -513,36 +527,19 @@ impl Session {
         }
     }
 
-    /// Build (unless prebuilt), spawn the guest and block until its first tree.
-    pub fn start(&mut self) -> Result<(), ApiError> {
-        {
-            let mut g = self.shared.lock();
-            if g.state != State::Created {
-                return Err(err(ErrorCode::InvalidState, format!("session {} is {}", self.id, g.state.as_str())));
-            }
-            g.state = State::Starting;
-        }
-        let cmd = if self.is_rn() && !self.params.prebuilt {
-            // No build step: node runs the Expo/Metro bundle (frameworks/react-native/guest/host.js).
-            let mut c = Command::new("node");
-            c.arg(onesim_home().join("frameworks/react-native/guest/host.js"))
-                .env("SIMCORE_METRO_URL", self.params.metro_url.as_deref().unwrap_or("http://localhost:8081"));
-            match &self.params.launch_url {
-                Some(u) => c.env("SIMCORE_LAUNCH_URL", u),
-                None => c.env_remove("SIMCORE_LAUNCH_URL"),
-            };
-            c
-        } else if is_prebuilt(&self.params) {
-            Command::new(&self.params.app_path)
-        } else {
-            let sh = self.shared.clone();
-            let bin = build_app(&self.id, &self.params, self.is_compose(), BUILD_TIMEOUT, |log| {
-                sh.push_error("build", log);
-            })
-            .map_err(|e| self.fail(e))?;
-            Command::new(bin)
+    pub(crate) fn rn_command(&self) -> Command {
+        // No build step: node runs the Expo/Metro bundle (frameworks/react-native/guest/host.js).
+        let mut c = Command::new("node");
+        c.arg(onesim_home().join("frameworks/react-native/guest/host.js"))
+            .env("SIMCORE_METRO_URL", self.params.metro_url.as_deref().unwrap_or("http://localhost:8081"));
+        match &self.params.launch_url {
+            Some(u) => c.env("SIMCORE_LAUNCH_URL", u),
+            None => c.env_remove("SIMCORE_LAUNCH_URL"),
         };
-        self.spawn(cmd).map_err(|e| self.fail(e))?;
+        c
+    }
+
+    fn wait_first_tree(&mut self) -> Result<(), ApiError> {
         let deadline = Instant::now() + LAUNCH_TIMEOUT;
         let mut g = self.shared.lock();
         while g.tree_version.is_none() && !g.exited {
@@ -559,8 +556,61 @@ impl Session {
             return Err(self.fail(err(ErrorCode::RuntimeError, format!("guest exited before first tree\n{tail}"))));
         }
         g.state = if g.exited { State::Crashed } else { State::Running };
-        drop(g);
         Ok(())
+    }
+
+    pub(crate) fn restart_with_cmd(&mut self, cmd: Command, framework: Framework, env: Environment) -> Result<(), ApiError> {
+        self.kill();
+        {
+            let mut g = self.shared.lock();
+            g.spawn_id += 1;
+            g.inbox.take();
+            g.view_snapshots.clear();
+            g.tree_version = None;
+            g.generation = 0;
+            g.last_event = None;
+            g.modules = None;
+            g.ready_pending = true;
+            g.stopping = false;
+            g.stopped_emitted = false;
+            g.schedule_gen = 0;
+            g.answer_gen = 0;
+            g.exited = false;
+            g.state = State::Starting;
+            g.errors.retain(|e| e.source != "build");
+            g.reported.retain(|(origin, _)| origin != "build");
+        }
+        self.frame = FrameLoop::new(framework, env);
+        self.last_sent = Instant::now();
+        self.sends = 0;
+        self.rn_requests = 0;
+        self.spawn(cmd).map_err(|e| self.fail(e))?;
+        self.wait_first_tree()
+    }
+
+    /// Build (unless prebuilt), spawn the guest and block until its first tree.
+    pub fn start(&mut self) -> Result<(), ApiError> {
+        {
+            let mut g = self.shared.lock();
+            if g.state != State::Created {
+                return Err(err(ErrorCode::InvalidState, format!("session {} is {}", self.id, g.state.as_str())));
+            }
+            g.state = State::Starting;
+        }
+        let cmd = if self.is_rn() && !self.params.prebuilt {
+            self.rn_command()
+        } else if is_prebuilt(&self.params) {
+            Command::new(&self.params.app_path)
+        } else {
+            let sh = self.shared.clone();
+            let bin = build_app(&self.id, &self.params, self.is_compose(), BUILD_TIMEOUT, |log| {
+                sh.push_error("build", log);
+            })
+            .map_err(|e| self.fail(e))?;
+            Command::new(bin)
+        };
+        self.spawn(cmd).map_err(|e| self.fail(e))?;
+        self.wait_first_tree()
     }
 
     fn spawn(&mut self, mut cmd: Command) -> Result<(), ApiError> {
@@ -598,11 +648,18 @@ impl Session {
         let sh = self.shared.clone();
         let (fonts, stdin) = (self.fonts.clone(), self.stdin.clone());
         let compose = self.is_compose();
+        let my_spawn = sh.lock().spawn_id;
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if sh.lock().spawn_id != my_spawn {
+                    return;
+                }
                 match serde_json::from_str::<GuestMessage>(&line) {
                     Ok(m @ GuestMessage::Tree { version, .. }) => {
                         let mut g = sh.lock();
+                        if g.spawn_id != my_spawn {
+                            return;
+                        }
                         g.inbox.push(m);
                         g.tree_version = Some(version);
                         g.generation += 1;
@@ -618,12 +675,18 @@ impl Session {
                     // The Frame Loop's, in arrival order with the trees.
                     Ok(m @ (GuestMessage::ScrollToId { .. } | GuestMessage::FocusRequest { .. } | GuestMessage::ScrollTo { .. } | GuestMessage::JsResponder { .. })) => {
                         let mut g = sh.lock();
+                        if g.spawn_id != my_spawn {
+                            return;
+                        }
                         g.inbox.push(m);
                         g.last_event = Some(Instant::now());
                         sh.cv.notify_all();
                     }
                     Ok(m @ (GuestMessage::TouchAnswer { .. } | GuestMessage::SwiftInputAnswer { .. })) => {
                         let mut g = sh.lock();
+                        if g.spawn_id != my_spawn {
+                            return;
+                        }
                         g.inbox.push(m);
                         g.answer_gen += 1;
                         g.last_event = Some(Instant::now());
@@ -631,6 +694,9 @@ impl Session {
                     }
                     Ok(m @ GuestMessage::Schedule { .. }) => {
                         let mut g = sh.lock();
+                        if g.spawn_id != my_spawn {
+                            return;
+                        }
                         g.inbox.push(m);
                         g.schedule_gen += 1;
                         g.last_event = Some(Instant::now());
@@ -648,6 +714,9 @@ impl Session {
                                 *request, fonts.get_or_insert_with(onesim_render::Fonts::new),
                             )
                         };
+                        if sh.lock().spawn_id != my_spawn {
+                            return;
+                        }
                         let mut line = serde_json::to_string(&HostMessage::TextMeasurement { id, result }).expect("serialize");
                         line.push('\n');
                         if let Err(e) = write_line(&stdin, &line) {
@@ -658,12 +727,27 @@ impl Session {
                         sh.push_error("guest", format!("unexpected guest protocol version {protocol}"))
                     }
                     // A new guest instance: the Frame Loop tells it everything again.
-                    Ok(m @ GuestMessage::Hello { .. }) => sh.lock().inbox.push(m),
-                    Ok(GuestMessage::Modules { modules }) => sh.lock().modules = Some(modules),
+                    Ok(m @ GuestMessage::Hello { .. }) => {
+                        let mut g = sh.lock();
+                        if g.spawn_id != my_spawn {
+                            return;
+                        }
+                        g.inbox.push(m);
+                    }
+                    Ok(GuestMessage::Modules { modules }) => {
+                        let mut g = sh.lock();
+                        if g.spawn_id != my_spawn {
+                            return;
+                        }
+                        g.modules = Some(modules);
+                    }
                     // Answered here, off the API thread: the guest awaits it while the host may be waiting for a tree.
                     // A view snapshot needs the scene: the API thread answers it on its next drain.
                     Ok(GuestMessage::Request { id, method, params }) if method == "view.snapshot" => {
                         let mut g = sh.lock();
+                        if g.spawn_id != my_spawn {
+                            return;
+                        }
                         g.view_snapshots.push((id, params));
                         g.last_event = Some(Instant::now());
                         sh.cv.notify_all();
@@ -673,6 +757,9 @@ impl Session {
                             let mut g = fonts.lock().unwrap_or_else(|e| e.into_inner());
                             onesim_render::guest_request::handle(g.get_or_insert_with(onesim_render::Fonts::new), &method, &params)
                         };
+                        if sh.lock().spawn_id != my_spawn {
+                            return;
+                        }
                         let (result, error) = match answer { Ok(v) => (Some(v), None), Err(e) => (None, Some(e)) };
                         let mut line = serde_json::to_string(&HostMessage::Response { id, result, error }).expect("serialize");
                         line.push('\n');
@@ -690,6 +777,9 @@ impl Session {
                 }
             }
             let mut g = sh.lock();
+            if g.spawn_id != my_spawn {
+                return;
+            }
             g.exited = true;
             let crashed = !g.stopping && g.tree_version.is_some(); // no tree yet: `start` reports it as failed
             if crashed && g.state == State::Running {
@@ -705,6 +795,9 @@ impl Session {
         let id = self.id.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if sh.lock().spawn_id != my_spawn {
+                    return;
+                }
                 log::debug!("[{id}] guest stderr: {line}");
                 sh.push_error("stderr", line);
             }

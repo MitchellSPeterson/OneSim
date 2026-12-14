@@ -1,6 +1,12 @@
 use anyhow::{bail, Context, Result};
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand};
 use onesim_host::Host;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+mod flow;
+mod metro;
+mod project;
 #[cfg(feature = "window")]
 mod window;
 
@@ -21,6 +27,55 @@ struct Cli {
 #[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Cmd {
+    /// Open an app in an interactive window (auto-detects Expo/RN, SwiftUI, Compose, or Metro URL).
+    Open {
+        /// App directory, .swift/.kt file, prebuilt binary, or Metro URL (defaults to current directory).
+        #[arg(default_value = ".")]
+        target: String,
+        /// Override auto-detected framework (expo, react-native, swiftui, compose).
+        #[arg(long)]
+        framework: Option<String>,
+        /// Target platform for Expo / React Native (ios or android; defaults to ios).
+        #[arg(long, default_value = "ios", value_parser = ["ios", "android"])]
+        platform: String,
+        /// Connect to an existing Metro server URL instead of starting Metro automatically.
+        #[arg(long)]
+        url: Option<String>,
+        /// Metro port when auto-starting Metro (defaults to 8081 if free, else an ephemeral port).
+        #[arg(long)]
+        port: Option<u16>,
+        /// SwiftUI or Compose root view / composable name.
+        #[arg(long)]
+        root_view: Option<String>,
+        /// Start with the Dev Panel closed.
+        #[arg(long)]
+        no_panel: bool,
+        /// Disable file-watch auto-reload for SwiftUI and Compose.
+        #[arg(long)]
+        no_watch: bool,
+        #[command(flatten)]
+        opts: Opts,
+    },
+    /// Run a recorded or hand-written JSON UI test flow headlessly.
+    Test {
+        /// Path to a JSON flow file (saved from the window recorder or written by hand).
+        flow: String,
+        /// Override the flow's app path or Metro URL.
+        #[arg(long)]
+        app: Option<String>,
+        /// Connect to an existing Metro server URL instead of starting Metro.
+        #[arg(long)]
+        url: Option<String>,
+        /// Override target platform (ios or android).
+        #[arg(long, value_parser = ["ios", "android"])]
+        platform: Option<String>,
+        /// Override device profile.
+        #[arg(long)]
+        device: Option<String>,
+        /// Directory where flow screenshot steps write relative paths.
+        #[arg(long)]
+        screenshot_dir: Option<String>,
+    },
     /// Serve the JSON-lines external API on stdin/stdout (logs go to stderr), or with `--listen` the
     /// v2 JSON-RPC API over WebSocket (docs/api.md). No authentication: keep it on loopback.
     Serve {
@@ -252,6 +307,158 @@ fn main() -> Result<()> {
     }
     let report = cli.renderer.is_some() || std::env::var_os("SIMCORE_RENDERER").is_some();
     match cli.cmd {
+        Cmd::Open {
+            target,
+            framework,
+            platform,
+            url,
+            port,
+            root_view,
+            no_panel,
+            no_watch,
+            opts,
+        } => {
+            if !cfg!(feature = "window") {
+                bail!("this build has no native window: rebuild with `cargo build -p onesim-cli --features window`");
+            }
+            let detected = project::detect(&target, framework.as_deref())?;
+            let mut metro_server = None;
+            let mut app_source = None;
+            let title;
+            let p = match detected {
+                project::DetectedProject::MetroUrl(u) => {
+                    let chosen = url.unwrap_or(u);
+                    title = format!("OneSim - expo {chosen}");
+                    CreateSessionParams {
+                        metro_url: Some(chosen),
+                        platform,
+                        ..params("react-native")
+                    }
+                }
+                project::DetectedProject::Expo { dir, kind } => {
+                    let name = dir
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .filter(|n| !n.is_empty() && n != ".")
+                        .unwrap_or_else(|| kind.label().to_string());
+                    title = format!("OneSim - {name}");
+                    app_source = Some(dir.clone());
+                    let metro_url = match url {
+                        Some(u) => u,
+                        None => {
+                            let server = metro::MetroServer::start(&dir, kind, port, Duration::from_secs(30))?;
+                            let u = server.url().to_string();
+                            metro_server = Some(server);
+                            u
+                        }
+                    };
+                    CreateSessionParams {
+                        metro_url: Some(metro_url),
+                        platform,
+                        ..params("react-native")
+                    }
+                }
+                project::DetectedProject::SwiftUi {
+                    path,
+                    inferred_root_view,
+                    candidate_views,
+                } => {
+                    let chosen_root = root_view.or(inferred_root_view);
+                    if chosen_root.is_none() && !candidate_views.is_empty() {
+                        bail!(
+                            "no @main in {} and found multiple View structs ({}); pass --root-view <Name>",
+                            path.display(),
+                            candidate_views.join(", ")
+                        );
+                    }
+                    title = format!("OneSim - {}", display_name(&path, &target));
+                    app_source = Some(path.clone());
+                    CreateSessionParams {
+                        app_path: path.to_string_lossy().into_owned(),
+                        root_view: chosen_root,
+                        ..params("swiftui")
+                    }
+                }
+                project::DetectedProject::Compose { path } => {
+                    title = format!("OneSim - {}", display_name(&path, &target));
+                    app_source = Some(path.clone());
+                    CreateSessionParams {
+                        app_path: path.to_string_lossy().into_owned(),
+                        root_view,
+                        platform: "android".into(),
+                        ..params("compose")
+                    }
+                }
+                project::DetectedProject::Prebuilt { path } => {
+                    let fw = match framework.as_deref() {
+                        Some("expo" | "react-native" | "rn") => "react-native",
+                        Some("compose" | "jetpack-compose" | "android") => "compose",
+                        _ => "swiftui",
+                    };
+                    title = format!("OneSim - {}", display_name(&path, &target));
+                    app_source = Some(path.clone());
+                    let mut cp = CreateSessionParams {
+                        app_path: path.to_string_lossy().into_owned(),
+                        root_view,
+                        prebuilt: true,
+                        ..params(fw)
+                    };
+                    if fw == "react-native" {
+                        cp.metro_url = Some(url.unwrap_or_else(|| "http://localhost:8081".into()));
+                        cp.platform = platform;
+                    } else if fw == "compose" {
+                        cp.platform = "android".into();
+                    }
+                    cp
+                }
+            };
+            let has_script = std::env::var_os("SIMCORE_WINDOW_SCRIPT").is_some();
+            let panel_open = !no_panel && !has_script;
+            let watch = !no_watch && matches!(p.framework.as_str(), "swiftui" | "compose") && !p.prebuilt;
+            open_window(
+                &matches,
+                "open",
+                p,
+                opts,
+                None,
+                title,
+                WindowExtras {
+                    panel_open,
+                    watch,
+                    app_source,
+                    _metro: metro_server,
+                },
+            )
+        }
+        Cmd::Test {
+            flow: flow_path,
+            app,
+            url,
+            platform,
+            device,
+            screenshot_dir,
+        } => {
+            let path = Path::new(&flow_path);
+            let loaded = flow::Flow::load(path)?;
+            let flow_dir = match path.parent() {
+                Some(p) if !p.as_os_str().is_empty() => p,
+                _ => Path::new("."),
+            };
+            let report = flow::run_flow(
+                &loaded,
+                flow_dir,
+                flow::FlowOverrides {
+                    app,
+                    url,
+                    platform,
+                    device,
+                    screenshot_dir: screenshot_dir.map(PathBuf::from),
+                    allow_errors: false,
+                },
+            )?;
+            eprintln!("PASS ({} step(s))", report.steps_run);
+            Ok(())
+        }
         Cmd::Serve { listen: Some(addr) } => {
             let listener = std::net::TcpListener::bind(&addr).with_context(|| format!("listen on {addr}"))?;
             eprintln!("listening on ws://{}/", listener.local_addr()?);
@@ -280,8 +487,22 @@ fn main() -> Result<()> {
         }
         Cmd::Window { app_path, root_view, opts } => {
             let framework = if is_kotlin(&app_path) { "compose" } else { "swiftui" };
-            let title = format!("OneSim - {}", std::path::Path::new(&app_path).file_name().map_or(app_path.clone(), |n| n.to_string_lossy().into_owned()));
-            open_window(&matches, "window", CreateSessionParams { app_path, root_view, ..params(framework) }, opts, None, title)
+            let title = format!("OneSim - {}", display_name(Path::new(&app_path), &app_path));
+            let app_source = Some(PathBuf::from(&app_path));
+            open_window(
+                &matches,
+                "window",
+                CreateSessionParams { app_path, root_view, ..params(framework) },
+                opts,
+                None,
+                title,
+                WindowExtras {
+                    panel_open: false,
+                    watch: false,
+                    app_source,
+                    _metro: None,
+                },
+            )
         }
         Cmd::Expo { url, platform, appearance, opts, window, .. } => {
             let appearance = match appearance.as_deref() {
@@ -292,11 +513,31 @@ fn main() -> Result<()> {
             let p = CreateSessionParams { metro_url: url, platform, ..params("react-native") };
             if window {
                 let title = format!("OneSim - expo {}", p.metro_url.as_deref().unwrap_or("http://localhost:8081"));
-                return open_window(&matches, "expo", p, opts, appearance, title);
+                return open_window(
+                    &matches,
+                    "expo",
+                    p,
+                    opts,
+                    appearance,
+                    title,
+                    WindowExtras {
+                        panel_open: false,
+                        watch: false,
+                        app_source: None,
+                        _metro: None,
+                    },
+                );
             }
             run(&matches, "expo", p, opts, appearance, report)
         }
     }
+}
+
+fn display_name(path: &Path, fallback: &str) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty() && n != ".")
+        .unwrap_or_else(|| fallback.to_string())
 }
 
 /// A `.kt` file, or a directory holding Kotlin sources (searched two levels deep): a Jetpack Compose app.
@@ -383,27 +624,99 @@ struct RecordOpts {
     fps: f64,
 }
 
+struct WindowExtras {
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    panel_open: bool,
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    watch: bool,
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    app_source: Option<PathBuf>,
+    _metro: Option<metro::MetroServer>,
+}
+
 /// Start the session, apply any `--click`/`--type`/... steps, then hand it to the native window.
 #[cfg(feature = "window")]
-fn open_window(matches: &ArgMatches, name: &str, p: CreateSessionParams, mut o: Opts, appearance: Option<Appearance>, title: String) -> Result<()> {
+fn open_window(
+    matches: &ArgMatches,
+    name: &str,
+    p: CreateSessionParams,
+    mut o: Opts,
+    appearance: Option<Appearance>,
+    title: String,
+    extras: WindowExtras,
+) -> Result<()> {
     // `--renderer` was exported as SIMCORE_RENDERER in `main`; unset or `auto` means GPU first in a window.
     let pref = onesim_render::BackendPref::from_env().map_err(anyhow::Error::msg)?;
     let (rn, dark) = (p.framework == "react-native", o.dark || appearance == Some(Appearance::Dark));
     let compose = p.framework == "compose";
     // The window follows the host clipboard (SwiftUI) unless `--pasteboard` fixed the app's pasteboard.
     let clipboard = p.framework == "swiftui" && o.pasteboard.is_none();
+    let framework = p.framework.clone();
+    let platform = p.platform.clone();
+    let root_view = p.root_view.clone();
+    let ios = o
+        .ios
+        .as_deref()
+        .and_then(IosVersion::parse)
+        .unwrap_or_default();
+    let dynamic_type = o
+        .dynamic_type
+        .as_deref()
+        .and_then(DynamicTypeSize::parse)
+        .unwrap_or_default();
+    let device = o.device.clone().unwrap_or_else(|| {
+        if platform == "android" || framework == "compose" {
+            onesim_render::DEFAULT_ANDROID_DEVICE.to_string()
+        } else {
+            onesim_render::DEFAULT_DEVICE.to_string()
+        }
+    });
     let (mut host, id, steps) = prepare(matches, name, p, &mut o, appearance)?;
     // `drive` starts the session and applies the steps; the window then takes over the running session.
     if let Err(e) = drive(&mut host, &id, None, None, &steps, false, false) {
+        for err in host.errors(&id).unwrap_or_default() {
+            eprintln!("[{}] {}", err.source, err.message);
+        }
         host.shutdown();
         return Err(e);
     }
     let stats = std::env::var_os("SIMCORE_FRAME_STATS").is_some_and(|v| v != "0");
-    window::run(host, id, window::Config { pref, rn, compose, title, stats, dark, clipboard })
+    let res = window::run(
+        host,
+        id,
+        window::Config {
+            pref,
+            framework,
+            platform,
+            device,
+            ios,
+            dynamic_type,
+            app_path: extras.app_source,
+            root_view,
+            rn,
+            compose,
+            title,
+            stats,
+            dark,
+            clipboard,
+            panel_open: extras.panel_open,
+            watch: extras.watch,
+        },
+    );
+    drop(extras._metro);
+    res
 }
 
 #[cfg(not(feature = "window"))]
-fn open_window(_: &ArgMatches, _: &str, _: CreateSessionParams, _: Opts, _: Option<Appearance>, _: String) -> Result<()> {
+fn open_window(
+    _: &ArgMatches,
+    _: &str,
+    _: CreateSessionParams,
+    _: Opts,
+    _: Option<Appearance>,
+    _: String,
+    _: WindowExtras,
+) -> Result<()> {
     bail!("this build has no native window: rebuild with `cargo build -p onesim-cli --features window`")
 }
 

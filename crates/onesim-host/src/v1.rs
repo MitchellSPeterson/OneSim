@@ -89,7 +89,7 @@ impl Host {
             }
             "reload_session" => {
                 let a: SessionIdParams = p(params)?;
-                self.get(&a.session_id)?.reload()?;
+                self.reload_session(&a.session_id)?;
                 ok(json!({"state": self.state(&a.session_id)?.as_str()}))
             }
             "get_session_status" => self.status(&p::<SessionIdParams>(params)?.session_id),

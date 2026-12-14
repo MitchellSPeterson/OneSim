@@ -83,6 +83,8 @@ RULES = [
     ("scripts/compare-web-compose.sh", {"web-compose": FAST}, "Compose web parity gate"),
     ("scripts/compare-web-expo.sh", {"web-expo": FAST}, "Expo web parity gate"),
     ("scripts/serve-web.sh", {}, "local web dev server"),
+    ("scripts/package-release.sh", {"rust": PREMERGE}, "release packaging script"),
+    ("scripts/install.sh", {}, "release install script"),
     ("scripts/api-coverage.mjs", {}, "compatibility docs check (run by the plan job)"),
     ("scripts/*-inventory.mjs", {}, "API inventory generators"),
     ("sdk/*", {}, "TypeScript SDK (no CI gate yet)"),

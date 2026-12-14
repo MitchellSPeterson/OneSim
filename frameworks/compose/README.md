@@ -49,9 +49,6 @@ children on drag or long press and supplies touch handles, a magnifier, and a se
 `DisableSelection` excludes its subtree. Copy uses the desktop or browser clipboard. Read aloud
 uses macOS speech, Windows System.Speech, Speech Dispatcher on Linux, or browser speech synthesis.
 
-Not yet: `Icon`/`Image`, lazy lists and scrolling, navigation, dialogs, animations, ripples,
-`R.string`, `painterResource`, `ViewModel`.
-
 
 ### Bundled fonts
 
@@ -79,4 +76,4 @@ bars and rails, drawers and tab rows are ported; tab rows are laid out by the ho
 measures the tabs. A small `androidx.compose.animation.core` (`Animatable`, specs, `animate*AsState`) backs them.
 
 Not yet: `Icon`/`Image`, lazy lists and `verticalScroll`, ui `Dialog`, `AnimatedVisibility`/`AnimatedContent`,
-`AnnotatedString`, custom fonts, resources (`R.string`, `painterResource`), `ViewModel`.
+`R.string`, `painterResource`, `ViewModel`.

@@ -6,6 +6,7 @@
 //! `type:TEXT`, `key:backspace|enter`, `toggle` (Cmd+R), `dark` (Cmd+D), `snap:PATH` (PNG of the window as
 //! presented), `quit`. Points are device points, like the headless `--click` steps.
 
+use onesim_protocol::{Appearance, ScenePhase};
 use onesim_render::DragPhase;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -14,6 +15,20 @@ use std::time::Duration;
 pub enum Step {
     Wait(Duration),
     Click(f64, f64),
+    ClickLabel {
+        label: String,
+        fallback: Option<(f64, f64)>,
+    },
+    DoubleClick {
+        label: Option<String>,
+        x: Option<f64>,
+        y: Option<f64>,
+    },
+    LongPress {
+        label: Option<String>,
+        x: Option<f64>,
+        y: Option<f64>,
+    },
     Scroll(f64, f64, f64, f64),
     Drag(f64, f64, f64, f64),
     DragPhase(DragPhase, f64, f64),
@@ -21,6 +36,12 @@ pub enum Step {
     Key(String),
     Toggle,
     Dark,
+    SetAppearance(Appearance),
+    OpenUrl(String),
+    SetScenePhase(ScenePhase),
+    AssertText(String),
+    AssertAbsent(String),
+    Panel,
     Snap(PathBuf),
     Quit,
 }
@@ -48,6 +69,7 @@ pub fn parse(src: &str) -> Result<Vec<Step>, String> {
                 "key" => Step::Key(arg.to_string()),
                 "toggle" => Step::Toggle,
                 "dark" => Step::Dark,
+                "panel" => Step::Panel,
                 "snap" => Step::Snap(arg.into()),
                 "quit" => Step::Quit,
                 other => return Err(format!("unknown script step {other:?}")),

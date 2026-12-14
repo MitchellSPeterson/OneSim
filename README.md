@@ -7,7 +7,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/MitchellSPeterson/OneSim/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/MitchellSPeterson/OneSim/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
 </p>
 
@@ -29,32 +28,48 @@
 
 ## Quick start
 
-With Rust stable and a Swift toolchain (Xcode or Command Line Tools on macOS, [swift.org](https://www.swift.org/install/) on Linux and Windows), clone the repository and run the counter. Windows also needs [Git for Windows](https://gitforwindows.org) for its Bash.
+Install a prebuilt release binary on macOS or Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/MitchellSPeterson/OneSim/main/scripts/install.sh | bash
+```
+
+Or build from source with Rust stable (plus Node.js for Expo, a Swift toolchain for SwiftUI, or Java 17+ for Compose):
 
 ```sh
 git clone https://github.com/MitchellSPeterson/OneSim.git OneSim
 cd OneSim
+cargo run -p onesim-cli -- open examples/expo-counter
+```
+
+`onesim open` auto-detects Expo / React Native, SwiftUI, and Jetpack Compose projects, starts Metro automatically for Expo, and opens a GPU-accelerated interactive window with a Dev Panel, Redbox error overlay, element inspector, hot reload, and flow test recorder.
+
+Run a headless scripted test from the CLI or a recorded JSON flow:
+
+```sh
 cargo run -p onesim-cli -- run \
   examples/swiftui-counter \
   --root-view CounterView \
   --click Increment \
   --screenshot counter.png --inspect
+
+cargo run -p onesim-cli -- test path/to/onesim-flow.json
 ```
 
-OneSim compiles the SwiftUI example, taps **Increment**, and saves `counter.png`. The printed UI tree contains `Count: 1`. This runs without an iOS Simulator, Chromium, or a GPU.
+`onesim run` compiles the SwiftUI example, taps **Increment**, and saves `counter.png` without an iOS Simulator, Chromium, or a GPU.
 
 For Expo, Compose, browser builds, and CLI input options, see the [getting-started guide](docs/getting-started.md).
 
 ## Native window
 
-Open the SwiftUI showcase or an Expo app served by Metro. The window tries the GPU first and falls back to CPU rendering if needed.
+The native window is built by default. Open any SwiftUI, Compose, or Expo project with `open`, or attach directly to a running Metro server:
 
 ```sh
-cargo run -p onesim-cli --features window -- window examples/swiftui-showcase
-cargo run -p onesim-cli --features window -- expo --url http://localhost:8081 --window
+cargo run -p onesim-cli -- open examples/swiftui-showcase
+cargo run -p onesim-cli -- open http://localhost:8081
 ```
 
-Use `--renderer cpu` to select the CPU presenter or Cmd+R / F5 to switch presenters in the same session. For headless GPU captures, build with `--features gpu` and use `--renderer gpu`. [Renderer migration and compatibility](docs/rendering.md) · [v0.3 benchmarks](docs/benchmarks/v0.3-gpu.md)
+The window tries the GPU first and falls back to CPU rendering if needed. Use `--renderer cpu` to select the CPU presenter, Cmd+R / F5 to switch presenters in the same session, and Cmd+/ (or F12) to toggle the Dev Panel. For slim headless-only builds, pass `--no-default-features`. For headless GPU captures, use `--renderer gpu`. [Renderer migration and compatibility](docs/rendering.md) · [v0.3 benchmarks](docs/benchmarks/v0.3-gpu.md)
 
 ## Framework support
 

@@ -623,3 +623,89 @@ fn leaving_the_foreground_cancels_a_held_touch() {
     assert!(!lifecycle_text(&mut host, &id).contains("gesture:end"));
     host.stop_session(&id).unwrap();
 }
+
+#[test]
+fn interactive_controls_and_reload_reset_guest_cleanly() {
+    use onesim_host::HostEvent;
+    let mut host = Host::new();
+    let id = host.create_session(params(GUEST)).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    host.events(&id).unwrap().subscribe_typed(tx);
+    host.start_session(&id).unwrap();
+
+    // Dynamic Type and iOS version updates succeed and keep running.
+    host.set_dynamic_type(&id, DynamicTypeSize::Accessibility2).unwrap();
+    host.set_os_version(&id, IosVersion::Ios26).unwrap();
+    assert_eq!(host.status(&id).unwrap()["os_version"], "26.5");
+
+    // Increment counter so tree version advances past 1.
+    let (_, root) = host.inspect(&id).unwrap();
+    let f = find(&root, &|n| n.role.as_deref() == Some("button")).unwrap().frame;
+    host.pointer(&id, PointerEvent::new(PointerKind::Click, f.x + f.width / 2.0, f.y + f.height / 2.0)).unwrap();
+    let (v_before, root) = host.inspect(&id).unwrap();
+    assert!(v_before > 1);
+    assert!(find(&root, &|n| n.text.as_deref() == Some("Count: 1")).is_some());
+
+    // Record and clear errors.
+    host.record_error(&id, "build", "compile oops".into()).unwrap();
+    assert!(host.errors(&id).unwrap().iter().any(|e| e.source == "build" && e.message == "compile oops"));
+    host.clear_errors(&id).unwrap();
+    assert!(host.errors(&id).unwrap().is_empty());
+
+    // Reload via prepare_reload + apply_reload: restarts process, accepts tree v1 again, clears build errors, no spurious crash.
+    host.record_error(&id, "build", "stale error".into()).unwrap();
+    let plan = host.prepare_reload(&id).unwrap();
+    let bin = plan.build().unwrap();
+    host.apply_reload(&id, bin).unwrap();
+    assert_eq!(host.state(&id).unwrap(), State::Running);
+    let (_, root) = host.inspect(&id).unwrap();
+    assert!(find(&root, &|n| n.text.as_deref() == Some("Count: 0")).is_some());
+    assert!(!host.errors(&id).unwrap().iter().any(|e| e.source == "build"));
+
+    // Also test synchronous reload_session.
+    host.pointer(&id, PointerEvent::new(PointerKind::Click, f.x + f.width / 2.0, f.y + f.height / 2.0)).unwrap();
+    host.reload_session(&id).unwrap();
+    let (_, root) = host.inspect(&id).unwrap();
+    assert!(find(&root, &|n| n.text.as_deref() == Some("Count: 0")).is_some());
+
+    // Drain events and ensure no spurious "crashed" stopped event was emitted across reloads.
+    while let Ok(ev) = rx.try_recv() {
+        if let HostEvent::RuntimeStopped { reason } = ev {
+            assert_ne!(reason, "crashed", "reload must not emit a crashed stop event");
+        }
+    }
+    host.stop_session(&id).unwrap();
+}
+
+#[test]
+fn switch_platform_updates_device_and_rejects_invalid() {
+    let dir = std::env::temp_dir().join(format!("onesim-rn-switch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rn = alias(dir.join("fake-rn-switch"));
+    let mut host = Host::new();
+
+    // Non-RN session rejects switch_platform; Android session rejects set_os_version.
+    let sid = host.create_session(params(GUEST)).unwrap();
+    assert_eq!(host.switch_platform(&sid, "android").unwrap_err().code, ErrorCode::Unsupported);
+
+    let p = serde_json::json!({"framework": "expo", "app_path": rn, "prebuilt": true, "metroUrl": "http://localhost:1"});
+    let id = host.create_session(serde_json::from_value(p).unwrap()).unwrap();
+    assert_eq!(host.switch_platform(&id, "web").unwrap_err().code, ErrorCode::BadRequest);
+    host.start_session(&id).unwrap();
+    assert_eq!(host.status(&id).unwrap()["platform"], "ios");
+
+    host.switch_platform(&id, "android").unwrap();
+    let st = host.status(&id).unwrap();
+    assert_eq!(st["platform"], "android");
+    assert_eq!(st["device"], "pixel-10a");
+    assert_eq!(host.state(&id).unwrap(), State::Running);
+    assert_eq!(host.set_os_version(&id, IosVersion::Ios27).unwrap_err().code, ErrorCode::Unsupported);
+
+    host.switch_platform(&id, "ios").unwrap();
+    let st = host.status(&id).unwrap();
+    assert_eq!(st["platform"], "ios");
+    assert_eq!(st["device"], "iphone-18-pro");
+
+    host.stop_session(&id).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

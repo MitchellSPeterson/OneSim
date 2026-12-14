@@ -1,5 +1,8 @@
 # CI
 
+> [!NOTE]
+> GitHub Actions CI workflows and required status checks are removed and disabled for now. Run checks locally with `scripts/ci-local.sh`. Only `.github/workflows/release.yml` remains active for `v*` tag releases.
+
 CI runs only the checks a change affects, and a pull request runs none until it is ready to merge. There are three levels:
 
 | Level | When | What runs | Workflow |
