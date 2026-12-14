@@ -81,6 +81,8 @@ MATRIX = [
     ("animation behavior harness", ["scripts/test-animation-behavior.py"], {"swiftui"}, {"swiftui"}),
     ("fonts", ["assets/fonts/Inter.ttf"], {"rust"} | NATIVE, ALL),
     ("pinned versions", ["docs/compatibility/versions.json"], set(), ALL),
+    ("release packaging", ["scripts/package-release.sh"], set(), {"rust"}),
+    ("release install", ["scripts/install.sh"], set(), set()),
 ]
 
 

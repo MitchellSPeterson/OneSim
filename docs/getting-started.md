@@ -2,11 +2,40 @@
 
 # Getting started
 
-Run one of the example apps, interact with it by label, and save the resulting screen to a PNG.
+Open any Expo / React Native, SwiftUI, or Jetpack Compose app in an interactive window, record UI flows, or run headless checks from the CLI.
 
-## Run the SwiftUI counter
+## Install or build
 
-Install Rust stable and a Swift toolchain: Xcode or Command Line Tools on macOS, or the [swift.org toolchain](https://www.swift.org/install/) on Linux and Windows. On Windows, also install [Git for Windows](https://gitforwindows.org); OneSim runs its build scripts with its Bash (set `SIMCORE_BASH` to use another). From a checkout of OneSim, run the counter.
+Install a prebuilt binary on macOS or Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/MitchellSPeterson/OneSim/main/scripts/install.sh | bash
+```
+
+Or run from a source checkout with Rust stable. You also need Node.js for Expo, a Swift toolchain (Xcode, Command Line Tools, or [swift.org](https://www.swift.org/install/)) for SwiftUI, or Java 17+ for Compose. On Windows, install [Git for Windows](https://gitforwindows.org) for Bash build scripts (`SIMCORE_BASH` overrides).
+
+## Open an app interactively
+
+Point `onesim open` at any project directory, `.swift`/`.kt` file, or Metro URL. For Expo projects, OneSim checks dependencies, starts Metro automatically, and shuts Metro down when the window closes.
+
+```sh
+cargo run -p onesim-cli -- open examples/expo-counter
+cargo run -p onesim-cli -- open examples/swiftui-showcase
+cargo run -p onesim-cli -- open examples/compose-counter
+cargo run -p onesim-cli -- open http://localhost:8081
+```
+
+Inside the window, use the Dev Panel (toggle with `Cmd+/` or `F12`) to switch Expo between iOS and Android, cycle devices, toggle Dark Mode and iOS 26/27 looks, adjust Dynamic Type, send deep-link URLs, simulate location/permissions, inspect elements (`Cmd+I`), view Redbox errors, watch files for SwiftUI/Compose hot reload (`Cmd+Shift+R`), and record or replay tests (`Cmd+Shift+T`).
+
+## Record and run flow tests
+
+Click **Record** in the Dev Panel (`Cmd+Shift+T`), interact with the app, add text assertions in Inspect mode, and click **Save Flow** to write `onesim-flow.json`. Replay it headlessly in CI with `onesim test`:
+
+```sh
+cargo run -p onesim-cli -- test onesim-flow.json
+```
+
+## Run the SwiftUI counter headlessly
 
 Apple's SF Pro and SF Symbols ship only with macOS. On Linux and Windows, OneSim renders with the bundled Inter and Phosphor fallbacks, the same as `SIMCORE_FALLBACK=1` on macOS.
 
@@ -74,26 +103,27 @@ The PNG uses the Pixel 10a profile. See the [Compose guest guide](../frameworks/
 
 ## Preview an app in a native window
 
-Build with the `window` feature and open the SwiftUI showcase.
+The native window is built by default (`onesim open` opens it with the Dev Panel; `onesim window` and `onesim expo --window` open the bare viewport):
 
 ```sh
-cargo run -p onesim-cli --features window -- window examples/swiftui-showcase
+cargo run -p onesim-cli -- open examples/swiftui-showcase
+cargo run -p onesim-cli -- window examples/swiftui-showcase
 ```
 
-For an Expo app, start Metro as above and pass `--window` to `expo`.
+For an Expo app with an already-running Metro server:
 
 ```sh
-cargo run -p onesim-cli --features window -- expo --url http://localhost:8081 --window
+cargo run -p onesim-cli -- expo --url http://localhost:8081 --window
 ```
 
-The window tries the GPU first. Its title shows the active backend. Use `--renderer cpu` to start on the CPU, or press Cmd+R or F5 to switch during the session.
+The window tries the GPU first. Its title shows the active backend. Use `--renderer cpu` to start on the CPU, or press Cmd+R or F5 to switch during the session. Build with `--no-default-features` if you want a headless-only binary without window/GPU dependencies.
 
 ## Capture a screenshot with the GPU
 
-Headless captures default to CPU rendering. Build with the `gpu` feature and pass `--renderer gpu` to require a usable adapter.
+Headless captures default to CPU rendering. Pass `--renderer gpu` to require a usable adapter (or build with `--no-default-features --features gpu` if you only need headless GPU captures without the window stack).
 
 ```sh
-cargo run -p onesim-cli --features gpu -- run examples/swiftui-showcase \
+cargo run -p onesim-cli -- run examples/swiftui-showcase \
   --renderer gpu --screenshot showcase.png
 ```
 

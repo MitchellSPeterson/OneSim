@@ -14,20 +14,42 @@ mod v1;
 mod ws;
 
 use onesim_protocol::*;
-use onesim_frame::{DragSample, EnvChange, Input, OpError, OpReport};
+use onesim_frame::{DragSample, EnvChange, Framework, Input, OpError, OpReport};
 use onesim_render::{Fonts, Scene};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 pub use events::{EventLog, HostEvent};
 pub use process::onesim_home;
+use process::{build_app, is_prebuilt};
 pub use rpc::Server;
 pub use session::{device, Device, State, DEVICES};
 pub use v1::COMMANDS;
 pub use ws::serve_ws;
-use session::Session;
+use session::{Session, BUILD_TIMEOUT};
 use settle::STARTUP_MAX;
+
+/// Off-thread build descriptor for reloading a SwiftUI or Compose guest without dropping the active session.
+#[derive(Debug, Clone)]
+pub struct ReloadPlan {
+    pub id: String,
+    params: CreateSessionParams,
+    is_compose: bool,
+    prebuilt: bool,
+}
+
+impl ReloadPlan {
+    /// Build a fresh guest binary; the running session stays alive if the build fails.
+    pub fn build(&self) -> Result<PathBuf, ApiError> {
+        if self.prebuilt || is_prebuilt(&self.params) {
+            return Ok(PathBuf::from(&self.params.app_path));
+        }
+        build_app(&self.id, &self.params, self.is_compose, BUILD_TIMEOUT, |_| {})
+    }
+}
 
 pub(crate) fn err(code: ErrorCode, msg: impl Into<String>) -> ApiError {
     ApiError::new(code, msg)
@@ -338,6 +360,13 @@ impl Host {
         Ok(f(&scene, fonts, version))
     }
 
+    /// Access the shared font registry even when a session has no laid-out scene yet (e.g., error Redbox overlays).
+    pub fn with_fonts<R>(&mut self, f: impl FnOnce(&mut Fonts) -> R) -> R {
+        let mut fonts_guard = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
+        let fonts = fonts_guard.get_or_insert_with(Fonts::new);
+        f(fonts)
+    }
+
     /// Current deterministic animation clock in milliseconds (starts at `0.0`).
     pub fn clock_ms(&mut self, id: &str) -> Result<f64, ApiError> {
         Ok(self.get(id)?.frame.view().clock.clock_ms)
@@ -514,6 +543,123 @@ impl Host {
         check_device_platform(&dev, &s.params.platform)?;
         s.params.device = Some(dev.name.to_string());
         s.set_env(EnvChange { device: Some(dev.name.into()), viewport: Some(dev.viewport), scale: Some(dev.scale), ..Default::default() })
+    }
+
+    /// Update Dynamic Type text size (`UIContentSizeCategory`).
+    pub fn set_dynamic_type(&mut self, id: &str, size: DynamicTypeSize) -> Result<(), ApiError> {
+        self.get(id)?.set_env(EnvChange { dynamic_type: Some(size), ..Default::default() })
+    }
+
+    /// Switch the simulated iOS release (`26.5` or `27.2`). Refused for Android sessions.
+    pub fn set_os_version(&mut self, id: &str, version: IosVersion) -> Result<(), ApiError> {
+        let s = self.get(id)?;
+        if s.env().device.android {
+            return Err(err(ErrorCode::Unsupported, "iOS version does not apply to Android sessions"));
+        }
+        s.params.os_version = Some(version);
+        s.set_env(EnvChange { ios: Some(version), ..Default::default() })
+    }
+
+    /// Snapshot the build metadata needed to compile a SwiftUI or Compose guest off the UI thread.
+    pub fn prepare_reload(&mut self, id: &str) -> Result<ReloadPlan, ApiError> {
+        let s = self.get(id)?;
+        if s.is_rn() && !s.params.prebuilt {
+            return Err(err(ErrorCode::Unsupported, "prepare_reload is for compiled guests; use reload_session for React Native"));
+        }
+        Ok(ReloadPlan {
+            id: s.id.clone(),
+            params: s.params.clone(),
+            is_compose: s.is_compose(),
+            prebuilt: s.params.prebuilt,
+        })
+    }
+
+    /// Swap in a freshly built SwiftUI or Compose guest binary without dropping session configuration.
+    pub fn apply_reload(&mut self, id: &str, binary: PathBuf) -> Result<(), ApiError> {
+        let (framework, env, launch_url) = {
+            let s = self.get(id)?;
+            if s.is_rn() && !s.params.prebuilt {
+                return Err(err(ErrorCode::Unsupported, "apply_reload is for compiled guests"));
+            }
+            (s.frame.view().framework, *s.env(), s.params.launch_url.clone())
+        };
+        self.get(id)?.restart_with_cmd(Command::new(&binary), framework, env)?;
+        let _ = self.get(id)?.refresh();
+        if let Some(url) = launch_url.filter(|_| !self.sessions[id].is_rn()) {
+            self.open_url(id, &url)?;
+        }
+        Ok(())
+    }
+
+    /// Reload a session: in-process JS reload for React Native, rebuild-then-restart for SwiftUI and Compose.
+    pub fn reload_session(&mut self, id: &str) -> Result<(), ApiError> {
+        if self.get(id)?.is_rn() && !self.get(id)?.params.prebuilt {
+            return self.get(id)?.reload();
+        }
+        let plan = self.prepare_reload(id)?;
+        let bin = match plan.build() {
+            Ok(bin) => bin,
+            Err(e) => {
+                if let Ok(s) = self.get(id) {
+                    s.push_error("build", e.message.clone());
+                }
+                return Err(e);
+            }
+        };
+        self.apply_reload(id, bin)
+    }
+
+    /// Switch an Expo / React Native session between `"ios"` and `"android"`, respawning the guest against Metro.
+    pub fn switch_platform(&mut self, id: &str, platform: &str) -> Result<(), ApiError> {
+        if !matches!(platform, "ios" | "android") {
+            return Err(err(ErrorCode::BadRequest, format!("unknown platform {platform:?} (\"ios\", \"android\")")));
+        }
+        let dev_name = if platform == "android" {
+            onesim_render::DEFAULT_ANDROID_DEVICE
+        } else {
+            onesim_render::DEFAULT_DEVICE
+        };
+        let dev = *device(dev_name).expect("default device exists");
+        let (cmd, env) = {
+            let s = self.get(id)?;
+            if !s.is_rn() {
+                return Err(err(ErrorCode::Unsupported, "platform switching exists only for react-native sessions"));
+            }
+            if s.params.platform == platform {
+                return Ok(());
+            }
+            s.params.platform = platform.into();
+            s.params.device = Some(dev.name.into());
+            let mut env = *s.env();
+            env.device = dev;
+            env.viewport = dev.viewport;
+            env.scale = dev.scale;
+            if s.state() == State::Created {
+                s.frame = onesim_frame::FrameLoop::new(Framework::ReactNative, env);
+                return Ok(());
+            }
+            let cmd = if s.params.prebuilt || is_prebuilt(&s.params) {
+                Command::new(&s.params.app_path)
+            } else {
+                s.rn_command()
+            };
+            (cmd, env)
+        };
+        self.get(id)?.restart_with_cmd(cmd, Framework::ReactNative, env)?;
+        let _ = self.scene_within(id, STARTUP_MAX);
+        Ok(())
+    }
+
+    /// Record a diagnostic or build error against a session.
+    pub fn record_error(&mut self, id: &str, source: &str, message: String) -> Result<(), ApiError> {
+        self.get(id)?.push_error(source, message);
+        Ok(())
+    }
+
+    /// Clear recorded errors and stderr logs for a session.
+    pub fn clear_errors(&mut self, id: &str) -> Result<(), ApiError> {
+        self.get(id)?.clear_errors();
+        Ok(())
     }
 
     /// Hide the software keyboard by blurring the focused field (nothing happens without one).

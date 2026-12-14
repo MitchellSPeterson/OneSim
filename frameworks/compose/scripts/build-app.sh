@@ -22,7 +22,11 @@ KFLAGS=(-jvm-target 17 -Xplugin="$PLUGIN" -nowarn -Xsuppress-version-warnings)
 
 # 1. Framework (cached by the hash of its sources and the toolchain).
 HASH="$( (cd "$HERE" && find src jvm -name '*.kt' -type f | LC_ALL=C sort | xargs $SHA; echo "$KOTLINC") | $SHA | cut -c1-16)"
-FW_DIR="$HOME_DIR/target/compose/framework-$HASH"
+if [ -f "$HOME_DIR/Cargo.toml" ]; then
+  FW_DIR="$HOME_DIR/target/compose/framework-$HASH"
+else
+  FW_DIR="${SIMCORE_COMPOSE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/onesim}/compose/framework-$HASH"
+fi
 if [ ! -f "$FW_DIR/onesim-compose.jar" ]; then
   echo "onesim: compiling the Compose framework" >&2
   rm -rf "$FW_DIR.tmp" && mkdir -p "$FW_DIR.tmp"

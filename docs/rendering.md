@@ -62,25 +62,22 @@ renderer: cpu (fallback: GPU renderer unavailable: no adapter)
 
 ## Building with the GPU backend
 
+The `window` feature (which implies `gpu`) is enabled by default on `onesim-cli`:
+
 ```
-cargo build -p onesim-cli --features gpu
+cargo build -p onesim-cli
 onesim run App.swift --renderer gpu --screenshot out.png
 ```
 
-The default build has no GPU dependencies. Native GPU builds honor wgpu's `WGPU_BACKEND` override
-for adapter selection.
+Pass `--no-default-features` for a slim headless CPU-only build, or `--no-default-features --features gpu` for headless GPU captures without `winit`/`softbuffer`. Native GPU builds honor wgpu's `WGPU_BACKEND` override for adapter selection.
 
 ## Window
 
-`onesim window <app>` (SwiftUI, Compose) and `onesim expo --url <metro> --window` open a live session in a native
-window. Build with `cargo build -p onesim-cli --features window` (winit + softbuffer; implies `gpu`). Default builds
-do not have it. The other options (`--device`, `--dark`, `--click` ... applied before the window opens) are those of `run`.
+`onesim open <target>` (auto-detecting Expo, SwiftUI, Compose, or Metro URL), `onesim window <app>`, and `onesim expo --url <metro> --window` open a live session in a native window. The `window` feature is enabled by default (`--no-default-features` disables it). The other options (`--device`, `--dark`, `--click` ... applied before the window opens) are those of `run`.
 
-The window fits a fixed device viewport to the monitor. Render scale is the physical window width divided by the viewport
-width in points. Hit testing maps cursor positions back to that viewport through the shared scene. The window accepts
-clicks, wheel or trackpad scroll, live left-drag, text, Backspace and Enter. SwiftUI and Compose use the host's scroll
-physics. SwiftUI sliders track the pointer and sheets follow a swipe. React Native receives live start, move and end
-touches on the original Fabric target. Pointer moves and wheel events coalesce before the next draw.
+`onesim open` starts with a collapsible 280 pt Dev Panel next to the phone viewport (`--no-panel` hides it at launch). The panel exposes platform switching (Expo iOS/Android), device cycling, iOS 26/27 toggle, appearance, Dynamic Type, scene phase, deep-link URL input, simulated Expo location and permissions, element inspection, flow recording/replay/export, Redbox error viewing, and SwiftUI/Compose file-watch hot reload.
+
+The window fits the device viewport (and Dev Panel when open) to the monitor. Render scale is the physical window width divided by the total width in points. Hit testing maps cursor positions back to phone or panel points through the shared scene. Phone input accepts clicks, wheel or trackpad scroll, live left-drag, text, Backspace and Enter. SwiftUI and Compose use the host's scroll physics. SwiftUI sliders track the pointer and sheets follow a swipe. React Native receives live start, move and end touches on the original Fabric target. Pointer moves and wheel events coalesce before the next draw.
 
 **Backend.** `--renderer` / `SIMCORE_RENDERER`: unset or `auto` is GPU first here (interactive, not headless), CPU when
 no adapter; `gpu` fails at startup instead of falling back; `cpu` is tiny-skia through softbuffer. The GPU path is
@@ -100,9 +97,14 @@ live mode (no waiting for the guest after the first layout), so their animations
 
 | key | |
 |---|---|
+| Cmd+/ / F12 | toggle the Dev Panel |
+| Cmd+Shift+R | hot-reload the app (Metro JS reload, or incremental SwiftUI/Compose rebuild) |
+| Cmd+I | toggle element inspector |
+| Cmd+Shift+T | start or stop recording a UI flow |
 | Cmd+R / F5 | switch GPU and CPU presenters live (same session and scene) |
 | Cmd+D | toggle dark appearance |
-| Cmd+S | write `onesim-window.png` (the window as presented) |
+| Cmd+S | write `onesim-window.png` (clean phone screenshot without the Dev Panel) |
+| Escape | close Redbox or unpin inspected element |
 
 **Diagnostics.** The title and a stderr line give backend, adapter, surface format and any fallback reason.
 `SIMCORE_FRAME_STATS=1` prints one line per second:
