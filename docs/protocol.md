@@ -46,7 +46,7 @@ Mismatched major version → `protocol_version` error.
 | `send_keyboard_event` | `{"session_id","event":{...,"source"?:"human"\|"scripted"}}` | `{}` (text editing in section D and SwiftUI physical keys in section Z) |
 | `send_pencil_event` | `{"session_id","x","y","phase","pose"?}` | `{"handled":bool}` (SwiftUI, section Z) |
 | `tick` | `{"session_id","dt_ms":f64}` | `{"clock_ms":f64,"animating":bool}` (advance deterministic clock by one step) |
-| `wait` | `{"session_id","ms":f64}` | `{"clock_ms":f64,"animating":bool}` (advance clock in 16 ms frames) |
+| `wait` | `{"session_id","ms":f64}` | `{"clock_ms":f64,"animating":bool}` (advance clock in 1000/60 ms 60 Hz frames) |
 | `capture_screenshot` | `{"session_id","path":"out.png"?}` | `{"width","height","path"}` or `{"width","height","png_base64"}` |
 | `inspect_ui_tree` | `{"session_id"}` | `{"tree_version", "root": UiNode}` |
 | `get_errors` | `{"session_id"}` | `{"errors":[{"message","source"}]}` |
@@ -184,7 +184,7 @@ Hosts ignore unknown modifier keys. Guests never send kinds a host doesn't list 
 | `divider` | – (hairline, 1px at device scale, separator color; spans the cross axis of the enclosing stack) |
 | `scroll` | `"axis": "vertical"\|"horizontal"`, `"child": ViewNode`. Child is proposed unbounded on the axis. Host keeps the scroll offset per node id across trees; it changes via `scroll` pointer events. Clips. |
 | `list` | `"style": "insetGrouped"\|"grouped"\|"plain"\|"inset"\|"sidebar"`, `"sections": [{"header": String?, "footer": String?, "rows": [ViewNode]}]` (view headers, collapsible sections and row state: section T). Rows outside any `Section` form their own headerless section. `ForEach`/`if` inside lists are already flattened into rows by the guest. Scrolls like `scroll` (vertical). |
-| `navigation` | `"title": String?`, `"displayMode": "large"\|"inline"`, `"back": {"action": u64, "label": String}?`, `"content": ViewNode`. The top of the stack only. The guest owns the push/pop path. Optional `"chrome"` carries the active screen’s toolbar and search configuration. |
+| `navigation` | `"title": String?`, `"displayMode": "large"\|"inline"`, `"back": {"action": u64, "label": String}?`, `"depth"?: usize`, `"screenId"?: String`, `"backSwipe"?: u64`, `"under"?: ViewNode`, `"content": ViewNode`. Optional `"chrome"` carries the active screen’s toolbar and search configuration. `"depth"`, `"screenId"`, `"backSwipe"`, and `"under"` carry the stack depth, push/pop transition key, interactive left-edge swipe action, and previous screen subtree for parallax/swipe-back. |
 | `toggle` | `"isOn": bool`, `"action": u64` (flips it), `"label": ViewNode`, `"disabled"?: bool` |
 | `stepper` | `"label": ViewNode`, `"decrement": u64?`, `"increment": u64?` (null = at bound, rendered disabled) |
 | `text_field` | `"placeholder": String`, `"text": String`, `"field": u64` |
@@ -490,8 +490,8 @@ its existing focus + software-keyboard machinery.
   has moved 10 pt along the axis of a scroll view under it (the innermost one scrolling that way, so a vertical drag on
   a horizontal carousel scrolls the list around it; a drag across every scroll view's axis stays JS's), the host
   sends `{"type":"touch_ask","ask":n}` after that touch `move`, keeps sending JS the moves, and waits for the guest's
-  `{"type":"touch_answer","ask":n,"captured":bool}`, sent once it has dispatched every touch before the ask.
-  `captured`: a react-native-gesture-handler recognizer activated (a pan, a long press already held). JS keeps the
+  `{"type":"touch_answer","ask":n,"captured":bool,"simultaneous"?:bool}`, sent once it has dispatched every touch before the ask.
+  `captured`: a react-native-gesture-handler recognizer activated (a pan, a long press already held). When `"simultaneous": true`, JS and the scroll view track concurrently without cancelling JS touches. Otherwise JS keeps the
   touch when `captured`, or when a JS responder that blocks native ones contains the scroll view: guest → host
   `{"type":"js_responder","tag"}` on `setIsJSResponder(node, true, blockNativeResponder: true)` (a PanResponder's
   grant), `"tag": null` when released, like RCTScrollView's `_shouldDisableScrollInteraction` (a responder inside the
@@ -504,8 +504,8 @@ its existing focus + software-keyboard machinery.
   A vertical scroll pulling down past the top (offset already 0) is reported like iOS rubber-banding:
   begin at 0, `scroll` with the negative overscroll `y`, end at 0. Pulled 100 pt or more, the guest fires
   `topRefresh` on the scroll view's `PullToRefreshView` child (RN `RefreshControl`) unless it is already refreshing.
-- Guest → host `{"type":"scroll_to","tag","x","y"}` for the `scrollTo` / `scrollToEnd` commands
-  (`scrollToEnd`: `x`/`y` = `"end"`); host sets the offset (clamped), re-renders and replies
+- Guest → host `{"type":"scroll_to","tag","x","y","animated"?:bool}` for the `scrollTo` / `scrollToEnd` commands
+  (`scrollToEnd`: `x`/`y` = `"end"`); host sets or springs (`animated: true`) the offset, re-renders and replies
   with a `scroll` message (phase `end`).
 - `contentOffset` prop sets the initial offset.
 - `scrollEnabled={false}`: the user cannot scroll it. Drags and the wheel skip it (the touch stays JS's, or an outer
@@ -1063,7 +1063,7 @@ Existing `vstack`, `hstack`, and `scroll` documents parse unchanged. New fields 
 | `geometry` | `"proposal": [w, h]` (the size the guest built the child with), `"child": ViewNode`. The host lays the child out in the parent's finite proposal and, when that differs from `proposal` by more than half a point, sends a `geometry` message. |
 | `viewThatFits` | `"axes": "both"\|"horizontal"\|"vertical"` (default `"both"`), `"children": [ViewNode]`. The host shows the first child that fits on those axes, else the last. An unbounded axis always fits. |
 
-`vstack` / `hstack` gain `"pinned": "headers"\|"footers"\|"both"` when a lazy stack asks for pinned section views. The host pins a descendant marked with the `pin` modifier; section footers are not pinned. `scroll` gains `"indicators": "automatic"\|"hidden"`. Indicators are not drawn either way.
+`vstack` / `hstack` gain `"pinned": "headers"\|"footers"\|"both"` when a lazy stack asks for pinned section views. The host pins a descendant marked with the `pin` modifier; section footers are not pinned. `scroll` accepts `"axis": "vertical"\|"horizontal"\|"both"` and `"indicators": "automatic"\|"hidden"`. Indicators are not drawn either way.
 
 ### Modifiers
 
@@ -1074,6 +1074,10 @@ Existing `vstack`, `hstack`, and `scroll` documents parse unchanged. New fields 
 | `{"gridCellColumns": u32}` | `.gridCellColumns(_:)`. Read by `grid`; no effect elsewhere. |
 | `{"contentMargins": Edges}` | `.contentMargins`. The length is already resolved onto the edges. Honored on `ScrollView` only. `ContentMarginPlacement.scrollIndicators` uses the same insets. |
 | `{"scrollIndicators": {"horizontal"?, "vertical"?}}` | `.scrollIndicators(_:axes:)`. Values `"automatic"`, `"visible"`, `"hidden"`. |
+| `{"scrollBounceBehavior": "automatic"\|"always"\|"basedOnSize"}` | `.scrollBounceBehavior(_:axes:)`. |
+| `{"scrollDisabled": bool}` | `.scrollDisabled(_:)`. |
+| `{"scrollClipDisabled": bool}` | `.scrollClipDisabled(_:)`. |
+| `{"rotation3d": {"angle", "axis": [x, y, z], "anchor"?: [x, y], "anchorZ"?: f64, "perspective"?: f64}}` | `.rotation3DEffect(_:axis:anchor:anchorZ:perspective:)`. Projected onto `VisualOp::Projection` around the laid-out bounds and anchor. |
 | `{"scrollTargetBehavior": "paging"\|"viewAligned"}` | `.scrollTargetBehavior`. A custom `ScrollTargetBehavior.updateTarget` is not called. |
 | `{"scrollTargetLayout": bool}` | `.scrollTargetLayout(isEnabled:)`. Direct children are scroll-target stops for `.viewAligned`. |
 | `{"scrollPosition": null}` | `.scrollPosition(id:)`. The id binding is `String` or `Int`. |
@@ -1083,7 +1087,7 @@ Existing `vstack`, `hstack`, and `scroll` documents parse unchanged. New fields 
 Guest → host, not version-gated (ids are structural paths):
 
 ```json
-{"type":"scroll_to_id","scroll":"<scroll node id>","target":"<id>","anchor":[x,y]}
+{"type":"scroll_to_id","scroll":"<scroll node id>","target":"<id>","anchor":[x,y],"animated"?:bool}
 ```
 
 `anchor` is a unit point and is omitted for the top-leading default. The host applies it on the next settle round without waiting for another tree. A target or scroll the current tree lacks waits for the next tree, then the request is dropped. C ABI: `simcore_send_line` (NUL-terminated JSON line).
@@ -1237,11 +1241,11 @@ Advances the guest's monotonic animation clock (`time` in ms; starts at 0). On n
 A React Native guest (`frameworks/react-native/guest/clock.js`) keeps its animation time on the session clock too, with the same two messages:
 
 - **Every `tick` is one display frame at `time`.** The host sends a React Native guest every tick, due or not (unlike a SwiftUI guest, which gets only the ticks it asks for), so work it starts between frames (a JS timer, a commit) never reads a lagging clock. The guest moves its clock to `time` (never backwards), runs the session timers due by then (earliest first), then every frame callback requested before the tick, each with `time` as its timestamp. Callbacks requested meanwhile wait for the next tick. Once the JS work the frame set off has run (a `runOnJS` → React commit → an effect that starts another animation), its new tree (if anything changed) goes out, then the `schedule` that answers the tick; every `tick` gets a `schedule`, also when nothing ran. Messages the host queued behind the tick (scroll positions after momentum) follow its answer.
-- **`schedule`**: `afterMs` is the time to the next frame while frame callbacks wait (frames fall on multiples of 16 ms of session time, so how a span is split into waits does not move them), else the time to the next session timer, else omitted. Outside a tick the guest sends one only when it needs a tick sooner than it last said (an animation starts while idle). A new guest instance (first start or reload) sends one at once, and carries on from the last `tick` time its predecessor heard.
-- **Between ticks time stands still**, but a frame requested from outside any frame (an event, a JS timer, a commit, UI-realm work that may have dirtied Reanimated mappers) still runs soon as a zero-time frame at the current time, as the next vsync would: a gesture-driven `useAnimatedStyle` or an animation's first frame shows without a tick, while running animations hold their values. Zero-time frames run only what was requested from outside a frame, at most once per 16 ms of real time (at once after a tick), so nothing spins. Reanimated's UI-runtime display link (which react-native-worklets re-requests after every frame) runs only when its queue has work or mappers may be dirty, so an app at rest lets the host stop ticking.
+- **`schedule`**: `afterMs` is the time to the next frame while frame callbacks wait (frames fall on multiples of 1000/60 ms (60 Hz) of session time, so how a span is split into waits does not move them), else the time to the next session timer, else omitted. Outside a tick the guest sends one only when it needs a tick sooner than it last said (an animation starts while idle). A new guest instance (first start or reload) sends one at once, and carries on from the last `tick` time its predecessor heard.
+- **Between ticks time stands still**, but a frame requested from outside any frame (an event, a JS timer, a commit, UI-realm work that may have dirtied Reanimated mappers) still runs soon as a zero-time frame at the current time, as the next vsync would: a gesture-driven `useAnimatedStyle` or an animation's first frame shows without a tick, while running animations hold their values. Zero-time frames run only what was requested from outside a frame, at most once per 1000/60 ms (one frame) of real time (at once after a tick), so nothing spins. Reanimated's UI-runtime display link (which react-native-worklets re-requests after every frame) runs only when its queue has work or mappers may be dirty, so an app at rest lets the host stop ticking.
 - **On the session clock:** `requestAnimationFrame` / `cancelAnimationFrame` of the React Native realm and Reanimated's UI realm (so `useFrameCallback`'s `FrameInfo.timestamp` / `timeSinceFirstFrame`, `useAnimatedStyle` mappers and every `withTiming` / `withSpring` / `withDecay` / `withRepeat` / `withSequence` / `withDelay`); `_getAnimationTimestamp`; the UI realm's `performance.now`; event timestamps of `useEvent` handlers; React Native Animated's animation time (`AnimationTimingUtils`' default provider, patched in the bundle, so `Animated.timing` / `spring` / `decay` with the JS driver); the Reanimated CSS engine's frames, delays and durations (a session timer at most a frame long runs on the next frame); and `LayoutAnimation`'s `onEnd`.
 - **On the wall clock:** JS timers (`setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask`), `Date.now`, the React Native realm's `performance.now` (React's scheduler), native navigation transition events (`SIMCORE_NAV_MS`), notification delivery, media playback and network. This mirrors a SwiftUI guest, whose session clock drives animations and timelines while Foundation timers and dispatch queues run in real time: timers are not animation time, and React's scheduler and app logic must keep running between ticks (a live viewer stops ticking once nothing animates).
-- **`--wait MS`** (CLI, `Host::wait`): the session clock moves `MS` in 16 ms frames (or to the guest's next due tick when sooner), and each frame waits until as much real time has passed, so JS timers and loads (fonts, images, fetches) started before or during the wait run too; then the host waits for the guest to go quiet. So `--wait N` advances every animation above by exactly `N` ms: a 600 ms linear `withTiming` started by a click is at 50% after `--click X --wait 300`, and so is one after `--wait 150 --wait 150`. `--wait 0` moves nothing. An endless animation (`withRepeat(..., -1)`) keeps asking for frames, and the wait still returns after `MS`. A screenshot without `--wait` shows the frame at the current session time (an animation a click started is at its first frame). Animations that integrate frame by frame (Reanimated's `withDecay` compounds its velocity on every frame) depend on where the frames fall, as on a device: the same waits give the same values, but the extra frame at the end of a split wait moves them slightly.
+- **`--wait MS`** (CLI, `Host::wait`): the session clock moves `MS` in 60 Hz frames (`1000/60` ms, or to the guest's next due tick when sooner), and each frame waits until as much real time has passed, so JS timers and loads (fonts, images, fetches) started before or during the wait run too; then the host waits for the guest to go quiet. So `--wait N` advances every animation above by exactly `N` ms: a 600 ms linear `withTiming` started by a click is at 50% after `--click X --wait 300`, and so is one after `--wait 150 --wait 150`. `--wait 0` moves nothing. An endless animation (`withRepeat(..., -1)`) keeps asking for frames, and the wait still returns after `MS`. A screenshot without `--wait` shows the frame at the current session time (an animation a click started is at its first frame). Animations that integrate frame by frame (Reanimated's `withDecay` compounds its velocity on every frame) depend on where the frames fall, as on a device: the same waits give the same values, but the extra frame at the end of a split wait moves them slightly.
 - Inputs: before a pointer, drag or key input, a guest whose clock lags the session clock gets a `tick` first (as for SwiftUI), so what the input starts begins at the right time.
 
 ### Host animation semantics
@@ -1250,7 +1254,7 @@ A React Native guest (`frameworks/react-native/guest/clock.js`) keeps its animat
 - Inserted/removed subtrees under an animated update play their `.transition` (defaulting to `.opacity` when no explicit transition is attached); removed subtrees render as non-interactive ghosts until settled.
 - Same-frame `.matchedGeometryEffect(isSource: false)` aligns the non-source subtree to its matching `isSource: true` frame during layout; cross-frame pairs morph bounds and cross-fade between exiting and entering nodes.
 - `.contentTransition` cross-fades (`.opacity` / `.symbolEffect`) or rolls (`.numericText`) text and symbol changes.
-- CLI: `--wait MS` steps the session clock deterministically in frame slices. Live viewers (`onesim window`, `onesim-web`) advance animations via `tick(dt)` while `is_animating` is true and go idle once settled.
+- CLI: `--wait MS` steps the session clock deterministically in frame slices; `--settle` advances until all finite animations, scroll/sheet/back springs, and indicator fades settle. Live viewers (`onesim window`, `onesim-web`) advance animations via `tick(dt)` while `is_animating` is true and go idle once settled.
 
 ## Q. v1 additions: SwiftUI controls (additive, protocol version stays 1)
 

@@ -30,7 +30,7 @@ func _children<V: View>(_ v: V, _ path: String) -> [Node] {
         // Emit the effective value where the view is evaluated. Navigation and presentation
         // can move the resulting node outside the modifier's wire subtree.
         if let transition = _Runtime.shared.envObjects[ObjectIdentifier(_ContentTransitionKey.self)] as? ContentTransition {
-            node["modifiers"] = ((node["modifiers"] as? [Node]) ?? []) + [["contentTransition": transition.wireName]]
+            node["modifiers"] = ((node["modifiers"] as? [Node]) ?? []) + [["contentTransition": transition.wireName(at: path, runtime: _Runtime.shared)]]
         }
         return [node]
     }
@@ -311,12 +311,14 @@ final class _Runtime {
     var pendingTransaction: Transaction? = nil
     var activeTransaction: Transaction? = nil
     var animSeen: [String: Any] = [:], animNow: [String: Any] = [:]
+    var numTransSeen: [String: Double] = [:], numTransNow: [String: Double] = [:]
     var clockMs: Double = 0
     var baseEpoch: Double = 1_700_000_000
     var nextScheduleMs: Double? = nil
     var lastScheduledMs: Double? = nil
     var tickHandlers: [() -> Void] = []
-    var completions: [(dueMs: Double, fn: () -> Void)] = []
+    var completionSeq: UInt64 = 0
+    var completions: [(id: UInt64, dueMs: Double, fn: () -> Void)] = []
     /// The app's scene phase (host `scene_phase`). `App.main` launches inactive; a bare root view starts active.
     var scenePhase = ScenePhase.active
     /// `.defaultAppStorage` in scope (nil = `UserDefaults.standard`).
@@ -329,6 +331,18 @@ final class _Runtime {
     #endif
 
     var currentDate: Date { Date(timeIntervalSince1970: baseEpoch + clockMs / 1000.0) }
+
+    @discardableResult
+    func addCompletion(dueMs: Double, _ fn: @escaping () -> Void) -> UInt64 {
+        completionSeq += 1
+        let id = completionSeq
+        completions.append((id: id, dueMs: dueMs, fn: fn))
+        return id
+    }
+
+    func cancelCompletion(_ id: UInt64) {
+        completions.removeAll { $0.id == id }
+    }
 
     func nextAnimToken() -> UInt64 {
         animToken += 1
@@ -455,12 +469,14 @@ final class _Runtime {
         let hadValues = swiftInput.publishedValues
         let previousChanges = changeSeen
         let previousAnimations = animSeen
+        let previousNumTrans = numTransSeen
         var tree = _evaluatePass()
         if hadValues || swiftInput.publishedValues {
             // Publishers can follow their readers in tree order.
             swiftInput.updateValues()
             changeSeen = previousChanges
             animSeen = previousAnimations
+            numTransSeen = previousNumTrans
             tree = _evaluatePass()
         }
         changePending += swiftInput.removalCallbacks(previous: previousInput)
@@ -488,6 +504,7 @@ final class _Runtime {
         layers = []; autoDismiss = nil; dismissHook = nil
         lifecycleNow = [:]; lifecycleOrder = []; changeNow = [:]; changePending = []
         animNow = [:]
+        numTransNow = [:]
         nextScheduleMs = nil; tickHandlers = []
         visualEffectIDs.removeAll(keepingCapacity: true)
         gestures = [:]; gesturesOff = false
@@ -515,6 +532,7 @@ final class _Runtime {
         visualEffectFrames = visualEffectFrames.filter { visualEffectIDs.contains($0.key) }
         changeSeen = changeNow
         animSeen = animNow
+        numTransSeen = numTransNow
         anchorScroll = anchorScrollNow   // a later button action (stack empty) can still scrollTo
         dirty = false
         #if !os(WASI)
@@ -566,7 +584,7 @@ final class _Runtime {
                 tree["modifiers"] = mods
                 if !tx.completions.isEmpty {
                     let durMs = anim._totalDuration * 1000.0
-                    for fn in tx.completions { completions.append((dueMs: clockMs + durMs, fn: fn)) }
+                    for fn in tx.completions { addCompletion(dueMs: clockMs + durMs, fn) }
                 }
             } else if !tx.completions.isEmpty {
                 for fn in tx.completions { fn() }
@@ -735,6 +753,10 @@ func _send(_ msg: Node) {
 func _sendScroll(_ scroll: String, _ target: String, _ anchor: UnitPoint?) {
     var m: Node = ["type": "scroll_to_id", "scroll": scroll, "target": target]
     if let anchor { m["anchor"] = [Double(anchor.x), Double(anchor.y)] }
+    let tx = _Runtime.shared.activeTransaction ?? _Runtime.shared.currentTransaction
+    if let tx, !tx.disablesAnimations, tx.animation != nil {
+        m["animated"] = true
+    }
     _send(m)
 }
 
@@ -817,7 +839,7 @@ func _applyLayout(_ line: String) {
         rt.clockMs = _f64(obj["time"])
         rt.nextScheduleMs = nil
         // Fire due animation completion callbacks.
-        var remaining: [(dueMs: Double, fn: () -> Void)] = []
+        var remaining: [(id: UInt64, dueMs: Double, fn: () -> Void)] = []
         var dueFns: [() -> Void] = []
         for c in rt.completions {
             if c.dueMs <= rt.clockMs + 0.5 { dueFns.append(c.fn) } else { remaining.append(c) }

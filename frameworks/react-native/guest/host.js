@@ -207,7 +207,8 @@ class Runtime {
     this.reqs = new Map(); // host requests in flight: id -> {res, rej}
     this.reqSeq = 0;
     this.scrolled = new Map(); // tag -> last reported [x,y]
-    this.shown = new Set(); // Modal tags that got topShow
+    this.shown = new Set(); // Modal tags / autofocus tags that got topShow / initial focus
+    this.shownModals = new Set(); // ModalHostView tags currently shown (for topDismiss on hide/unmount)
     this.alerts = []; // presentation layers (Alert.alert, ActionSheetIOS): [{layer, run: Map(action id -> handler), kind}], bottom to top
     this.nextLayoutAnim = null; // LayoutAnimation.configureNext waiting for its commit: {config, total ms, done}
     this.layoutAnim = null; // ... committed, rides on the next emitted tree
@@ -414,9 +415,10 @@ class Runtime {
     this.worklets.beforeEmit(this.rootChildren);
     const after = []; // events to dispatch once the tree is out (first emit of an image / visible modal)
     const found = { stacks: [], tabs: [], providers: [], headers: [] };
-    const ser = (n, parent) => {
-      this.parents.set(n.reactTag, parent);
-      const kind = NAV_KIND[n.viewName];
+    const liveModals = new Set();
+    const ser = (n, parent, isGhost = false) => {
+      if (!isGhost) this.parents.set(n.reactTag, parent);
+      const kind = isGhost ? null : NAV_KIND[n.viewName];
       if (kind) found[kind].push(n);
       const props = {};
       const animated = this.worklets.overlay(n.reactTag);
@@ -424,30 +426,43 @@ class Runtime {
         if (typeof v === 'function' || v === undefined) continue;
         props[k] = v;
       }
-      if (TEXT_INPUTS.has(n.viewName)) props.__simcoreText = this.input(n).text;
-      else if (expoUI.isField(n.viewName)) {
-        props.__simcoreText = this.expoFieldText(n);
-        if (props.autoFocus && !this.shown.has(n.reactTag)) {
-          this.shown.add(n.reactTag);
-          after.push(() => this.requestFocus(n.reactTag));
+      if (!isGhost) {
+        if (TEXT_INPUTS.has(n.viewName)) props.__simcoreText = this.input(n).text;
+        else if (expoUI.isField(n.viewName)) {
+          props.__simcoreText = this.expoFieldText(n);
+          if (props.autoFocus && !this.shown.has(n.reactTag)) {
+            this.shown.add(n.reactTag);
+            after.push(() => this.requestFocus(n.reactTag));
+          }
+        }
+        else if (n.viewName === 'RCTImageView' || n.viewName === EXPO_IMAGE) this.imageProps(n, props, after);
+        else if (n.viewName === 'ViewManagerAdapter_ExpoVideo_VideoView') this.registry.playback?.videoProps?.(n, props, after);
+        else if (n.viewName === 'RNSTabsScreenIOS') this.tabIcons(n, props);
+        else if (n.viewName === 'SkiaPictureView') this.skia?.viewProps(n, props);
+        else if (n.viewName.startsWith('RNSVG')) this.svg.viewProps(n, props, after);
+        else if (n.viewName === 'ModalHostView') {
+          if (props.visible) {
+            liveModals.add(n.reactTag);
+            if (!this.shown.has(n.reactTag)) { this.shown.add(n.reactTag); this.shownModals.add(n.reactTag); after.push(() => this.dispatch(n, 'topShow', { target: n.reactTag })); }
+          } else {
+            this.shown.delete(n.reactTag);
+            if (this.shownModals.delete(n.reactTag)) after.push(() => this.dispatch(n, 'topDismiss', { target: n.reactTag }));
+          }
         }
       }
-      else if (n.viewName === 'RCTImageView' || n.viewName === EXPO_IMAGE) this.imageProps(n, props, after);
-      else if (n.viewName === 'ViewManagerAdapter_ExpoVideo_VideoView') this.registry.playback?.videoProps?.(n, props, after);
-      else if (n.viewName === 'RNSTabsScreenIOS') this.tabIcons(n, props);
-      else if (n.viewName === 'SkiaPictureView') this.skia?.viewProps(n, props);
-      else if (n.viewName.startsWith('RNSVG')) this.svg.viewProps(n, props, after);
-      else if (n.viewName === 'ModalHostView') {
-        if (props.visible && !this.shown.has(n.reactTag)) { this.shown.add(n.reactTag); after.push(() => this.dispatch(n, 'topShow', { target: n.reactTag })); }
-        else if (!props.visible) this.shown.delete(n.reactTag);
-      }
       // RN's Fabric name is ModalHostView; the wire contract says RCTModalHostView
-      const children = n.children.flatMap((c) => ser(c, n.reactTag));
+      const ghosts = isGhost ? [] : (this.worklets.exitingChildren?.(n.reactTag) || []);
+      const children = [
+        ...n.children.flatMap((c) => ser(c, n.reactTag, isGhost)),
+        ...ghosts.flatMap((g) => ser(g, n.reactTag, true)),
+      ];
       if (props.display === 'contents') return children; // no box of its own (RNGH detectors): children join the parent's layout
       const view = { kind: 'rn', id: String(n.reactTag), component: n.viewName === 'ModalHostView' ? 'RCTModalHostView' : n.viewName, props, children };
-      if (n.viewName === expoUI.HOST) view.children = [expoUI.nativeTree(view, cfg.platform === 'android', this.appearance)];
-      this.registry.playback?.controls?.decorate(view);
-      if (n.viewName.startsWith('RNSVG')) this.svg.emitted(view);
+      if (!isGhost) {
+        if (n.viewName === expoUI.HOST) view.children = [expoUI.nativeTree(view, cfg.platform === 'android', this.appearance)];
+        this.registry.playback?.controls?.decorate(view);
+        if (n.viewName.startsWith('RNSVG')) this.svg.emitted(view);
+      }
       return view;
     };
     let rootProps = this.rootProps;
@@ -457,7 +472,19 @@ class Runtime {
       rootProps = { ...rootProps, __simcoreLayoutAnimation: { ...la.config, token: ++this.layoutAnimSeq } };
       this.clock.setTimer(la.done, la.total); // the host plays it on the session clock
     }
-    const root = { kind: 'rn', id: String(ROOT_TAG), component: 'RootView', props: rootProps, children: this.rootChildren.flatMap((c) => ser(c, ROOT_TAG)) };
+    const rootChildren = [
+      ...this.rootChildren.flatMap((c) => ser(c, ROOT_TAG, false)),
+      ...(this.worklets.exitingChildren?.(ROOT_TAG) || []).flatMap((g) => ser(g, ROOT_TAG, true)),
+    ];
+    for (const tag of [...this.shownModals]) {
+      if (!liveModals.has(tag)) {
+        this.shownModals.delete(tag);
+        this.shown.delete(tag);
+        const modalNode = this.nodes.get(tag);
+        if (modalNode) after.push(() => this.dispatch(modalNode, 'topDismiss', { target: tag }));
+      }
+    }
+    const root = { kind: 'rn', id: String(ROOT_TAG), component: 'RootView', props: rootProps, children: rootChildren };
     this.registry.playback?.finish?.(root);
     if (env.SIMCORE_DEBUG) log('emit tree', version + 1);
     // An alert up: the RN root becomes a `presentation`'s content (protocol G/H).
@@ -539,7 +566,9 @@ class Runtime {
     st.list = screens;
     if (to === from || to === undefined) { st.top = to; return; }
     st.top = to;
-    const forward = !prevList.includes(to), anim = !first && this.nodes.get(to).props.stackAnimation !== 'none';
+    const forward = !prevList.includes(to);
+    const animTarget = forward ? to : from;
+    const anim = !first && animTarget !== undefined && this.nodes.get(animTarget)?.props?.stackAnimation !== 'none';
     this.transition(tag, from, to, forward, anim ? NAV_MS : 0);
   }
   // willDisappear(from) / willAppear(to), then appear / disappear / finishTransitioning when the animation ends.
@@ -563,7 +592,8 @@ class Runtime {
     const top = st.list[st.list.length - 1], revealed = st.list[st.list.length - 2], t = this.nodes.get(top);
     if (t && t.props.preventNativeDismiss) return this.ev(top, 'topNativeDismissCancelled', { dismissCount: 1 });
     st.dismissed.add(top); st.list = st.list.slice(0, -1); st.top = revealed;
-    this.transition(tag, top, revealed, false, NAV_MS, () => this.ev(top, 'topDismissed', { dismissCount: 1 }));
+    const anim = t?.props?.stackAnimation !== 'none';
+    this.transition(tag, top, revealed, false, anim ? NAV_MS : 0, () => this.ev(top, 'topDismissed', { dismissCount: 1 }));
   }
 
   // RNSTabsHostIOS: follows JS' navStateRequest {selectedScreenKey, baseProvenance} (echoing it as 'programmatic-js'),
@@ -621,7 +651,7 @@ class Runtime {
       case '__fetchHead': case '__fetchChunk': case '__fetchEnd': case '__fetchError': case '__fetchUploadProgress': this.guard(fetchEvent)(m); break;
       // The host's scroll view asks who owns the touch, after the touches it already sent (a PanResponder grant
       // above has sent js_responder by now).
-      case 'touch_ask': send({ type: 'touch_answer', ask: m.ask, captured: this.gestures.captured() }); break;
+      case 'touch_ask': send({ type: 'touch_answer', ask: m.ask, captured: this.gestures.captured(), simultaneous: this.gestures.simultaneous() }); break;
       case 'touch': {
         // A touch the system cancelled (the app resigned active) gets nothing more until the next finger.
         if (m.phase === 'start') this.touchGone = false;
@@ -838,19 +868,20 @@ class Runtime {
     this.dispatch(n, 'topBlur', { target: tag }, 2);
   }
   // KeyboardObserver: notifications for keyboard focus (height > 0) or dismissal (0).
-  // duration 0: OneSim renders settled states, so KeyboardAvoidingView jumps to its final layout (no LayoutAnimation).
   keyboard(height) {
     const { width, height: H } = this.window, from = this.kbFrame;
     const to = height > 0 ? { screenX: 0, screenY: H - height, width, height } : null;
     const off = { screenX: 0, screenY: H, width, height: (to || from || {}).height || 0 };
     if (!to === !from) return;
     this.kbFrame = to;
-    const ev = { startCoordinates: from || off, endCoordinates: to || off, duration: 0, easing: 'keyboard', isEventFromThisApp: true };
+    const duration = cfg.platform === 'android' ? 0 : 250;
+    const ev = { startCoordinates: from || off, endCoordinates: to || off, duration, easing: 'keyboard', isEventFromThisApp: true };
     const what = to ? 'Show' : 'Hide';
     const events = cfg.platform === 'android'
       ? [`keyboardDid${what}`]
       : ['keyboardWillChangeFrame', `keyboardWill${what}`, 'keyboardDidChangeFrame', `keyboardDid${what}`];
     for (const n of events) this.emit(n, ev);
+    this.worklets.onKeyboard?.(height);
   }
   // Fabric view commands (names/args from the *NativeComponent / *Commands specs).
   command(n, name, args) {
@@ -863,12 +894,15 @@ class Runtime {
         if (typeof text === 'string' && count >= st.eventCount) { st.text = text; this.scheduleEmit(); }
         return;
       }
+    } else if (n.viewName === 'RCTSwitch' && (name === 'setValue' || name === 'setNativeValue')) {
+      this.fabric.setNativeProps(n, { value: Boolean(args[0]) });
+      return;
     } else if (n.viewName === 'AndroidSwitch' && name === 'setNativeValue') {
       this.fabric.setNativeProps(n, { on: args[0] });
       return;
     } else if (SCROLL_VIEWS.has(n.viewName)) {
-      if (name === 'scrollTo') return send({ type: 'scroll_to', tag, x: args[0] || 0, y: args[1] || 0 });
-      if (name === 'scrollToEnd') return send({ type: 'scroll_to', tag, x: 'end', y: 'end' });
+      if (name === 'scrollTo') return send({ type: 'scroll_to', tag, x: args[0] || 0, y: args[1] || 0, animated: args[2] !== false });
+      if (name === 'scrollToEnd') return send({ type: 'scroll_to', tag, x: 'end', y: 'end', animated: args[0]?.animated !== false });
       if (name === 'flashScrollIndicators' || name === 'zoomToRect') return;
     }
     unsupported('FabricUIManager', `dispatchCommand:${name} on ${n.viewName}`);

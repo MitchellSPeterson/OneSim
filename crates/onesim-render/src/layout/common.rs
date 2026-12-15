@@ -20,9 +20,63 @@ pub(crate) fn control_fill_for(dark: bool, light_a: f32) -> Color {
     Color::rgba(120.0 / 255.0, 120.0 / 255.0, 128.0 / 255.0, if dark { light_a * 2.0 } else { light_a })
 }
 
+pub(crate) fn spring_spec(response: f64, bounce: f64) -> onesim_protocol::AnimationSpec {
+    let dur = response.max(0.05);
+    let w0 = std::f64::consts::TAU / dur;
+    let stiffness = w0 * w0;
+    let zeta = if bounce >= 0.0 {
+        (1.0 - bounce).max(0.02)
+    } else {
+        (1.0 / (1.0 + bounce.max(-0.98))).min(20.0)
+    };
+    let damping = 2.0 * zeta * w0;
+    let decay_rate = (zeta.min(1.0) * w0).max(0.5);
+    let settling = (-0.0005_f64.ln() / decay_rate).max(dur);
+    onesim_protocol::AnimationSpec {
+        curve: onesim_protocol::AnimationCurve::Spring {
+            mass: 1.0,
+            stiffness,
+            damping,
+            initial_velocity: 0.0,
+            settling,
+        },
+        duration: settling,
+        delay: 0.0,
+        speed: 1.0,
+        repeat: None,
+        autoreverses: false,
+        token: 0,
+    }
+}
+
+pub(crate) fn ease_out_spec(duration: f64) -> onesim_protocol::AnimationSpec {
+    onesim_protocol::AnimationSpec {
+        curve: onesim_protocol::AnimationCurve::EaseOut,
+        duration,
+        delay: 0.0,
+        speed: 1.0,
+        repeat: None,
+        autoreverses: false,
+        token: 0,
+    }
+}
+
+pub(crate) fn keyboard_spec() -> onesim_protocol::AnimationSpec {
+    onesim_protocol::AnimationSpec {
+        curve: onesim_protocol::AnimationCurve::Bezier([0.38, 0.7, 0.125, 1.0]),
+        duration: 0.25,
+        delay: 0.0,
+        speed: 1.0,
+        repeat: None,
+        autoreverses: false,
+        token: 0,
+    }
+}
+
 /// Fill `sw` as an iOS switch track (role, value, fill, disabled dimming; `fill` overrides the state's default color) and return its knob node
 /// (no bounds yet). Shared by SwiftUI `Toggle` and React Native `Switch`.
 pub(crate) fn switch_style(sw: &mut Node, id: &str, dark: bool, on: bool, disabled: bool, fill: Option<Color>, thumb: Option<Color>) -> Node {
+    let switch_anim = Some(spring_spec(0.25, 0.15));
     sw.role = Role::Toggle;
     sw.value = Some(if on { "on" } else { "off" }.into());
     sw.disabled = disabled;
@@ -31,11 +85,13 @@ pub(crate) fn switch_style(sw: &mut Node, id: &str, dark: bool, on: bool, disabl
     if disabled {
         sw.opacity = 0.5;
     }
+    sw.anim = Some(Box::new(crate::scene::NodeAnim { animation: switch_anim.clone(), ..Default::default() }));
     let mut knob = Node::new(format!("{id}#knob"), "knob");
     knob.fill = Some(thumb.unwrap_or(rgba(255, 255, 255, 1.0)));
     knob.radius = PILL;
     knob.shadow = Some(Shadow { color: Color::rgba(0.0, 0.0, 0.0, 0.18), radius: 1.0, dx: 0.0, dy: 1.0 });
     knob.inspect = false;
+    knob.anim = Some(Box::new(crate::scene::NodeAnim { animation: switch_anim, ..Default::default() }));
     knob
 }
 

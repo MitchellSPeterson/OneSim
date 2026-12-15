@@ -303,6 +303,16 @@ pub struct SliderTick {
     pub label: Option<Box<ViewNode>>,
 }
 
+/// Stack depth, screen identity, swipe-back action, and underlying screen subtree for `ViewKind::Navigation`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NavigationStack {
+    pub depth: usize,
+    pub screen_id: Option<String>,
+    pub back_swipe: Option<u64>,
+    pub under: Option<Box<ViewNode>>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SliderOptions {
@@ -365,6 +375,15 @@ pub enum Axis {
     #[default]
     Vertical,
     Horizontal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScrollAxis {
+    #[default]
+    Vertical,
+    Horizontal,
+    Both,
 }
 
 /// Which section views a lazy stack pins (section M).
@@ -745,7 +764,7 @@ pub enum ViewKind {
     Divider,
     Scroll {
         #[serde(default)]
-        axis: Axis,
+        axis: ScrollAxis,
         child: Box<ViewNode>,
         /// `"automatic"` or `"hidden"`. Absent means automatic.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -766,6 +785,8 @@ pub enum ViewKind {
         back: Option<Box<BackButton>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chrome: Option<Box<NavigationChrome>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stack: Option<Box<NavigationStack>>,
         content: Box<ViewNode>,
     },
     /// `TabView`: `content` is the selected tab's (the others are not sent); `selected` indexes `tabs`.
@@ -1127,13 +1148,27 @@ fn serialize_view_kind<M: SerializeMap>(kind: &ViewKind, map: &mut M) -> Result<
             map.serialize_entry("style", style)?;
             map.serialize_entry("sections", sections)?;
         }
-        ViewKind::Navigation { title, display_mode, back, chrome, content } => {
+        ViewKind::Navigation { title, display_mode, back, chrome, stack, content } => {
             map.serialize_entry("kind", "navigation")?;
             map.serialize_entry("title", title)?;
             map.serialize_entry("displayMode", display_mode)?;
             map.serialize_entry("back", back)?;
             if let Some(c) = chrome {
                 map.serialize_entry("chrome", c)?;
+            }
+            if let Some(s) = stack {
+                if s.depth != 0 {
+                    map.serialize_entry("depth", &s.depth)?;
+                }
+                if let Some(id) = &s.screen_id {
+                    map.serialize_entry("screenId", id)?;
+                }
+                if let Some(a) = s.back_swipe {
+                    map.serialize_entry("backSwipe", &a)?;
+                }
+                if let Some(u) = &s.under {
+                    map.serialize_entry("under", u)?;
+                }
             }
             map.serialize_entry("content", content)?;
         }
@@ -1723,7 +1758,7 @@ fn deserialize_view_kind<'de, A: MapAccess<'de>>(
             Ok(ViewKind::Divider)
         }
         "scroll" => {
-            let mut axis: Axis = Axis::default();
+            let mut axis: ScrollAxis = ScrollAxis::default();
             let mut child: Option<Box<ViewNode>> = None;
             let mut indicators: Option<String> = None;
             while let Some(k) = stream.next_key()? {
@@ -1759,6 +1794,10 @@ fn deserialize_view_kind<'de, A: MapAccess<'de>>(
             let mut display_mode: DisplayMode = DisplayMode::default();
             let mut back: Option<Box<BackButton>> = None;
             let mut chrome: Option<Box<NavigationChrome>> = None;
+            let mut depth: usize = 0;
+            let mut screen_id: Option<String> = None;
+            let mut back_swipe: Option<u64> = None;
+            let mut under: Option<Box<ViewNode>> = None;
             let mut content: Option<Box<ViewNode>> = None;
             while let Some(k) = stream.next_key()? {
                 common_key!(k.as_ref());
@@ -1767,15 +1806,22 @@ fn deserialize_view_kind<'de, A: MapAccess<'de>>(
                     "displayMode" => display_mode = stream.next_value()?,
                     "back" => back = stream.next_value()?,
                     "chrome" => chrome = stream.next_value()?,
+                    "depth" => depth = stream.next_value()?,
+                    "screenId" => screen_id = stream.next_value()?,
+                    "backSwipe" => back_swipe = stream.next_value()?,
+                    "under" => under = stream.next_value()?,
                     "content" => content = Some(stream.next_value()?),
                     _ => stream.skip_value()?,
                 }
             }
+            let stack = (depth != 0 || screen_id.is_some() || back_swipe.is_some() || under.is_some())
+                .then(|| Box::new(NavigationStack { depth, screen_id, back_swipe, under }));
             Ok(ViewKind::Navigation {
                 title,
                 display_mode,
                 back,
                 chrome,
+                stack,
                 content: content.ok_or_else(|| de::Error::missing_field("content"))?,
             })
         }
@@ -2300,6 +2346,19 @@ mod tests {
         assert_eq!(n, again);
         assert_eq!(TextStyle::Body.spec(), (17.0, Weight::Regular));
         assert_eq!(Weight::Bold.value(), 700);
+
+        let nav_ext = json!({"kind":"navigation","id":"n2","title":"Detail","displayMode":"inline","depth":2,"screenId":"s2","backSwipe":99,
+            "under":{"kind":"text","id":"u","text":"Root"},
+            "content":{"kind":"scroll","id":"s","axis":"vertical","modifiers":[{"scrollBounceBehavior":"basedOnSize"},{"scrollDisabled":true},{"scrollClipDisabled":true}],"child":{"kind":"empty","id":"e"}}});
+        let nv: ViewNode = serde_json::from_value(nav_ext).unwrap();
+        let ViewKind::Navigation { stack, .. } = &nv.kind else { panic!() };
+        let st = stack.as_ref().unwrap();
+        assert_eq!(st.depth, 2);
+        assert_eq!(st.screen_id.as_deref(), Some("s2"));
+        assert_eq!(st.back_swipe, Some(99));
+        assert!(st.under.is_some());
+        let nv2: ViewNode = serde_json::from_value(serde_json::to_value(&nv).unwrap()).unwrap();
+        assert_eq!(nv, nv2);
     }
 
     #[test]
@@ -2518,7 +2577,12 @@ mod tests {
             "kind": "scroll", "id": "s", "axis": "horizontal", "indicators": "hidden",
             "child": {"kind": "empty", "id": "s/0"}
         })).unwrap();
-        assert!(matches!(scroll.kind, ViewKind::Scroll { indicators: Some(ref ind), .. } if ind == "hidden"));
+        assert!(matches!(scroll.kind, ViewKind::Scroll { axis: ScrollAxis::Horizontal, indicators: Some(ref ind), .. } if ind == "hidden"));
+        let both: ViewNode = serde_json::from_value(json!({
+            "kind": "scroll", "id": "sb", "axis": "both",
+            "child": {"kind": "empty", "id": "sb/0"}
+        })).unwrap();
+        assert!(matches!(both.kind, ViewKind::Scroll { axis: ScrollAxis::Both, .. }));
         for node in [&n, &lazy, &geo, &fits, &stack, &scroll] {
             let again: ViewNode = serde_json::from_value(serde_json::to_value(node).unwrap()).unwrap();
             assert_eq!(node, &again);

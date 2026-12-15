@@ -89,6 +89,8 @@ pub struct ChromeParams {
     pub keypad: bool,
     /// Show the phone pad's alternate symbol keys.
     pub phone_symbols: bool,
+    /// Horizontal offset (points) of an active left-edge NavigationStack interactive swipe-back.
+    pub nav_back_x: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -336,6 +338,15 @@ pub fn keyboard(out: &mut Vec<Node>, w: f64, h: f64, kb_h: f64, dark: bool, shif
     kb.label = Some("keyboard".to_string());
     kb.bounds = Rect { x: 0.0, y: top, w, h: kb_h };
     kb.parent = Some(0);
+    let slide = onesim_protocol::TransitionEffect { offset: Some([0.0, kb_h]), ..Default::default() };
+    kb.anim = Some(Box::new(crate::scene::NodeAnim {
+        transition: Some(onesim_protocol::TransitionSpec {
+            insertion: slide.clone(),
+            removal: slide,
+            animation: Some(crate::layout::common::keyboard_spec()),
+        }),
+        ..Default::default()
+    }));
     out.push(kb);
     let root = out.len() - 1;
     let mut b = Builder { out, th };

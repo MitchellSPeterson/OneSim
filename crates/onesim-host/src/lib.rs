@@ -412,51 +412,79 @@ impl Host {
         if self.get(id)?.is_rn() {
             return self.wait_rn(id, ms);
         }
-        let mut left = ms;
-        const STEP_MS: f64 = 16.0;
-        while left > 1e-6 {
-            // Step to the next guest due time or 16ms frame, whichever is smaller.
-            let mut step = left.min(STEP_MS);
+        let start_clock = self.get(id)?.frame.view().clock.clock_ms;
+        let end_ms = start_clock + ms;
+        const STEP_MS: f64 = 1000.0 / 60.0;
+        loop {
             let clock = *self.get(id)?.frame.view().clock;
+            let left = end_ms - clock.clock_ms;
+            if !left.is_finite() || left <= 1e-6 {
+                break;
+            }
+            // Step to the next guest due time or 60fps frame, whichever is smaller (with 1e-6 ULP tolerance).
+            let mut step = left.min(STEP_MS);
             if let Some(due) = clock.guest_due_ms {
                 let until = (due - clock.clock_ms).max(0.0);
-                if until > 1e-6 && until < step {
-                    step = until;
+                if until > 1e-6 && until <= step + 1e-6 {
+                    step = until.min(left);
                 }
             }
             if !self.tick(id, step / 1000.0)? {
                 // At rest with nothing scheduled: the rest of the time passes in one step.
-                self.tick(id, (left - step).max(0.0) / 1000.0)?;
+                let rem = (end_ms - self.get(id)?.frame.view().clock.clock_ms).max(0.0);
+                if rem > 0.0 {
+                    self.tick(id, rem / 1000.0)?;
+                }
                 break;
             }
+        }
+        let _ = self.scene(id)?;
+        Ok(())
+    }
+
+    /// Advance the session at 60fps until all finite animations, transitions, scroll momentum/bounces,
+    /// sheet detents, nav transitions, and scroll indicator fades settle (up to `max_ms`). Returns
+    /// immediately with 0 ticks if nothing finite is currently animating.
+    pub fn settle_animations(&mut self, id: &str, max_ms: f64) -> Result<(), ApiError> {
+        let _ = self.scene(id)?;
+        const STEP_MS: f64 = 1000.0 / 60.0;
+        let mut left = max_ms.max(0.0);
+        while left > 1e-6 && self.get(id)?.frame.has_finite_animations() {
+            let step = left.min(STEP_MS);
+            self.tick(id, step / 1000.0)?;
             left -= step;
         }
         let _ = self.scene(id)?;
         Ok(())
     }
 
-    /// `wait` for React Native: the session clock moves `ms` in 16 ms frames (to the guest's next due tick when that
+    /// `wait` for React Native: the session clock moves `ms` in 16.67 ms frames (to the guest's next due tick when that
     /// comes sooner), and as much real time passes, since the guest's JS timers and loads (fonts, images, fetches) run
     /// on the wall clock. Each frame waits until real time has caught up with it, so a timer started during the wait
     /// fires near its session time. The guest hears every tick, so its last frame lands exactly on the new time, and
     /// what the wait set off has been handled when it returns.
     fn wait_rn(&mut self, id: &str, ms: f64) -> Result<(), ApiError> {
-        const STEP_MS: f64 = 16.0;
+        const STEP_MS: f64 = 1000.0 / 60.0;
         let start = std::time::Instant::now();
-        let mut left = ms;
-        while left > 1e-6 {
+        let start_clock = self.get(id)?.frame.view().clock.clock_ms;
+        let end_ms = start_clock + ms;
+        loop {
             let s = self.get(id)?;
             s.drain()?;
             let clock = *s.frame.view().clock;
+            let left = end_ms - clock.clock_ms;
+            if !left.is_finite() || left <= 1e-6 {
+                break;
+            }
             let mut step = left.min(STEP_MS);
             if let Some(due) = clock.guest_due_ms {
                 let until = (due - clock.clock_ms).max(0.0);
-                if until > 1e-6 && until < step {
-                    step = until;
+                if until > 1e-6 && until <= step + 1e-6 {
+                    step = until.min(left);
                 }
             }
-            left -= step;
-            let real = std::time::Duration::from_secs_f64((ms - left) / 1000.0);
+            let elapsed_sim = (clock.clock_ms + step - start_clock).max(0.0);
+            let real = std::time::Duration::from_secs_f64(elapsed_sim / 1000.0);
             if let Some(rest) = real.checked_sub(start.elapsed()) {
                 std::thread::sleep(rest);
             }

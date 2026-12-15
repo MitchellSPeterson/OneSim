@@ -271,11 +271,9 @@ fn react_native_double_taps_anywhere_are_two_taps() {
     let (mut rn, mut f) = loop_with(Framework::ReactNative, RN_FIELDS);
     let at = center(&rn, "3");
     let step = rn.handle(pointer(PointerKind::DoubleClick, at), &mut f).unwrap();
-    assert_eq!(touches(&step)[..2], [(TouchPhase::Start, 3), (TouchPhase::End, 3)]);
+    assert_eq!(touches(&step), [(TouchPhase::Start, 3), (TouchPhase::End, 3), (TouchPhase::Start, 3), (TouchPhase::End, 3)]);
     assert_eq!(step.awaiting, Some(Awaiting::Quiet), "a press settles");
-    let step = rn.handle(Input::NoReply, &mut f).unwrap();
-    assert_eq!(touches(&step), [(TouchPhase::Start, 3), (TouchPhase::End, 3)]);
-    assert!(only(&step).acted, "one report, as the second tap goes out");
+    assert!(only(&step).acted, "one report once the double-tap touch sequence goes out");
 }
 
 // ---- Drift #13: one key allowlist per framework ----
@@ -705,7 +703,7 @@ fn a_whole_react_native_drag_on_a_list_waits_for_the_guests_answer_before_the_li
     let ask = step.send.iter().find_map(|m| if let HostMessage::TouchAsk { ask } = m { Some(*ask) } else { None }).expect("asked");
     assert_eq!(step.awaiting, Some(Awaiting::TouchAnswer), "the rest of the drag waits for JS");
     assert!(step.done.is_empty());
-    let answer = Input::Guest { message: onesim_protocol::GuestMessage::TouchAnswer { ask, captured: false } };
+    let answer = Input::Guest { message: onesim_protocol::GuestMessage::TouchAnswer { ask, captured: false, simultaneous: false } };
     let step = rn.handle(answer, &mut f).unwrap();
     assert!(touches(&step).contains(&(TouchPhase::Cancel, 2)) || touches(&step).iter().any(|t| t.0 == TouchPhase::Cancel), "JS lets go: {step:?}");
     assert!(step.send.iter().any(|m| matches!(m, HostMessage::Scroll { phase: ScrollPhase::Begin, .. })));

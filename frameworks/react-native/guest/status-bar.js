@@ -5,7 +5,10 @@ const weights = (style) => [Number(style === 'light-content'), Number(style === 
 const shown = [1, 0]; // opacity, upward displacement in bar heights
 const hidden = [0, 0];
 
-module.exports = function statusBar(rt, node, profileHeight, verticalEdge, emitVerticalEdge) {
+module.exports = function statusBar(rt, node, profileHeight, verticalEdge, emitVerticalEdge, clock) {
+  const nowMs = () => (clock ? clock.now() : node.performance.now());
+  const scheduleTimer = (fn) => (clock ? clock.setTimer(fn, clock.FRAME_MS) : node.setTimeout(fn, 16));
+  const cancelTimer = (id) => { if (id != null) (clock ? clock.clearTimer(id) : node.clearTimeout?.(id)); };
   let visibility = null, tint = null, timer = null;
   let style = 'default', isHidden = false, verticalBehavior = 'automatic';
   const vertical = () => verticalEdge !== null && verticalBehavior === 'automatic';
@@ -17,15 +20,17 @@ module.exports = function statusBar(rt, node, profileHeight, verticalEdge, emitV
   };
   const update = () => {
     if (rt.dead) return;
-    const now = node.performance.now();
+    const now = nowMs();
     if (visibility && now - visibility.start >= ANIMATION_MS) visibility = null;
     if (tint && now - tint.start >= ANIMATION_MS) tint = null;
     if (visibility || tint) {
       const [opacity, slide] = visibility ? sample(visibility, now) : isHidden ? hidden : shown;
       const [light, automatic] = tint ? sample(tint, now) : weights(style);
       rt.rootProps.__simcoreStatusBarFrame = { opacity, slide, light, automatic };
-      if (timer === null) timer = node.setTimeout(() => { timer = null; update(); }, 16);
+      if (timer === null) timer = scheduleTimer(() => { timer = null; update(); });
     } else {
+      cancelTimer(timer);
+      timer = null;
       delete rt.rootProps.__simcoreStatusBarFrame;
     }
     rt.scheduleEmit();
@@ -44,7 +49,7 @@ module.exports = function statusBar(rt, node, profileHeight, verticalEdge, emitV
     setStyle(value, animated) {
       const next = value === 'light-content' || value === 'dark-content' ? value : 'default';
       if (style === next) return;
-      const start = node.performance.now();
+      const start = nowMs();
       tint = animated === true ? { start, from: tint ? sample(tint, start) : weights(style), to: weights(next) } : null;
       style = next;
       rt.rootProps.__simcoreStatusBarStyle = style;
@@ -54,7 +59,7 @@ module.exports = function statusBar(rt, node, profileHeight, verticalEdge, emitV
       const next = !!value;
       if (isHidden === next) return;
       const previousHeight = height();
-      const start = node.performance.now();
+      const start = nowMs();
       visibility = !vertical() && (animation === 'fade' || animation === 'slide') ? {
         start,
         from: visibility ? sample(visibility, start) : !isHidden ? shown : animation === 'slide' ? [1, -1] : hidden,

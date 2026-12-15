@@ -75,6 +75,7 @@ struct AnimationLab: View {
                     }
                 }
                 Button("Inc") { count += 1 }
+                Button("Dec") { count -= 1 }
                 Button("Other") { other += 1 }
                 Button("Phase") { phaseTrigger += 1 }
                 Button("Keyframe") { kfTrigger += 1 }
@@ -158,6 +159,17 @@ struct AnimationLab: View {
                         }
                     }
                 Text(AnimationLab.scheduleChecks(t0: t0))
+                Text("Val:\(count)")
+                    .contentTransition(.numericText(value: Double(count)))
+                Text("Rot3D")
+                    .rotation3DEffect(.degrees(45), axis: (x: 0, y: 1, z: 0))
+                ScrollView([.horizontal, .vertical]) { Text("2D").frame(width: 400, height: 300) }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollDisabled(true)
+                    .scrollClipDisabled(true)
+                Text("Scoped")
+                    .opacity(Double(count) * 0.1 + 0.5)
+                    .animation(.linear(duration: 0.2)) { $0.scaleEffect(shown ? 1.1 : 1.0) }
             }
         }
     }
@@ -211,6 +223,33 @@ struct AnimationLab: View {
         let m1 = mIter.next()!.timeIntervalSince1970
         let mOk = (m1 - m0 == 60.0) && (Int(m0) % 60 == 0)
 
-        return (p0 == 10.0 && p1 == 15.0 && aOk && mOk) ? "sched:ok" : "sched:bad:\(p0),\(p1),\(aOk),\(mOk)"
+        let negBounce = Spring(duration: 0.5, bounce: -1.0)
+        let posBounce = Spring(duration: 0.5, bounce: 1.0)
+        let overDamped = Spring(duration: 0.5, bounce: -0.9)
+        let springOk = negBounce.dampingRatio.isFinite && posBounce.dampingRatio.isFinite
+            && negBounce.settlingDuration.isFinite && overDamped.settlingDuration > 1.0
+
+        struct LongSchedule: TimelineSchedule {
+            struct Entries: Sequence, IteratorProtocol {
+                var i = 0, cur: Date
+                mutating func next() -> Date? {
+                    guard i < 150 else { return nil }
+                    i += 1
+                    defer { cur = cur.addingTimeInterval(1.0) }
+                    return cur
+                }
+            }
+            let base: Date
+            func entries(from startDate: Date, mode: TimelineScheduleMode) -> Entries { Entries(cur: base) }
+        }
+        var longIter = LongSchedule(base: t0.addingTimeInterval(-100)).entries(from: t0, mode: .normal).makeIterator()
+        var lastPast = t0.addingTimeInterval(-100), steps = 0
+        while let d = longIter.next(), steps < 100_000 {
+            steps += 1
+            if d.timeIntervalSince1970 <= t0.timeIntervalSince1970 + 1e-6 { lastPast = d } else { break }
+        }
+        let longOk = abs(lastPast.timeIntervalSince(t0)) < 1e-6 && steps > 64
+
+        return (p0 == 10.0 && p1 == 15.0 && aOk && mOk && springOk && longOk) ? "sched:ok" : "sched:bad:\(p0),\(p1),\(aOk),\(mOk),\(springOk),\(longOk)"
     }
 }

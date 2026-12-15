@@ -39,7 +39,7 @@ module.exports = function createRegistry(rt, h) {
   const statusBarHeight = () => android ? cfg.androidInsets.top : cfg.iosStatusBarHeight ?? insetsFor(rt.window.height).top;
   const verticalEdge = DEVICE === 'iphone-duo' && OS_VERSION === '27.2' ? 'trailing' : null;
   const statusBar = android ? null : require('./status-bar.js')(rt, node, statusBarHeight, verticalEdge,
-    (event) => emitOn('ExpoStatusBar', 'onVerticalBarEdgeChange', event));
+    (event) => emitOn('ExpoStatusBar', 'onVerticalBarEdgeChange', event), rt.clock);
   const reportException = (d) => sendError(`${d.message}\n${(d.stack || []).map((f) => `  at ${f.methodName || '?'} (${f.file}:${f.lineNumber}:${f.column})`).join('\n')}`);
   const all = (names, v = UNSUP) => Object.fromEntries(names.map((n) => [n, v]));
   const coded = (code, message) => Object.assign(new Error(message), { code }); // an expo CodedError / RN rejection

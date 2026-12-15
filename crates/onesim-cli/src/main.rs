@@ -204,6 +204,9 @@ struct Opts {
     /// Print the UI tree as JSON on stdout.
     #[arg(long)]
     inspect: bool,
+    /// Advance finite animations, transitions, bounces, and scroll indicators to rest after each step and before capturing.
+    #[arg(long)]
+    settle: bool,
     /// Device profile (default iphone-17-pro: 402x874 pt @3x).
     #[arg(long)]
     device: Option<String>,
@@ -608,7 +611,7 @@ fn prepare(matches: &ArgMatches, name: &str, mut p: CreateSessionParams, o: &mut
 fn run(matches: &ArgMatches, name: &str, p: CreateSessionParams, mut o: Opts, appearance: Option<Appearance>, report: bool) -> Result<()> {
     let rec = o.record.take().map(|dir| RecordOpts { dir, ms: o.record_ms, fps: o.record_fps });
     let (mut host, id, steps) = prepare(matches, name, p, &mut o, appearance)?;
-    let result = drive(&mut host, &id, o.screenshot, rec, &steps, o.inspect, report);
+    let result = drive(&mut host, &id, o.screenshot, rec, &steps, o.settle, o.inspect, report);
     if result.is_err() {
         for e in host.errors(&id).unwrap_or_default() {
             eprintln!("[{}] {}", e.source, e.message);
@@ -673,7 +676,7 @@ fn open_window(
     });
     let (mut host, id, steps) = prepare(matches, name, p, &mut o, appearance)?;
     // `drive` starts the session and applies the steps; the window then takes over the running session.
-    if let Err(e) = drive(&mut host, &id, None, None, &steps, false, false) {
+    if let Err(e) = drive(&mut host, &id, None, None, &steps, false, false, false) {
         for err in host.errors(&id).unwrap_or_default() {
             eprintln!("[{}] {}", err.source, err.message);
         }
@@ -720,7 +723,8 @@ fn open_window(
     bail!("this build has no native window: rebuild with `cargo build -p onesim-cli --features window`")
 }
 
-fn drive(host: &mut Host, id: &str, shot: Option<String>, rec: Option<RecordOpts>, steps: &[Step], inspect: bool, report: bool) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+fn drive(host: &mut Host, id: &str, shot: Option<String>, rec: Option<RecordOpts>, steps: &[Step], settle: bool, inspect: bool, report: bool) -> Result<()> {
     host.start_session(id).context("start_session")?;
     for step in steps {
         match step {
@@ -808,6 +812,12 @@ fn drive(host: &mut Host, id: &str, shot: Option<String>, rec: Option<RecordOpts
                 host.wait(id, ms).context("--wait")?;
             }
         }
+        if settle && !matches!(step, Step::Wait(_) | Step::Hold(_) | Step::Down(_)) {
+            host.settle_animations(id, 3000.0)?;
+        }
+    }
+    if settle {
+        host.settle_animations(id, 3000.0)?;
     }
     if let Some(rec) = rec {
         if !(rec.fps.is_finite() && rec.fps > 0.0 && rec.fps <= 240.0) {

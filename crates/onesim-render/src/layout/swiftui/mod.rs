@@ -41,8 +41,8 @@ mod list_rows_tests;
 
 pub use crate::layout::common::SceneParams;
 use crate::layout::common::{
-    control_fill_for, rgba, switch_style, tinted, Embedded, ModalLayers, NavBack, Placement, TabBar,
-    TabBarItem, KNOB, PILL, SWITCH, TAB_BAR_INSET,
+    control_fill_for, ease_out_spec, rgba, spring_spec, switch_style, tinted, Embedded, ModalLayers, NavBack, Placement,
+    TabBar, TabBarItem, KNOB, PILL, SWITCH, TAB_BAR_INSET,
 };
 use metrics::*;
 use navigation::NavBar;
@@ -147,6 +147,8 @@ struct Ctx<'a> {
     desat: bool,
     /// A sheet is up over this screen: its back button loses the glass circle (alerts keep it).
     sheet_up: bool,
+    /// Laying out the `under` screen of an interactive NavigationStack swipe-back.
+    in_nav_under: bool,
     /// Animation specs referenced by `Env::anim` (keeps `Env` `Copy` and small).
     anims: Vec<AnimationSpec>,
     has_container_shapes: bool,
@@ -182,6 +184,7 @@ fn ctx<'a>(params: &'a SceneParams, fonts: &'a mut Fonts) -> Ctx<'a> {
         under_inline_bar: false,
         desat: false,
         sheet_up: false,
+        in_nav_under: false,
         anims: Vec::new(),
         has_container_shapes: false,
         has_safe_ignores: false,
@@ -1218,7 +1221,9 @@ mod tests {
             near(item(i).bounds.y, 797.0);
             assert_eq!(item(i).action, Some(i as u64 + 1));
         }
-        assert!(item(1).fill.is_some() && item(0).fill.is_none(), "selected item has the capsule");
+        let pill = by_id(&s, "t#tabpill");
+        assert!(pill.fill.is_some() && pill.bounds.x == item(1).bounds.x, "sliding capsule sits at selected tab");
+        assert!(item(0).fill.is_none() && item(1).fill.is_none());
         let b = by_id(&s, "t#tab-2#badge").bounds;
         near(b.x + b.w / 2.0, 305.0);
         near(b.y + b.h / 2.0, 806.0);
@@ -1246,6 +1251,17 @@ mod tests {
             duration: None, scale: None, degrees: None,
         };
         assert_eq!(inter.pointer(&s, drag(-260.0, 0.0)), crate::Effect::Action { id: 12, version: 7 });
+        assert!(inter.moving("p"), "pager swipe springs smoothly to target page instead of snapping");
+        let mut cur = s.clone();
+        cur.nodes.iter_mut().find(|n| n.id == "p").unwrap().pager.as_mut().unwrap().selected = 2;
+        for _ in 0..120 {
+            if let Some(&off) = inter.scroll.get("p") {
+                cur.nodes.iter_mut().find(|n| n.id == "p").unwrap().scroll.as_mut().unwrap().offset = off;
+            }
+            if !inter.tick(&cur, 1.0 / 60.0) {
+                break;
+            }
+        }
         assert!(inter.scroll.is_empty(), "the guest selection determines the next resting page");
         assert!(!matches!(inter.pointer(&s, drag(-15.0, -260.0)), crate::Effect::Action { .. }));
         assert_eq!(inter.pointer(&s, drag(260.0, 0.0)), crate::Effect::Action { id: 10, version: 7 });
@@ -1429,7 +1445,7 @@ mod tests {
         };
         let s = at(0.0);
         near(by_id(&s, "n#title").bounds.y, 119.7);
-        assert_eq!(by_id(&s, "l").scroll.unwrap().snap, Some(52.0));
+        assert_eq!(by_id(&s, "l").scroll.as_ref().unwrap().snap, Some(52.0));
         assert!(s.nodes.iter().all(|n| n.id != "n#inline"), "no inline title while expanded");
         // halfway: the title moved up with the content, the bar shrank, the inline title not yet in
         let s = at(26.0);
@@ -1590,7 +1606,7 @@ mod tests {
         let s = scene_with(json, (120.0, 200.0), false, (0.0, 0.0), &HashMap::new(), Some("f"));
         let f = by_id(&s, "f");
         assert_eq!(f.value.as_deref(), Some("First line\nSecond line\nThird line"));
-        let scroll = f.scroll.unwrap();
+        let scroll = f.scroll.as_ref().unwrap();
         assert!(scroll.max.1 > 0.0 && scroll.offset.1 == scroll.max.1);
         assert!(f.bounds.contains(f.bounds.x + 1.0, by_id(&s, "f#caret").bounds.y));
     }
@@ -1602,7 +1618,7 @@ mod tests {
         let s = scene(json, (120.0, 80.0));
         let f = by_id(&s, "f");
         near(f.bounds.h, 80.0);
-        assert!(f.scroll.is_some_and(|scroll| scroll.max.1 > 0.0));
+        assert!(f.scroll.as_ref().is_some_and(|scroll| scroll.max.1 > 0.0));
         assert_eq!(f.field, Some(4));
 
         let s = scene(json, (120.0, 0.0));
@@ -1628,7 +1644,7 @@ mod tests {
         let s = scene_with(TYPOGRAPHY, (402.0, 874.0), false, (62.0, 34.0), &off, None);
         // content is short: the offset clamps to the scrollable range (none here)
         let sc = by_id(&s, "sc");
-        assert_eq!(sc.scroll.unwrap().max, (0.0, 0.0));
+        assert_eq!(sc.scroll.as_ref().unwrap().max, (0.0, 0.0));
         near(by_id(&s, "v.2").bounds.y, y0);
     }
 
@@ -1665,7 +1681,7 @@ mod tests {
             rows.join(",")
         );
         let s = phone(&json);
-        let sc = by_id(&s, "l").scroll.unwrap();
+        let sc = by_id(&s, "l").scroll.as_ref().unwrap();
         assert!(sc.max.1 > 500.0, "content taller than the list: {:?}", sc);
         // row 20 is below the screen: clipped, cannot be hit
         assert_eq!(s.hit_test(100.0, by_id(&s, "r20").bounds.y + 10.0), None);
@@ -1837,10 +1853,23 @@ mod tests {
             inter.drag(s, DragPhase::End, 200.0, 700.0 + dy, 1000.0)
         };
         assert_eq!(swipe(&mut inter, &s, -200.0), Effect::Redraw);
+        assert!(inter.has_active_motion(), "detent snap springs smoothly");
+        for _ in 0..120 {
+            let cur = show(&inter, &j);
+            if !inter.tick(&cur, 1.0 / 60.0) {
+                break;
+            }
+        }
         let s = show(&inter, &j);
         assert!((top(&s) - 62.0).abs() < 1.0, "large: {}", top(&s));
         // A moderate pull down snaps back to medium; a long one dismisses.
         assert_eq!(swipe(&mut inter, &s, 250.0), Effect::Redraw);
+        for _ in 0..120 {
+            let cur = show(&inter, &j);
+            if !inter.tick(&cur, 1.0 / 60.0) {
+                break;
+            }
+        }
         assert!((top(&show(&inter, &j)) - 415.0).abs() < 1.0);
         let s = show(&inter, &j);
         let e = swipe(&mut inter, &s, 400.0);
@@ -1849,6 +1878,12 @@ mod tests {
         let mut inter = Interaction::default();
         let s = show(&inter, &json(""));
         assert_eq!(swipe(&mut inter, &s, 400.0), Effect::Redraw);
+        for _ in 0..120 {
+            let cur = show(&inter, &json(""));
+            if !inter.tick(&cur, 1.0 / 60.0) {
+                break;
+            }
+        }
         assert!((top(&show(&inter, &json(""))) - 415.0).abs() < 1.0);
     }
 
@@ -2404,7 +2439,7 @@ mod tests {
             color("c", r#"{"frame":{"height":350}}"#, "")
         );
         let s = scene(&json, (100.0, 100.0));
-        let info = by_id(&s, "s").scroll.unwrap();
+        let info = by_id(&s, "s").scroll.as_ref().unwrap();
         assert_eq!(info.page, Some(100.0));
         assert_eq!(info.max.1, 250.0);
     }
@@ -2418,7 +2453,7 @@ mod tests {
             kids.join(",")
         );
         let s = scene(&json, (200.0, 80.0));
-        let info = by_id(&s, "s").scroll.unwrap();
+        let info = by_id(&s, "s").scroll.as_ref().unwrap();
         assert!(info.aligned);
         assert!(info.page.is_none());
         assert!(by_id(&s, "a").scroll_target && by_id(&s, "b").scroll_target && by_id(&s, "c").scroll_target);
@@ -2815,5 +2850,31 @@ mod tests {
         }
         assert!(!contains(&tree, "fade#opacity0"));
         assert!(!contains(&tree, "masked#mask0"));
+    }
+
+    #[test]
+    fn scroll_both_axes_and_rotation3d() {
+        let json = r#"{
+            "kind": "vstack", "id": "v",
+            "children": [
+                {"kind": "scroll", "id": "s2d", "axis": "both",
+                 "modifiers": [{"frame": {"width": 120, "height": 80}}, {"scrollBounceBehavior": "always"}, {"scrollDisabled": true}, {"scrollClipDisabled": true}],
+                 "child": {"kind": "color", "id": "big", "color": {"r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0}, "modifiers": [{"frame": {"width": 300, "height": 240}}]}},
+                {"kind": "color", "id": "rot", "color": {"r": 0.0, "g": 1.0, "b": 0.0, "a": 1.0},
+                 "modifiers": [{"frame": {"width": 100, "height": 60}}, {"rotation3d": {"angle": 0.5, "axis": [0.0, 1.0, 0.0]}}]},
+                {"kind": "color", "id": "deg", "color": {"r": 0.0, "g": 0.0, "b": 1.0, "a": 1.0},
+                 "modifiers": [{"frame": {"width": 100, "height": 60}}, {"rotation3d": {"angle": 1.0, "axis": [0.0, 0.0, 0.0]}}]},
+                {"kind": "progress", "id": "spin", "value": null}
+            ]
+        }"#;
+        let s = scene(json, (402.0, 874.0));
+        let scroll = by_id(&s, "s2d").scroll.as_ref().unwrap();
+        assert_eq!(scroll.max, (180.0, 160.0));
+        assert!(scroll.bounce_horizontal && scroll.bounce_vertical);
+        assert!(scroll.always_bounce_horizontal && scroll.always_bounce_vertical);
+        assert!(by_id(&s, "s2d").scroll_disabled && by_id(&s, "s2d").clip_radius.is_none());
+        assert!(matches!(by_id(&s, "rot#rot3d1").composite.as_deref(), Some(crate::effects::Composite::Effect(onesim_protocol::VisualOp::Projection { .. }, None))));
+        assert!(s.nodes.iter().all(|n| n.id != "deg#rot3d1"));
+        assert!(matches!(by_id(&s, "spin#spinner").glyph, Some((Glyph::Spinner { step: 0, spins: true }, _))));
     }
 }

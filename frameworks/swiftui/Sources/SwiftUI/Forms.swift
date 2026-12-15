@@ -841,9 +841,12 @@ func _disclosure(_ path: String, _ expanded: Binding<Bool>, label: (String) -> [
     let on = expanded.wrappedValue
     let toggle = rt.registerAction { withAnimation { expanded.wrappedValue.toggle() } }
     let inList = rt.styles.inList
-    let chevron: Node = ["kind": "image", "id": path + "/chev", "systemName": on ? "chevron.down" : "chevron.right", "resizable": false,
+    let chevron: Node = ["kind": "image", "id": path + "/chev", "systemName": "chevron.right", "resizable": false,
                          "modifiers": [["font": ["size": _disclosureChevron, "weight": "semibold"]] as Node,
-                                       ["frame": ["width": _disclosureChevronFrame, "alignment": "center"]] as Node] as [Node]]
+                                       ["frame": ["width": _disclosureChevronFrame, "alignment": "center"]] as Node,
+                                       ["effect": ["kind": "affine",
+                                                   "matrix": on ? [0.0, 1.0, -1.0, 0.0, 0.0, 0.0] : [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                                                   "anchor": [0.5, 0.5]] as Node] as Node] as [Node]]
     let title = _group(_without({ $0.inList = false }) { label(path + "/l") }, path + "/l")
     var header: Node = ["kind": "button", "id": path, "style": inList ? "plain" : "automatic", "disabled": rt.disabled,
                         "action": rt.disabled ? 0 : toggle, "value": on ? "expanded" : "collapsed",

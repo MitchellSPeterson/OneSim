@@ -169,6 +169,65 @@ class CompareAnimationTests(unittest.TestCase):
                 self.assertEqual(info["codec_name"], "h264")
                 self.assertEqual(info["width"], 240 * 3)
 
+    def test_rn_session_params_and_extended_actions(self):
+        rn_params = ca.build_create_session_params(
+            "http://127.0.0.1:8099",
+            framework="react-native",
+            platform="ios",
+            device="iphone-18-pro",
+            ios="27.2",
+            appearance="dark",
+        )
+        self.assertEqual(rn_params, {
+            "framework": "react-native",
+            "appearance": "dark",
+            "platform": "ios",
+            "metro_url": "http://127.0.0.1:8099",
+            "device": "iphone-18-pro",
+            "os_version": "27.2",
+        })
+        sw_params = ca.build_create_session_params(Path("/tmp/Prism"), framework="swiftui", ios="27.2")
+        self.assertEqual(sw_params, {
+            "framework": "swiftui",
+            "appearance": "light",
+            "app_path": "/tmp/Prism",
+            "os_version": "27.2",
+        })
+
+        self.assertEqual(ca.parse_live_drag_args("200,500,0,-250,180"), ((200.0, 500.0), 0.0, -250.0, 180.0))
+        self.assertEqual(ca.parse_live_drag_args("VibeOrb,80,-40,300"), ("VibeOrb", 80.0, -40.0, 300.0))
+        self.assertEqual(ca.parse_live_drag_args("200,500,0,-100"), ((200.0, 500.0), 0.0, -100.0, 250.0))
+        self.assertEqual(ca.parse_hold_args("100,200,450"), ((100.0, 200.0), 450.0))
+        self.assertEqual(ca.parse_hold_args("VibeOrb,600"), ("VibeOrb", 600.0))
+        self.assertEqual(ca.parse_hold_args("VibeOrb"), ("VibeOrb", None))
+
+        calls = []
+        def fake_call(method, params=None):
+            calls.append((method, params))
+            if method == "inspect_ui_tree":
+                return {"root": {"frame": {"x": 0, "y": 0, "width": 402, "height": 874}, "children": [
+                    {"label": "Orb", "frame": {"x": 150, "y": 400, "width": 80, "height": 80}, "children": []},
+                ]}}
+            return {}
+
+        for spec in ["down:Orb", "up:Orb", "double-click:Orb", "scroll:200,500,0,120", "drag:Orb,50,0", "long-press:Orb,0.5", "drag-phase:begin:200,400"]:
+            k, a = ca.parse_action(spec)
+            ca.run_action(fake_call, "s1", k, a)
+        methods = [m for m, _ in calls if m != "inspect_ui_tree"]
+        self.assertEqual(methods, [
+            "send_pointer_event",
+            "send_pointer_event",
+            "send_pointer_event",
+            "send_pointer_event",
+            "send_pointer_event",
+            "send_pointer_event",
+            "send_drag_phase",
+        ])
+        pointer_events = [p["event"] for m, p in calls if m == "send_pointer_event"]
+        self.assertEqual([e["kind"] for e in pointer_events], ["down", "up", "double_click", "scroll", "drag", "long_press"])
+        self.assertEqual(pointer_events[4]["x"], 190.0)
+        self.assertEqual(pointer_events[5]["duration"], 0.5)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

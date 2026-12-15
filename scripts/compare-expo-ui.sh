@@ -33,7 +33,7 @@ shot() {
   local name=$1
   shift
   test -f "$fixtures/$name.png"
-  ./target/debug/onesim expo --url "$url" "${args[@]}" "$@" --inspect \
+  ./target/debug/onesim expo --url "$url" "${args[@]}" --settle "$@" --inspect \
     --screenshot "$out/onesim/$name.png" >"$out/$name.json"
 }
 

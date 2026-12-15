@@ -47,9 +47,10 @@ export async function startMetro(appDir, port, { watch = false } = {}) {
  * send(m), until(pred, what, ms), tap(label) (exact text match, deepest tappable), kill(), time (session clock ms), advance(ms).
  * The session clock (clock.js, protocol §P): with `clock: 'live'` (default) the guest gets a `tick` per 16 ms of real
  * time, as from a live viewer that keeps animating; with `clock: 'manual'` time moves only with `await h.advance(ms)`,
- * which steps it as `--wait` does (16 ms frames, or the guest's due tick when sooner).
+ * which steps it as `--wait` does (1000/60 ms 60 Hz frames, or the guest's due tick when sooner).
  */
 export function startHost(env, onTree, { clock = 'live' } = {}) {
+  const FRAME_MS = 1000 / 60;
   const p = spawn('node', [hostJs], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
   onCleanup(() => p.kill());
   const h = { tree: null, text: '', versions: [], errors: [], events: [], modules: [], other: [], stderr: '', time: 0 };
@@ -58,8 +59,9 @@ export function startHost(env, onTree, { clock = 'live' } = {}) {
   h.advance = async (ms) => {
     const end = h.time + ms;
     while (end - h.time > 1e-6) {
-      let step = Math.min(16, end - h.time);
-      if (due !== null && due - h.time > 1e-6 && due - h.time < step) step = due - h.time;
+      const left = end - h.time;
+      let step = Math.min(FRAME_MS, left);
+      if (due !== null && due - h.time > 1e-6 && due - h.time <= step + 1e-6) step = Math.min(due - h.time, left);
       await tick(h.time + step); // the host ticks a React Native guest on every frame
     }
     await tick(h.time); // --wait 0 still sends one

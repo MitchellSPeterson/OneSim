@@ -276,6 +276,8 @@ fn software_keyboard_keys_edit_text() {
     // no keyboard until a field is focused
     assert!(find(&tree(&mut host), &|n| n.kind == "keyboard").is_none());
     click(&mut host, &id, &labelled("textfield", "New todo"));
+    assert!(host.is_animating(&id), "software keyboard slides in smoothly");
+    host.settle_animations(&id, 1000.0).unwrap();
     let kb = find(&tree(&mut host), &|n| n.kind == "keyboard").expect("keyboard when focused").clone();
     // Default session: iPhone 18 Pro on iOS 27.2 (keyboard 7pt shorter than iOS 26's 335).
     assert_eq!((kb.frame.y, kb.frame.height), (546.0, 328.0));

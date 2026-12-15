@@ -15,14 +15,41 @@ fn spring(x: f64, damping: f64) -> f64 {
     1.0 + 2f64.powf(-10.0 * x) * ((x - damping / 4.0) * std::f64::consts::TAU / damping).sin()
 }
 
-fn curve(anim: &Value) -> AnimationCurve {
+/// Normalized damped-spring response with non-zero initial velocity (`initialVelocity`, units/s).
+fn spring_with_velocity(x: f64, damping: f64, duration_s: f64, v0: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    let dur = duration_s.max(0.01);
+    let omega = 10.0 * std::f64::consts::LN_2 / (damping * dur).max(1e-3);
+    let t = x * dur;
+    if damping < 1.0 - 1e-4 {
+        let wd = omega * (1.0 - damping * damping).sqrt();
+        let coeff = (v0 - damping * omega) / wd;
+        let env = (-damping * omega * t).exp();
+        1.0 - env * ((wd * t).cos() - coeff * (wd * t).sin())
+    } else {
+        1.0 - (-omega * t).exp() * (1.0 + (omega - v0) * t)
+    }
+}
+
+fn curve(anim: &Value, duration_ms: f64) -> AnimationCurve {
     match anim.get("type").and_then(Value::as_str) {
         Some("linear") => AnimationCurve::Linear,
         Some("easeIn") => AnimationCurve::EaseIn,
         Some("easeOut") => AnimationCurve::EaseOut,
         Some("spring") => {
             let d = anim.get("springDamping").and_then(Value::as_f64).filter(|d| *d > 0.0).unwrap_or(0.5).min(1.0);
-            let mut s: Vec<f64> = (0..=SPRING_SAMPLES).map(|i| spring(i as f64 / SPRING_SAMPLES as f64, d)).collect();
+            let v0 = anim.get("initialVelocity").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(0.0);
+            let mut s: Vec<f64> = if v0.abs() > 1e-6 {
+                let dur_s = anim.get("duration").and_then(Value::as_f64).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(duration_ms) / 1000.0;
+                (0..=SPRING_SAMPLES).map(|i| spring_with_velocity(i as f64 / SPRING_SAMPLES as f64, d, dur_s, v0)).collect()
+            } else {
+                (0..=SPRING_SAMPLES).map(|i| spring(i as f64 / SPRING_SAMPLES as f64, d)).collect()
+            };
             *s.last_mut().expect("samples") = 1.0;
             AnimationCurve::Samples(s)
         }
@@ -38,7 +65,7 @@ fn curve(anim: &Value) -> AnimationCurve {
 fn spec(anim: &Value, duration: f64, token: u64) -> AnimationSpec {
     let ms = |k: &str| anim.get(k).and_then(Value::as_f64).filter(|v| v.is_finite() && *v >= 0.0);
     AnimationSpec {
-        curve: curve(anim),
+        curve: curve(anim, duration),
         duration: ms("duration").unwrap_or(duration) / 1000.0,
         delay: ms("delay").unwrap_or(0.0) / 1000.0,
         speed: 1.0,
@@ -146,5 +173,16 @@ mod tests {
         let a = node_anim(&json!({"__simcoreLayoutAnimation": {"duration": -3, "token": 1, "update": {"type": "nope", "duration": "x"}}})).unwrap();
         let u = a.animation.unwrap();
         assert_eq!((u.curve, u.duration), (AnimationCurve::EaseInOut, 0.0));
+    }
+
+    #[test]
+    fn spring_initial_velocity_changes_response_and_settles() {
+        let zero = node_anim(&json!({"__simcoreLayoutAnimation": {"duration": 400, "token": 1,
+            "update": {"type": "spring", "springDamping": 0.7, "initialVelocity": 0.0}}})).unwrap().animation.unwrap();
+        let kick = node_anim(&json!({"__simcoreLayoutAnimation": {"duration": 400, "token": 2,
+            "update": {"type": "spring", "springDamping": 0.7, "initialVelocity": 25.0}}})).unwrap().animation.unwrap();
+        let (AnimationCurve::Samples(z), AnimationCurve::Samples(k)) = (&zero.curve, &kick.curve) else { panic!() };
+        assert_eq!((*k.last().unwrap(), k.len()), (1.0, z.len()));
+        assert!(k[6] > z[6], "initial velocity boosts early progress: k[6]={} z[6]={}", k[6], z[6]);
     }
 }

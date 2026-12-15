@@ -245,11 +245,33 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
 
   // ---- Reanimated's native part ----
   const overlay = new Map(); // tag -> props animated by useAnimatedStyle / animatedProps (PropsRegistry)
-  const layoutAnim = new Map(); // tag -> props animated by a layout (entering) animation
-  const entering = new Map(); // nativeID (Reanimated id) -> Ref of the config
+  const layoutAnim = new Map(); // tag -> props animated by a layout (entering/exiting/layout) animation
+  const entering = new Map(); // String(tag) or nativeID -> Ref of the config
+  const exiting = new Map(); // String(tag) or nativeID -> Ref of the config
+  const layoutConfigs = new Map(); // String(tag) or nativeID -> Ref of the config
   const started = new Set(); // tags that began their entering animation
+  const prevNodes = new Map(); // tag -> { node, parentTag } from previous tree
+  const prevFrames = new Map(); // tag -> { f: [x,y,w,h], p: [px,py] }
+  const exitingGhosts = new Map(); // tag -> { snapshot, parentTag, timer }
   const handlers = new Map(); // id -> {tag, name, handler}
-  let handlerSeq = 0, warnedLayout = false;
+  let handlerSeq = 0, warnedLayout = false, kbSeq = 0;
+  const kb = { height: 0, target: 0, startHeight: 0, startTime: 0, timer: null, subs: new Map() };
+  const KB_DURATION_MS = 250;
+  const kbEase = (t) => {
+    const p1x = 0.38, p1y = 0.7, p2x = 0.125, p2y = 1.0;
+    let lo = 0, hi = 1, s = t;
+    for (let i = 0; i < 12; i++) {
+      s = 0.5 * (lo + hi);
+      const u = 1 - s;
+      const x = 3 * u * u * s * p1x + 3 * u * s * s * p2x + s * s * s;
+      if (x < t) lo = s; else hi = s;
+    }
+    const u = 1 - s;
+    return 3 * u * u * s * p1y + 3 * u * s * s * p2y + s * s * s;
+  };
+  const notifyKeyboard = (state, height) => {
+    for (const ref of kb.subs.values()) pushUI(() => des(ref, ui)(state, height));
+  };
   // AnimatedPropsRegistry bookkeeping for getSettledUpdates: last _updateProps time per view, and the views whose settled
   // props were already handed back to React (synced) or changed again after that (invalidated).
   const updatedAt = new Map(), synced = new Set(), invalidated = new Set();
@@ -263,6 +285,21 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
     rt.scheduleEmit();
   };
   const topName = (n) => (/^on[A-Z]/.test(n) ? 'top' + n.slice(2) : n);
+  const enteringCfg = (n) => (n.props?.nativeID != null ? entering.get(String(n.props.nativeID)) : undefined);
+  const tagCfg = (map, n) => map.get(String(n.reactTag));
+  const cloneSnapshot = (n) => ({
+    reactTag: n.reactTag,
+    viewName: n.viewName,
+    props: Object.assign({}, n.props),
+    children: (n.children || []).map(cloneSnapshot),
+  });
+  const startManager = (tag, type, values, cfg) => {
+    runJob(() => {
+      const mgr = ui.g.LayoutAnimationsManager;
+      if (!mgr) throw new Error('[Reanimated] LayoutAnimationsManager is not initialised');
+      mgr.start(tag, type, Object.assign(new ui.g.Object(), values), des(cfg, ui));
+    });
+  };
 
   function decorateReanimatedUI() {
     const g = ui.g;
@@ -270,20 +307,30 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
       for (const { shadowNodeWrapper: w, updates } of ops) {
         if (!nodeOf(w)) continue;
         merge(overlay, w.reactTag, updates);
-        updatedAt.set(w.reactTag, node.performance.now());
+        updatedAt.set(w.reactTag, clock.now());
         if (synced.delete(w.reactTag)) invalidated.add(w.reactTag);
       }
     };
     g._maybeFlushUIUpdatesQueue = () => rt.scheduleEmit();
     g._notifyAboutProgress = (tag, style) => merge(layoutAnim, tag, style);
-    g._notifyAboutEnd = (tag) => { layoutAnim.delete(tag); rt.scheduleEmit(); };
+    g._notifyAboutEnd = (tag) => {
+      layoutAnim.delete(tag);
+      const gh = exitingGhosts.get(tag);
+      if (gh) {
+        clock.clearTimer(gh.timer);
+        exitingGhosts.delete(tag);
+      }
+      rt.scheduleEmit();
+    };
     g._measure = (w) => {
       const n = nodeOf(w), f = n && rt.frames[n.reactTag];
-      return f ? { x: f[0], y: f[1], width: f[2], height: f[3], pageX: f[0], pageY: f[1] } : null; // null until the host laid the view out
+      if (!f) return null; // null until the host laid the view out
+      const pf = rt.frames[rt.parents.get(n.reactTag)];
+      return { x: f[0] - (pf ? pf[0] : 0), y: f[1] - (pf ? pf[1] : 0), width: f[2], height: f[3], pageX: f[0], pageY: f[1] };
     };
     g._dispatchCommand = (w, name, args) => { const n = nodeOf(w); if (n) rt.command(n, name, Array.from(args)); };
     g._obtainProp = (w, name) => { const n = nodeOf(w), v = n && Object.assign({}, n.props, overlay.get(n.reactTag))[name]; return v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v); };
-    g._setGestureState = () => unsupported('Reanimated', '_setGestureState');
+    g._setGestureState = (tag, state) => rt.gestures?.setState?.(tag, state);
   }
   const reanimated = {
     installTurboModule() {
@@ -299,11 +346,20 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
         },
         registerSensor() { unsupported('Reanimated', 'registerSensor'); return -1; }, unregisterSensor() {},
         getStaticFeatureFlag: flagOf, setDynamicFeatureFlag() {},
-        subscribeForKeyboardEvents() { return -1; }, unsubscribeFromKeyboardEvents() {}, // no keyboard in the simulator surface
+        subscribeForKeyboardEvents(handler) {
+          const id = ++kbSeq;
+          kb.subs.set(id, handler);
+          if (kb.height > 0 || kb.timer != null) pushUI(() => des(handler, ui)(kb.timer ? (kb.target > kb.startHeight ? 1 : 3) : 2, kb.height));
+          return id;
+        },
+        unsubscribeFromKeyboardEvents(id) { kb.subs.delete(id); },
         configureLayoutAnimationBatch(batch) {
           for (const { viewTag, type, config } of batch) {
-            if (type === 1) { if (config) entering.set(String(viewTag), config); else entering.delete(String(viewTag)); }
-            else if (config && !warnedLayout) { warnedLayout = true; unsupported('Reanimated layout animations', `type ${type} (exiting / layout / shared transition)`); }
+            const k = String(viewTag);
+            if (type === 1) { if (config) entering.set(k, config); else entering.delete(k); }
+            else if (type === 2) { if (config) exiting.set(k, config); else exiting.delete(k); }
+            else if (type === 3) { if (config) layoutConfigs.set(k, config); else layoutConfigs.delete(k); }
+            else if (config && !warnedLayout) { warnedLayout = true; unsupported('Reanimated layout animations', `type ${type}`); }
           }
         },
         setShouldAnimateExitingForTag() {},
@@ -311,7 +367,7 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
         // AnimatedPropsRegistry::collectSettledUpdates: props untouched for a second (or changed again after a sync) are
         // handed back so the JS garbage collector can commit them to React and the overlay entry can be dropped.
         getSettledUpdates() {
-          const threshold = node.performance.now() - 1000, out = [];
+          const threshold = clock.now() - 1000, out = [];
           for (const [tag, props] of overlay) {
             if (synced.has(tag)) { synced.delete(tag); updatedAt.delete(tag); overlay.delete(tag); continue; }
             const ts = updatedAt.get(tag);
@@ -339,30 +395,116 @@ module.exports = function createWorklets(rt, { node, log, sendError, unsupported
     },
     onTouch: (m) => css.onTouch(m), // :active / :hover selector observers
     onFocus: (tag, focused) => css.onFocus(tag, focused), // :focus / :focus-within
-    // Before each emit: start the `entering` animation of newly committed views (nativeID = Reanimated's id), drop overlays of removed views.
-    beforeEmit(children) {
-      const live = new Set();
-      const visit = (n) => {
-        live.add(n.reactTag);
-        if (entering.size && n.props.nativeID != null && entering.has(n.props.nativeID) && !started.has(n.reactTag)) this.start(n);
-        n.children.forEach(visit);
+    onKeyboard(targetHeight) {
+      const target = Number(targetHeight) || 0;
+      if (target === kb.target && kb.timer == null) return;
+      if (kb.timer != null) { clock.clearTimer(kb.timer); kb.timer = null; }
+      kb.startHeight = kb.height;
+      kb.target = target;
+      kb.startTime = clock.now();
+      const opening = target > kb.startHeight;
+      if (kb.subs.size) notifyKeyboard(opening ? 1 : 3, kb.height);
+      const step = () => {
+        kb.timer = null;
+        const p = Math.min(1, (clock.now() - kb.startTime) / KB_DURATION_MS);
+        kb.height = kb.startHeight + (kb.target - kb.startHeight) * kbEase(p);
+        if (p >= 1) {
+          kb.height = kb.target;
+          if (kb.subs.size) notifyKeyboard(kb.target > 0 ? 2 : 4, kb.height);
+        } else {
+          if (kb.subs.size) notifyKeyboard(opening ? 1 : 3, kb.height);
+          kb.timer = clock.setTimer(rt.guard(step), clock.FRAME_MS);
+        }
       };
-      children.forEach(visit);
-      for (const m of [overlay, layoutAnim]) for (const tag of m.keys()) if (!live.has(tag)) m.delete(tag);
-      for (const tag of updatedAt.keys()) if (!live.has(tag)) { updatedAt.delete(tag); synced.delete(tag); invalidated.delete(tag); }
+      kb.timer = clock.setTimer(rt.guard(step), clock.FRAME_MS);
+    },
+    exitingChildren: (parentTag) => {
+      const out = [];
+      for (const gh of exitingGhosts.values()) if (gh.parentTag === parentTag) out.push(gh.snapshot);
+      return out;
+    },
+    // Before each emit: start `entering`/`exiting`/`layout` animations and retain exiting ghosts until animated away.
+    beforeEmit(children) {
+      const live = new Set([1]);
+      const nextNodes = new Map();
+      const visit = (n, parentTag) => {
+        live.add(n.reactTag);
+        nextNodes.set(n.reactTag, { node: n, parentTag });
+        if (exitingGhosts.has(n.reactTag)) {
+          const gh = exitingGhosts.get(n.reactTag);
+          clock.clearTimer(gh.timer);
+          exitingGhosts.delete(n.reactTag);
+        }
+        const enterCfg = entering.size ? enteringCfg(n) : undefined;
+        if (enterCfg && !started.has(n.reactTag)) this.start(n, enterCfg, parentTag);
+        const curF = rt.frames[n.reactTag], curP = rt.frames[parentTag] || [0, 0];
+        const layoutCfg = layoutConfigs.size ? tagCfg(layoutConfigs, n) : undefined;
+        if (layoutCfg && curF && prevFrames.has(n.reactTag)) {
+          const prev = prevFrames.get(n.reactTag);
+          const dx = Math.abs(curF[0] - prev.f[0]), dy = Math.abs(curF[1] - prev.f[1]);
+          const dw = Math.abs(curF[2] - prev.f[2]), dh = Math.abs(curF[3] - prev.f[3]);
+          if (Math.max(dx, dy, dw, dh) > 0.5 && (prev.f[2] > 0 || prev.f[3] > 0)) {
+            startManager(n.reactTag, 3, {
+              currentOriginX: prev.f[0] - prev.p[0], currentOriginY: prev.f[1] - prev.p[1],
+              currentWidth: prev.f[2], currentHeight: prev.f[3],
+              currentGlobalOriginX: prev.f[0], currentGlobalOriginY: prev.f[1],
+              targetOriginX: curF[0] - curP[0], targetOriginY: curF[1] - curP[1],
+              targetWidth: curF[2], targetHeight: curF[3],
+              targetGlobalOriginX: curF[0], targetGlobalOriginY: curF[1],
+              windowWidth: rt.window.width, windowHeight: rt.window.height,
+            }, layoutCfg);
+          }
+        }
+        if (curF) prevFrames.set(n.reactTag, { f: curF.slice(), p: [curP[0], curP[1]] });
+        n.children.forEach((c) => visit(c, n.reactTag));
+      };
+      children.forEach((c) => visit(c, 1));
+      if (exiting.size) {
+        for (const [tag, prev] of prevNodes) {
+          if (live.has(tag) || exitingGhosts.has(tag)) continue;
+          const exitCfg = tagCfg(exiting, prev.node);
+          if (!exitCfg || !live.has(prev.parentTag)) continue;
+          const snapshot = cloneSnapshot(prev.node);
+          const f = rt.frames[tag] || [0, 0, 0, 0], p = rt.frames[prev.parentTag] || [0, 0];
+          const timer = clock.setTimer(rt.guard(() => {
+            exitingGhosts.delete(tag);
+            layoutAnim.delete(tag);
+            rt.scheduleEmit();
+          }), 5000);
+          exitingGhosts.set(tag, { snapshot, parentTag: prev.parentTag, timer });
+          startManager(tag, 2, {
+            currentOriginX: f[0] - p[0], currentOriginY: f[1] - p[1],
+            currentWidth: f[2], currentHeight: f[3],
+            currentGlobalOriginX: f[0], currentGlobalOriginY: f[1],
+            windowWidth: rt.window.width, windowHeight: rt.window.height,
+          }, exitCfg);
+        }
+      }
+      for (const [tag, gh] of [...exitingGhosts]) {
+        if (!live.has(gh.parentTag)) {
+          clock.clearTimer(gh.timer);
+          exitingGhosts.delete(tag);
+        }
+      }
+      const retained = new Set(live);
+      const keepGhost = (n) => { retained.add(n.reactTag); n.children.forEach(keepGhost); };
+      for (const gh of exitingGhosts.values()) keepGhost(gh.snapshot);
+      prevNodes.clear();
+      for (const [tag, entry] of nextNodes) prevNodes.set(tag, entry);
+      for (const m of [overlay, layoutAnim]) for (const tag of m.keys()) if (!retained.has(tag)) m.delete(tag);
+      for (const tag of updatedAt.keys()) if (!retained.has(tag)) { updatedAt.delete(tag); synced.delete(tag); invalidated.delete(tag); }
+      for (const tag of prevFrames.keys()) if (!live.has(tag)) prevFrames.delete(tag);
       css.prune(live); // handleNodeRemovals: CSS state (and cancel events) of views that left the tree
       for (const tag of started) if (!live.has(tag)) started.delete(tag);
     },
-    start(n) {
+    start(n, cfg = enteringCfg(n), parentTag = rt.parents.get(n.reactTag)) {
+      if (!cfg) return;
       started.add(n.reactTag);
-      const f = rt.frames[n.reactTag] || [0, 0, 0, 0], p = rt.frames[rt.parents.get(n.reactTag)] || [0, 0];
-      const v = { targetOriginX: f[0] - p[0], targetOriginY: f[1] - p[1], targetWidth: f[2], targetHeight: f[3],
-        targetGlobalOriginX: f[0], targetGlobalOriginY: f[1], windowWidth: rt.window.width, windowHeight: rt.window.height };
-      runJob(() => {
-        const mgr = ui.g.LayoutAnimationsManager;
-        if (!mgr) throw new Error('[Reanimated] LayoutAnimationsManager is not initialised');
-        mgr.start(n.reactTag, 1, Object.assign(new ui.g.Object(), v), des(entering.get(n.props.nativeID), ui));
-      });
+      const f = rt.frames[n.reactTag] || [0, 0, 0, 0], p = rt.frames[parentTag] || [0, 0];
+      startManager(n.reactTag, 1, {
+        targetOriginX: f[0] - p[0], targetOriginY: f[1] - p[1], targetWidth: f[2], targetHeight: f[3],
+        targetGlobalOriginX: f[0], targetGlobalOriginY: f[1], windowWidth: rt.window.width, windowHeight: rt.window.height,
+      }, cfg);
     },
     // Native event -> `useEvent` handlers registered for this view (called by Runtime.dispatch).
     onEvent(tag, type, payload) {

@@ -521,7 +521,7 @@ mod tests {
             "modifiers":[{{"safeAreaPadding":{{"leading":40,"trailing":40}}}},{{"frame":{{"height":100}}}}]}}"#,
             color("card", r#"{"frame":{"width":500,"height":80}}"#)));
         assert!((rect(&s, "card").0 - 40.0).abs() < 0.2, "{:?}", rect(&s, "card"));
-        let info = node(&s, "sc").scroll.unwrap();
+        let info = node(&s, "sc").scroll.as_ref().unwrap();
         assert!((info.max.0 - (500.0 + 80.0 - W)).abs() < 0.2, "{:?}", info.max);
     }
 

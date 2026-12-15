@@ -298,8 +298,10 @@ fn sheet_drag_snap_back_dismiss_and_modal_hit_testing() {
     let under_btn = find(&host.inspect(&sid).unwrap().1, &|n| n.id == "m.b.under").unwrap().clone();
     let (ux, uy) = center(&under_btn);
 
-    // Open half-sheet.
+    // Open half-sheet (enters smoothly with spring transition, then settles to medium detent).
     assert!(click_id(&mut host, &sid, "m.b.sheet").1);
+    assert!(host.is_animating(&sid), "sheet entrance must animate");
+    host.settle_animations(&sid, 2000.0).unwrap();
     assert!(find(&host.inspect(&sid).unwrap().1, &|n| n.id == "m.sh.t").is_some(), "sheet should be open");
 
     // Underlying button is blocked by the modal scrim.
@@ -317,7 +319,7 @@ fn sheet_drag_snap_back_dismiss_and_modal_hit_testing() {
         Some("SheetTaps: 1".into())
     );
 
-    // Drag sheet down slightly (40pt, below dismiss threshold): snaps back and stays open.
+    // Drag sheet down slightly (40pt, below dismiss threshold): snaps back smoothly and stays open.
     let sheet_top = host
         .with_frame(&sid, |s, _, _| s.nodes.iter().find_map(|n| n.sheet.as_ref().map(|sh| sh.top)).unwrap())
         .unwrap();
@@ -329,13 +331,16 @@ fn sheet_drag_snap_back_dismiss_and_modal_hit_testing() {
         .unwrap();
     assert!(dragged_top > sheet_top + 20.0, "sheet should follow finger down: {sheet_top} -> {dragged_top}");
     host.drag(&sid, DragPhase::End, 200.0, grab_y + 40.0, 200.0).unwrap();
+    host.settle_animations(&sid, 2000.0).unwrap();
     assert!(find(&host.inspect(&sid).unwrap().1, &|n| n.id == "m.sh.t").is_some(), "small drag must snap back, not dismiss");
 
-    // Drag sheet down past dismiss threshold (300pt): dismisses!
+    // Drag sheet down past dismiss threshold (300pt): dismisses and animates out smoothly!
     host.drag(&sid, DragPhase::Begin, 200.0, grab_y, 300.0).unwrap();
     host.drag(&sid, DragPhase::Move, 200.0, grab_y + 150.0, 332.0).unwrap();
     host.drag(&sid, DragPhase::Move, 200.0, grab_y + 300.0, 364.0).unwrap();
     host.drag(&sid, DragPhase::End, 200.0, grab_y + 300.0, 396.0).unwrap();
+    assert!(host.is_animating(&sid), "sheet dismissal must animate out");
+    host.settle_animations(&sid, 2000.0).unwrap();
     assert!(find(&host.inspect(&sid).unwrap().1, &|n| n.id == "m.sh.t").is_none(), "large drag down must dismiss sheet");
 
     // Underlying button is hittable again after dismissal!
@@ -369,7 +374,7 @@ fn scroll_momentum_decelerates_after_fling() {
     let mut still_moving = false;
     let mut moved_after_release = false;
     let mut prev_y = y_release;
-    for _ in 0..180 {
+    for _ in 0..240 {
         still_moving = host.tick(&sid, 0.016).unwrap();
         let y = node_frame(&mut host, &sid, "m.sv.0").y;
         if y < prev_y - 0.1 {
@@ -449,4 +454,33 @@ fn v1_and_v2_rpc_tick_wait_drag_and_validation() {
     assert!(d1["result"].is_object());
     call("input.drag", json!({"sessionId": "s1", "phase": "end", "x": 200, "y": 300}));
     call("session.destroy", json!({"sessionId": "s1"}));
+}
+
+#[test]
+fn wait_boundary_inputs_and_exact_60hz_alignment() {
+    let (mut host, sid, _) = start_motion();
+    assert_eq!(host.clock_ms(&sid).unwrap(), 0.0);
+
+    // Invalid waits fail cleanly without advancing clock; zero wait is a no-op.
+    assert!(host.wait(&sid, -10.0).is_err());
+    assert!(host.wait(&sid, f64::NAN).is_err());
+    host.wait(&sid, 0.0).unwrap();
+    assert_eq!(host.clock_ms(&sid).unwrap(), 0.0);
+
+    // Split waits and single waits land on the same exact 300.0 ms clock time and position.
+    click_id(&mut host, &sid, "m.b.ease");
+    host.wait(&sid, 300.0).unwrap();
+    let w1 = node_frame(&mut host, &sid, "m.ease").width;
+    assert!((host.clock_ms(&sid).unwrap() - 300.0).abs() < 1e-6);
+
+    let (mut host2, sid2, _) = start_motion();
+    click_id(&mut host2, &sid2, "m.b.ease");
+    host2.wait(&sid2, 150.0).unwrap();
+    host2.wait(&sid2, 150.0).unwrap();
+    let w2 = node_frame(&mut host2, &sid2, "m.ease").width;
+    assert!((host2.clock_ms(&sid2).unwrap() - 300.0).abs() < 1e-6);
+    assert!((w1 - w2).abs() < 1e-4, "split waits must match single wait width: {w1} vs {w2}");
+
+    host.shutdown();
+    host2.shutdown();
 }

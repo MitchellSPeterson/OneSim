@@ -127,15 +127,15 @@ pub fn eval_curve(spec: &AnimationSpec, elapsed: f64, init_vel: f64) -> (f64, f6
 
 fn cycle_duration(spec: &AnimationSpec) -> f64 {
     match &spec.curve {
-        AnimationCurve::Spring { settling, .. } => settling.max(0.01),
-        _ => spec.duration.max(0.0),
+        AnimationCurve::Spring { settling, .. } => if settling.is_finite() { settling.max(0.01) } else { 0.5 },
+        _ => if spec.duration.is_finite() { spec.duration.max(0.0) } else { 0.0 },
     }
 }
 
 fn eval_single(curve: &AnimationCurve, t: f64, dur: f64, init_vel: f64) -> (f64, f64, bool) {
     match curve {
         AnimationCurve::Linear => {
-            let done = t + 1e-9 >= dur;
+            let done = !t.is_finite() || !dur.is_finite() || dur <= 0.0 || t + 1e-9 >= dur;
             let u = if done { 1.0 } else { (t / dur).clamp(0.0, 1.0) };
             (u, if done { 0.0 } else { 1.0 / dur }, done)
         }
@@ -170,7 +170,7 @@ fn eval_single(curve: &AnimationCurve, t: f64, dur: f64, init_vel: f64) -> (f64,
 
 /// CoreAnimation cubic-bezier timing curve `(0,0) -> (x1,y1) -> (x2,y2) -> (1,1)`.
 fn eval_bezier(c: [f64; 4], t: f64, dur: f64) -> (f64, f64, bool) {
-    if t + 1e-9 >= dur {
+    if !t.is_finite() || !dur.is_finite() || dur <= 0.0 || t + 1e-9 >= dur {
         return (1.0, 0.0, true);
     }
     if t <= 0.0 {
@@ -216,9 +216,15 @@ fn eval_bezier(c: [f64; 4], t: f64, dur: f64) -> (f64, f64, bool) {
 
 /// Analytical damped harmonic oscillator from `0` to `1` (`x(0) = -1`, `x'(0) = v0`).
 fn eval_spring(mass: f64, stiffness: f64, damping: f64, v0: f64, settling: f64, t: f64) -> (f64, f64, bool) {
-    let m = mass.max(1e-4);
-    let k = stiffness.max(1e-4);
-    let c = damping.max(0.0);
+    if !t.is_finite() {
+        return (1.0, 0.0, true);
+    }
+    let t = t.max(0.0);
+    let m = if mass.is_finite() { mass.clamp(1e-4, 1e6) } else { 1.0 };
+    let k = if stiffness.is_finite() { stiffness.clamp(1e-4, 1e8) } else { 300.0 };
+    let c = if damping.is_finite() { damping.clamp(0.0, 1e6) } else { 30.0 };
+    let v0 = if v0.is_finite() { v0.clamp(-1e4, 1e4) } else { 0.0 };
+    let settling = if settling.is_finite() { settling.clamp(0.01, 60.0) } else { 0.5 };
     let max_t = (settling * 2.5).max(3.5);
     if t >= max_t {
         return (1.0, 0.0, true);
@@ -271,10 +277,6 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
 
 fn lerp_f32(a: f32, b: f32, t: f64) -> f32 {
     a + (b - a) * (t as f32)
-}
-
-fn lerp_rect(a: Rect, b: Rect, t: f64) -> Rect {
-    Rect { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), w: lerp(a.w, b.w, t).max(0.0), h: lerp(a.h, b.h, t).max(0.0) }
 }
 
 fn lerp_color(a: Color, b: Color, t: f64) -> Color {
@@ -367,6 +369,20 @@ fn lerp_affine(a: [f64; 6], b: [f64; 6], t: f64) -> [f64; 6] {
     [sx * c, sx * s, c * k - s * sy, s * k + c * sy, lerp(txa, txb, t), lerp(tya, tyb, t)]
 }
 
+fn is_non_identity_affine(m: &[f64; 6]) -> bool {
+    (m[0] - 1.0).abs() > 1e-4
+        || m[1].abs() > 1e-4
+        || m[2].abs() > 1e-4
+        || (m[3] - 1.0).abs() > 1e-4
+        || m[4].abs() > 1e-4
+        || m[5].abs() > 1e-4
+}
+
+fn is_non_identity_projection(m: &[f64; 9]) -> bool {
+    const ID: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    (0..9).any(|i| (m[i] - ID[i]).abs() > 1e-4)
+}
+
 fn composite_diff(a: &Composite, b: &Composite) -> bool {
     let (Composite::Effect(oa, ca), Composite::Effect(ob, cb)) = (a, b) else { return false };
     let col_chg = matches!((ca, cb), (Some(x), Some(y)) if color_diff(*x, *y));
@@ -375,6 +391,9 @@ fn composite_diff(a: &Composite, b: &Composite) -> bool {
             (0..6).any(|i| (ma[i] - mb[i]).abs() > 1e-4)
                 || (aa[0] - ab[0]).abs() > 1e-4
                 || (aa[1] - ab[1]).abs() > 1e-4
+        }
+        (VisualOp::Projection { matrix: ma }, VisualOp::Projection { matrix: mb }) => {
+            (0..9).any(|i| (ma[i] - mb[i]).abs() > 1e-4)
         }
         (VisualOp::Blur { radius: ra, opaque: oa }, VisualOp::Blur { radius: rb, opaque: ob }) => {
             oa == ob && (ra - rb).abs() > 0.05
@@ -391,6 +410,28 @@ fn composite_diff(a: &Composite, b: &Composite) -> bool {
     }
 }
 
+fn composite_pair(a: Option<&Composite>, b: Option<&Composite>, kind: &str) -> Option<(Composite, Composite)> {
+    match (a, b) {
+        (Some(a), Some(b)) if composite_diff(a, b) => Some((a.clone(), b.clone())),
+        (Some(a), None) if kind == "transition" && matches!(a, Composite::Effect(VisualOp::Blur { .. }, _)) => {
+            Some((a.clone(), Composite::Effect(VisualOp::Blur { radius: 0.0, opaque: false }, None)))
+        }
+        (Some(a @ Composite::Effect(VisualOp::Affine { matrix, anchor }, col)), None) if is_non_identity_affine(matrix) => {
+            Some((a.clone(), Composite::Effect(VisualOp::Affine { matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], anchor: *anchor }, *col)))
+        }
+        (None, Some(b @ Composite::Effect(VisualOp::Affine { matrix, anchor }, col))) if is_non_identity_affine(matrix) => {
+            Some((Composite::Effect(VisualOp::Affine { matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], anchor: *anchor }, *col), b.clone()))
+        }
+        (Some(a @ Composite::Effect(VisualOp::Projection { matrix }, col)), None) if is_non_identity_projection(matrix) => {
+            Some((a.clone(), Composite::Effect(VisualOp::Projection { matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] }, *col)))
+        }
+        (None, Some(b @ Composite::Effect(VisualOp::Projection { matrix }, col))) if is_non_identity_projection(matrix) => {
+            Some((Composite::Effect(VisualOp::Projection { matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] }, *col), b.clone()))
+        }
+        _ => None,
+    }
+}
+
 fn lerp_composite(a: &Composite, b: &Composite, t: f64) -> Option<Composite> {
     let (Composite::Effect(oa, ca), Composite::Effect(ob, cb)) = (a, b) else { return None };
     let col = match (ca, cb) {
@@ -403,6 +444,9 @@ fn lerp_composite(a: &Composite, b: &Composite, t: f64) -> Option<Composite> {
                 matrix: lerp_affine(*ma, *mb, t),
                 anchor: [lerp(aa[0], ab[0], t), lerp(aa[1], ab[1], t)],
             }
+        }
+        (VisualOp::Projection { matrix: ma }, VisualOp::Projection { matrix: mb }) => {
+            VisualOp::Projection { matrix: std::array::from_fn(|i| lerp(ma[i], mb[i], t)) }
         }
         (VisualOp::Blur { radius: ra, opaque: oa }, VisualOp::Blur { radius: rb, opaque: ob }) if oa == ob => {
             VisualOp::Blur { radius: lerp(*ra, *rb, t).max(0.0), opaque: *oa }
@@ -561,10 +605,11 @@ fn edge_offset(edge: TransitionEdge, sub: Rect, container: Rect) -> (f64, f64) {
 
 /// Apply `effect` at intensity `k` (`k = 0` is identity, `k = 1` is full active effect).
 fn apply_transition_effect(nodes: &mut [Node], indices: &[usize], root_bounds: Rect, container: Rect, effect: &TransitionEffect, k: f64) {
-    let k = k.clamp(0.0, 1.5);
+    let k = k.clamp(-0.6, 1.8);
     if k.abs() < 1e-4 {
         return;
     }
+    let k_vis = k.clamp(0.0, 1.0);
     if let Some(radius) = effect.blur.filter(|r| *r > 0.0) {
         // The SwiftUI transition node wraps the content. Descendants already carry inherited opacity.
         let root = &mut nodes[indices[0]];
@@ -572,11 +617,11 @@ fn apply_transition_effect(nodes: &mut [Node], indices: &[usize], root_bounds: R
             Some(Composite::Effect(VisualOp::Blur { radius, .. }, _)) => (*radius, f64::from(root.opacity)),
             _ => (0.0, 1.0),
         };
-        let radius = lerp(from_radius, radius, k).max(0.0);
+        let radius = lerp(from_radius, radius, k_vis).max(0.0);
         root.composite = Some(Box::new(Composite::Effect(VisualOp::Blur { radius, opaque: false }, None)));
-        root.opacity = lerp(from_opacity, effect.opacity.unwrap_or(1.0), k).clamp(0.0, 1.0) as f32;
+        root.opacity = lerp(from_opacity, effect.opacity.unwrap_or(1.0), k_vis).clamp(0.0, 1.0) as f32;
     } else if let Some(op) = effect.opacity {
-        mul_opacity(nodes, indices, lerp(1.0, op, k) as f32);
+        mul_opacity(nodes, indices, lerp(1.0, op, k_vis).clamp(0.0, 1.0) as f32);
     }
     if effect.scale.is_some() || effect.scale_x.is_some() || effect.scale_y.is_some() {
         let a = effect.anchor.unwrap_or([0.5, 0.5]);
@@ -634,7 +679,15 @@ impl PropTrack {
     fn apply(&self, n: &mut Node) {
         let (p, _, _) = self.progress();
         if let Some((a, b)) = self.bounds {
-            let nb = lerp_rect(a, b, p);
+            // Anchor to the live laid-out node bounds so host-driven shifts (scroll, sheet drag)
+            // translate the animating element in lockstep while preserving the animated delta.
+            let k = 1.0 - p;
+            let nb = Rect {
+                x: n.bounds.x + (a.x - b.x) * k,
+                y: n.bounds.y + (a.y - b.y) * k,
+                w: (n.bounds.w + (a.w - b.w) * k).max(0.0),
+                h: (n.bounds.h + (a.h - b.h) * k).max(0.0),
+            };
             if let Some(im) = n.image.as_mut() {
                 im.dest.x += nb.x - n.bounds.x;
                 im.dest.y += nb.y - n.bounds.y;
@@ -748,6 +801,8 @@ struct InsertTrack {
     elapsed: f64,
     effect: TransitionEffect,
     container: Rect,
+    nav_dim: f64,
+    nav_shadow: bool,
 }
 
 /// Cross-frame `matchedGeometryEffect` entering morph: shifts/resizes subtree from `from` to `to`.
@@ -771,6 +826,12 @@ struct RemovalGhost {
     container: Rect,
     /// Blur replacement puts the outgoing view below the incoming children of this parent.
     replace_parent: Option<NodeKey>,
+    /// Nearest surviving ancestor in `target` so scroll/sheet relayouts shift this ghost with it.
+    anchor_parent: Option<NodeKey>,
+    /// Popped navigation screen goes right after the revealed sibling's subtree (above it, below tabs/chrome).
+    after_node: Option<NodeKey>,
+    nav_dim: f64,
+    nav_shadow: bool,
     /// Self-contained subtree copy: node 0 is the ghost root; parent indices are relative to this vec.
     nodes: Vec<Node>,
 }
@@ -816,6 +877,15 @@ impl Animator {
             || !self.content_ghosts.is_empty()
     }
 
+    pub fn has_finite_animations(&self) -> bool {
+        let finite = |spec: &AnimationSpec| !matches!(spec.repeat, Some(RepeatCount::Forever(_)));
+        self.props.values().any(|tr| finite(&tr.spec))
+            || self.inserts.values().any(|tr| finite(&tr.spec))
+            || self.match_inserts.values().any(|tr| finite(&tr.spec))
+            || self.ghosts.iter().any(|g| finite(&g.spec))
+            || self.content_ghosts.iter().any(|g| finite(&g.spec))
+    }
+
     /// Ingest a new target `Scene` laid out from a new tree. Diffs against the previously
     /// displayed scene and starts/retargets any animations, transitions, matchedGeometryEffect
     /// morphs, and contentTransitions.
@@ -846,7 +916,7 @@ impl Animator {
         for (i, n) in target.nodes.iter().enumerate() {
             target_map.entry(key_ref(n)).or_insert(i);
         }
-        self.ghosts.retain(|ghost| ghost.effect.blur.is_none() || !target_map.contains_key(&key_ref(&ghost.nodes[0])));
+        self.ghosts.retain(|ghost| !target_map.contains_key(&key_ref(&ghost.nodes[0])));
 
         // Drop stale insert / match_insert tracks for nodes that disappeared or are being retargeted.
         self.inserts.retain(|k, _| target_map.contains_key(&KeyRef(&k.id, k.anchor.as_deref())));
@@ -859,7 +929,9 @@ impl Animator {
         let mut prev_matched: HashMap<(&str, &str), usize> = HashMap::new();
         for (i, n) in prev.nodes.iter().enumerate() {
             if let Some(m) = n.anim.as_ref().and_then(|a| a.matched.as_ref()) {
-                if !target_map.contains_key(&key_ref(n)) {
+                if (!prev_target.is_some() || prev_target_map.contains_key(&key_ref(n)))
+                    && !target_map.contains_key(&key_ref(n))
+                {
                     prev_matched.entry((m.namespace.as_str(), m.id.as_str())).or_insert(i);
                 }
             }
@@ -867,7 +939,12 @@ impl Animator {
         for (i, n) in target.nodes.iter().enumerate() {
             let Some(m) = n.anim.as_ref().and_then(|a| a.matched.as_ref()) else { continue };
             let kref = key_ref(n);
-            if prev_map.contains_key(&kref) {
+            let existed = if prev_target.is_some() {
+                prev_target_map.contains_key(&kref)
+            } else {
+                prev_map.contains_key(&kref)
+            };
+            if existed {
                 continue;
             }
             let Some(&pi) = prev_matched.get(&(m.namespace.as_str(), m.id.as_str())) else { continue };
@@ -894,6 +971,10 @@ impl Animator {
                 morph_to: Some((new_rect, m.properties, m.anchor)),
                 container: parent_bounds(&prev, pi),
                 replace_parent: None,
+                anchor_parent: nearest_target_ancestor(&prev, prev.nodes[pi].parent, &target_map),
+                after_node: None,
+                nav_dim: 0.0,
+                nav_shadow: false,
                 nodes: old_sub,
             });
             matched_handled_prev.extend(prev_indices);
@@ -902,8 +983,8 @@ impl Animator {
 
         // 2. Property animations & contentTransitions for nodes present in both scenes.
         let mut next_props = HashMap::new();
-        for n in &target.nodes {
-            if n.kind == "screen" || is_chrome(n) {
+        for (i, n) in target.nodes.iter().enumerate() {
+            if matched_handled_new.contains(&i) || n.kind == "screen" || is_chrome(n) {
                 continue;
             }
             let kref = key_ref(n);
@@ -952,13 +1033,7 @@ impl Animator {
                 (Some((_, a)), Some((_, b))) => color_diff(a, b),
                 _ => false,
             };
-            let comp_pair = match (&pn.composite, &n.composite) {
-                (Some(a), Some(b)) if composite_diff(a, b) => Some(((**a).clone(), (**b).clone())),
-                (Some(a), None) if n.kind == "transition" && matches!(a.as_ref(), Composite::Effect(VisualOp::Blur { .. }, _)) => {
-                    Some(((**a).clone(), Composite::Effect(VisualOp::Blur { radius: 0.0, opaque: false }, None)))
-                }
-                _ => None,
-            };
+            let comp_pair = composite_pair(pn.composite.as_deref(), n.composite.as_deref(), n.kind);
             let fp_pair = match (&pn.fill_paint, &n.fill_paint) {
                 (Some(a), Some(b)) if a.differs(b) => Some((Arc::clone(a), Arc::clone(b))),
                 _ => None,
@@ -992,7 +1067,10 @@ impl Animator {
                 // Preserve physical velocity when retargeting an in-flight track (projecting onto the new delta
                 // so reversing mid-flight decelerates smoothly instead of inverting velocity instantaneously).
                 let new_bounds = bounds_chg.then_some((pn.bounds, n.bounds));
-                let new_opacity = if comp_pair.is_some() && n.composite.is_none() {
+                let new_opacity = if n.kind == "transition"
+                    && matches!(comp_pair.as_ref().map(|(a, _)| a), Some(Composite::Effect(VisualOp::Blur { .. }, _)))
+                    && n.composite.is_none()
+                {
                     // During blur recovery the children already carry the target's inherited opacity.
                     Some((pn.opacity, 1.0))
                 } else {
@@ -1067,13 +1145,129 @@ impl Animator {
         }
         self.props = next_props;
 
-        // 3. Insertion transitions for newly appeared nodes.
-        let mut insert_covered: HashSet<usize> = matched_handled_new;
-        for (i, n) in target.nodes.iter().enumerate() {
-            if insert_covered.contains(&i) || n.kind == "screen" || is_chrome(n) {
+        // 2b. NavigationStack push / pop transitions (paired `nav_screen` siblings under a persistent parent).
+        let mut insert_covered: HashSet<usize> = matched_handled_new.clone();
+        let mut remove_covered: HashSet<usize> = matched_handled_prev.clone();
+        let mut disappeared_nav: HashMap<KeyRef<'_>, usize> = HashMap::new();
+        for (i, n) in prev.nodes.iter().enumerate() {
+            if n.kind == "nav_screen" && !target_map.contains_key(&key_ref(n)) {
+                if let Some(pp) = n.parent {
+                    let pkey = key_ref(&prev.nodes[pp]);
+                    if target_map.contains_key(&pkey) {
+                        disappeared_nav.entry(pkey).or_insert(i);
+                    }
+                }
+                remove_covered.extend(subtree_indices(&prev.nodes, i));
+            }
+        }
+        for (ti, n) in target.nodes.iter().enumerate() {
+            if n.kind != "nav_screen" {
                 continue;
             }
-            if prev_map.contains_key(&key_ref(n)) {
+            if !prev_map.contains_key(&key_ref(n)) {
+                insert_covered.extend(subtree_indices(&target.nodes, ti));
+            }
+            let existed = if prev_target.is_some() {
+                prev_target_map.contains_key(&key_ref(n))
+            } else {
+                prev_map.contains_key(&key_ref(n))
+            };
+            if existed {
+                continue;
+            }
+            let Some(tp) = n.parent else { continue };
+            let pkey = key_ref(&target.nodes[tp]);
+            let Some(&pi) = disappeared_nav.get(&pkey) else { continue };
+            let prev_d = prev.nodes[pi].nav_depth.unwrap_or(0);
+            let next_d = n.nav_depth.unwrap_or(0);
+            if next_d == prev_d {
+                continue;
+            }
+            let is_push = next_d > prev_d;
+            let spec = if is_push {
+                n.anim.as_ref().and_then(|a| a.transition.as_ref()).and_then(|t| t.animation.clone())
+            } else {
+                prev.nodes[pi]
+                    .anim
+                    .as_ref()
+                    .and_then(|a| a.removal.as_ref().or_else(|| a.transition.as_ref().and_then(|t| t.animation.as_ref())))
+                    .cloned()
+                    .or_else(|| n.anim.as_ref().and_then(|a| a.transition.as_ref()).and_then(|t| t.animation.clone()))
+            };
+            let Some(spec) = spec else { continue };
+            let cbounds = parent_bounds(target, ti);
+            let w = cbounds.w.max(1.0);
+            if is_push {
+                self.inserts.insert(
+                    node_key(n),
+                    InsertTrack {
+                        spec: spec.clone(),
+                        elapsed: 0.0,
+                        effect: TransitionEffect { offset: Some([w, 0.0]), ..TransitionEffect::default() },
+                        container: cbounds,
+                        nav_dim: 0.0,
+                        nav_shadow: true,
+                    },
+                );
+                let (sub, _) = extract_ghost_subtree(&prev.nodes, pi);
+                self.ghosts.push(RemovalGhost {
+                    spec,
+                    elapsed: 0.0,
+                    effect: TransitionEffect { offset: Some([-0.30 * w, 0.0]), ..TransitionEffect::default() },
+                    morph_to: None,
+                    container: parent_bounds(&prev, pi),
+                    replace_parent: Some(node_key(&target.nodes[tp])),
+                    anchor_parent: Some(node_key(&target.nodes[tp])),
+                    after_node: None,
+                    nav_dim: 0.10,
+                    nav_shadow: false,
+                    nodes: sub,
+                });
+            } else {
+                let start_x = (prev.nodes[pi].bounds.x - parent_bounds(&prev, pi).x).clamp(0.0, w);
+                let rem = (w - start_x).max(0.0);
+                self.inserts.insert(
+                    node_key(n),
+                    InsertTrack {
+                        spec: spec.clone(),
+                        elapsed: 0.0,
+                        effect: TransitionEffect { offset: Some([-0.30 * rem, 0.0]), ..TransitionEffect::default() },
+                        container: cbounds,
+                        nav_dim: 0.10 * (rem / w),
+                        nav_shadow: false,
+                    },
+                );
+                let (sub, _) = extract_ghost_subtree(&prev.nodes, pi);
+                self.ghosts.push(RemovalGhost {
+                    spec,
+                    elapsed: 0.0,
+                    effect: TransitionEffect { offset: Some([rem, 0.0]), ..TransitionEffect::default() },
+                    morph_to: None,
+                    container: parent_bounds(&prev, pi),
+                    replace_parent: None,
+                    anchor_parent: nearest_target_ancestor(&prev, prev.nodes[pi].parent, &target_map),
+                    after_node: Some(node_key(n)),
+                    nav_dim: 0.0,
+                    nav_shadow: true,
+                    nodes: sub,
+                });
+            }
+        }
+
+        // 3. Insertion transitions for newly appeared nodes.
+        for (i, n) in target.nodes.iter().enumerate() {
+            if insert_covered.contains(&i)
+                || n.kind == "screen"
+                || (is_chrome(n) && n.anim.as_ref().and_then(|a| a.transition.as_ref()).is_none())
+            {
+                continue;
+            }
+            let existed = if prev_target.is_some() {
+                prev_target_map.contains_key(&key_ref(n))
+            } else {
+                prev_map.contains_key(&key_ref(n))
+            };
+            if existed {
                 continue;
             }
             let explicit = n.anim.as_ref().and_then(|a| a.transition.as_ref());
@@ -1101,7 +1295,7 @@ impl Animator {
             }
             self.inserts.insert(
                 node_key(n),
-                InsertTrack { spec, elapsed: 0.0, effect, container: parent_bounds(target, i) },
+                InsertTrack { spec, elapsed: 0.0, effect, container: parent_bounds(target, i), nav_dim: 0.0, nav_shadow: false },
             );
             insert_covered.extend(subtree_indices(&target.nodes, i));
         }
@@ -1114,14 +1308,17 @@ impl Animator {
             ..TransitionSpec::default()
         });
         let layout_delete = layout_delete.as_ref();
-        let mut remove_covered: HashSet<usize> = matched_handled_prev;
-        for ghost in self.ghosts.iter().filter(|ghost| ghost.effect.blur.is_some()) {
+        for ghost in &self.ghosts {
             if let Some(&root) = prev_map.get(&key_ref(&ghost.nodes[0])) {
                 remove_covered.extend(subtree_indices(&prev.nodes, root));
             }
         }
         for (i, n) in prev.nodes.iter().enumerate() {
-            if remove_covered.contains(&i) || n.kind == "screen" || is_chrome(n) {
+            if remove_covered.contains(&i)
+                || (prev_target.is_some() && !prev_target_map.contains_key(&key_ref(n)))
+                || n.kind == "screen"
+                || (is_chrome(n) && n.anim.as_ref().and_then(|a| a.transition.as_ref()).is_none())
+            {
                 continue;
             }
             if target_map.contains_key(&key_ref(n)) {
@@ -1139,8 +1336,12 @@ impl Animator {
                 .parent
                 .and_then(|p| target_map.get(&key_ref(&prev.nodes[p])))
                 .and_then(|&ti| target.nodes[ti].anim.as_ref().filter(|a| !a.layout).and_then(|a| a.animation.clone()));
-            let anim = explicit
-                .and_then(|t| t.animation.clone())
+            let anim = n
+                .anim
+                .as_ref()
+                .filter(|a| !a.layout)
+                .and_then(|a| a.removal.clone())
+                .or_else(|| explicit.and_then(|t| t.animation.clone()))
                 .or(parent_anim)
                 .or_else(|| root_anim.clone());
             let Some(spec) = anim else { continue };
@@ -1161,17 +1362,8 @@ impl Animator {
                 continue;
             }
             let (sub, prev_indices) = extract_ghost_subtree(&prev.nodes, i);
-            let replace_parent = if effect.blur.is_some() {
-                let mut ancestor = n.parent;
-                loop {
-                    let Some(index) = ancestor else { break None };
-                    let parent = &prev.nodes[index];
-                    if target_map.contains_key(&key_ref(parent)) { break Some(node_key(parent)) }
-                    ancestor = parent.parent;
-                }
-            } else {
-                None
-            };
+            let anchor_parent = nearest_target_ancestor(&prev, n.parent, &target_map);
+            let replace_parent = if effect.blur.is_some() { anchor_parent.clone() } else { None };
             self.ghosts.push(RemovalGhost {
                 spec,
                 elapsed: 0.0,
@@ -1179,6 +1371,10 @@ impl Animator {
                 morph_to: None,
                 container: parent_bounds(&prev, i),
                 replace_parent,
+                anchor_parent,
+                after_node: None,
+                nav_dim: 0.0,
+                nav_shadow: false,
                 nodes: sub,
             });
             remove_covered.extend(prev_indices);
@@ -1191,6 +1387,83 @@ impl Animator {
         } else {
             Arc::clone(&target_arc)
         });
+        self.last_target = Some(target_arc);
+    }
+
+    /// Re-anchor active tracks and ghosts after a host-driven relayout (e.g. scroll or sheet drag)
+    /// without starting new animations.
+    pub fn sync_layout(&mut self, target: &Scene) {
+        if !self.is_animating() {
+            return;
+        }
+        let target_arc = Arc::new(target.clone());
+        let Some(prev_target) = self.last_target.as_deref() else {
+            self.last_target = Some(target_arc);
+            return;
+        };
+        let old_map: HashMap<KeyRef<'_>, usize> =
+            prev_target.nodes.iter().enumerate().map(|(i, n)| (key_ref(n), i)).collect();
+        let new_map: HashMap<KeyRef<'_>, usize> =
+            target.nodes.iter().enumerate().map(|(i, n)| (key_ref(n), i)).collect();
+        let node_delta = |k: &NodeKey| -> Option<(f64, f64, f64, f64)> {
+            let kref = KeyRef(&k.id, k.anchor.as_deref());
+            let (ob, nb) = (prev_target.nodes[*old_map.get(&kref)?].bounds, target.nodes[*new_map.get(&kref)?].bounds);
+            let d = (nb.x - ob.x, nb.y - ob.y, nb.w - ob.w, nb.h - ob.h);
+            (d.0.is_finite() && d.1.is_finite() && d.2.is_finite() && d.3.is_finite()).then_some(d)
+        };
+        for (k, tr) in &mut self.props {
+            if let (Some((a, b)), Some((dx, dy, dw, dh))) = (&mut tr.bounds, node_delta(k)) {
+                for r in [a, b] {
+                    r.x += dx;
+                    r.y += dy;
+                    r.w = (r.w + dw).max(0.0);
+                    r.h = (r.h + dh).max(0.0);
+                }
+            }
+        }
+        for (k, tr) in &mut self.inserts {
+            if let Some(&ni) = new_map.get(&KeyRef(&k.id, k.anchor.as_deref())) {
+                tr.container = parent_bounds(target, ni);
+            }
+        }
+        for (k, tr) in &mut self.match_inserts {
+            if let Some((dx, dy, _, _)) = node_delta(k) {
+                tr.from.x += dx;
+                tr.from.y += dy;
+            }
+        }
+        for cg in &mut self.content_ghosts {
+            if let Some((dx, dy, _, _)) = node_delta(&cg.key) {
+                cg.old_node.bounds.x += dx;
+                cg.old_node.bounds.y += dy;
+                if let Some(im) = cg.old_node.image.as_mut() {
+                    im.dest.x += dx;
+                    im.dest.y += dy;
+                }
+            }
+        }
+        for g in &mut self.ghosts {
+            let Some(ap) = g.anchor_parent.as_ref().filter(|_| !g.nodes.is_empty()) else { continue };
+            let kref = KeyRef(&ap.id, ap.anchor.as_deref());
+            let (Some(&oi), Some(&ni)) = (old_map.get(&kref), new_map.get(&kref)) else { continue };
+            let (op, np) = (&prev_target.nodes[oi], &target.nodes[ni]);
+            let (sdx, sdy) = match (&op.scroll, &np.scroll) {
+                (Some(os), Some(ns)) => (os.offset.0 - ns.offset.0, os.offset.1 - ns.offset.1),
+                _ => (0.0, 0.0),
+            };
+            let (dx, dy) = (np.bounds.x - op.bounds.x + sdx, np.bounds.y - op.bounds.y + sdy);
+            if !dx.is_finite() || !dy.is_finite() || (dx.abs() <= 1e-6 && dy.abs() <= 1e-6) {
+                continue;
+            }
+            let all: Vec<usize> = (0..g.nodes.len()).collect();
+            shift_nodes(&mut g.nodes, &all, dx, dy);
+            g.container.x += dx;
+            g.container.y += dy;
+            if let Some((ref mut to, _, _)) = g.morph_to {
+                to.x += dx;
+                to.y += dy;
+            }
+        }
         self.last_target = Some(target_arc);
     }
 
@@ -1234,11 +1507,9 @@ impl Animator {
     /// Snapshot the current interpolated frame for `target` and remember it as `displayed`.
     pub fn render_scene(&mut self, target: &Scene) -> Scene {
         if !self.is_animating() {
-            if let Some(lt) = &self.last_target {
-                self.displayed = Some(Arc::clone(lt));
-            } else {
-                self.displayed = Some(Arc::new(target.clone()));
-            }
+            let arc = Arc::new(target.clone());
+            self.displayed = Some(Arc::clone(&arc));
+            self.last_target = Some(arc);
             return target.clone();
         }
         let out = self.apply(target);
@@ -1273,6 +1544,7 @@ impl Animator {
         }
 
         // 2. Insertion transitions.
+        let mut insert_dims: Vec<(usize, usize, Rect, f32)> = Vec::new();
         if !self.inserts.is_empty() {
             let roots: Vec<(usize, InsertTrack)> = out
                 .nodes
@@ -1286,6 +1558,15 @@ impl Animator {
                 let sub = subtree_indices(&out.nodes, i);
                 let rb = out.nodes[i].bounds;
                 apply_transition_effect(&mut out.nodes, &sub, rb, tr.container, &tr.effect, remaining);
+                if tr.nav_shadow && out.nodes[i].shadow.is_none() && remaining > 1e-3 {
+                    out.nodes[i].shadow = Some(Shadow { color: Color::rgba(0.0, 0.0, 0.0, 0.18), radius: 14.0, dx: -4.0, dy: 0.0 });
+                }
+                if tr.nav_dim > 0.0 && remaining > 1e-3 {
+                    let end = sub.last().copied().map_or(i + 1, |l| l + 1);
+                    let parent = out.nodes[i].parent.unwrap_or(0);
+                    let alpha = (tr.nav_dim * remaining.clamp(0.0, 1.0)) as f32;
+                    insert_dims.push((end, parent, out.nodes[i].bounds, alpha));
+                }
             }
         }
 
@@ -1354,12 +1635,19 @@ impl Animator {
 
         // 5. Removal ghosts (inserted before chrome so status bar & island stay on top).
         let chrome_pos = out.nodes.iter().position(is_chrome).unwrap_or(out.nodes.len());
-        let parent_indices: HashMap<_, _> = if self.ghosts.iter().any(|g| g.replace_parent.is_some()) {
+        let parent_indices: HashMap<_, _> = if self.ghosts.iter().any(|g| g.replace_parent.is_some() || g.after_node.is_some()) {
             target.nodes.iter().enumerate().map(|(i, node)| (key_ref(node), i)).collect()
         } else {
             HashMap::new()
         };
         let mut queued = BTreeMap::<usize, Vec<(usize, Vec<Node>)>>::new();
+        for (end, parent, bounds, alpha) in insert_dims {
+            let mut dim = Node::new("nav#pop-dim", "dim");
+            dim.bounds = bounds;
+            dim.fill = Some(Color::rgba(0.0, 0.0, 0.0, alpha));
+            dim.inspect = false;
+            queued.entry(end).or_default().push((parent, vec![dim]));
+        }
         for g in &self.ghosts {
             let (p, _, _) = eval_curve(&g.spec, g.elapsed, 0.0);
             let mut sub = g.nodes.clone();
@@ -1371,8 +1659,26 @@ impl Animator {
             } else {
                 apply_transition_effect(&mut sub, &all, rb, g.container, &g.effect, p);
             }
-            let parent = g.replace_parent.as_ref().and_then(|k| parent_indices.get(&KeyRef(&k.id, k.anchor.as_deref())));
-            let (before, parent) = parent.map_or((chrome_pos, 0), |&p| (p + 1, p));
+            if g.nav_shadow && sub[0].shadow.is_none() {
+                sub[0].shadow = Some(Shadow { color: Color::rgba(0.0, 0.0, 0.0, 0.18), radius: 14.0, dx: -4.0, dy: 0.0 });
+            }
+            if g.nav_dim > 0.0 {
+                let mut dim = Node::new("nav#push-dim", "dim");
+                dim.bounds = sub[0].bounds;
+                dim.parent = Some(0);
+                dim.fill = Some(Color::rgba(0.0, 0.0, 0.0, (g.nav_dim * p.clamp(0.0, 1.0)) as f32));
+                dim.inspect = false;
+                sub.push(dim);
+            }
+            let (before, parent) = if let Some(ak) = g.after_node.as_ref().and_then(|k| parent_indices.get(&KeyRef(&k.id, k.anchor.as_deref()))) {
+                let end = subtree_indices(&target.nodes, *ak).last().copied().map_or(*ak + 1, |l| l + 1);
+                let parent = target.nodes[*ak].parent.unwrap_or(0);
+                (end, parent)
+            } else if let Some(&p_idx) = g.replace_parent.as_ref().and_then(|k| parent_indices.get(&KeyRef(&k.id, k.anchor.as_deref()))) {
+                (p_idx + 1, p_idx)
+            } else {
+                (chrome_pos, 0)
+            };
             queued.entry(before).or_default().push((parent, sub));
         }
         for ghost in extra_ghosts {
@@ -1459,6 +1765,18 @@ fn parent_bounds(scene: &Scene, idx: usize) -> Rect {
         .map_or(Rect { x: 0.0, y: 0.0, w: scene.size.0, h: scene.size.1 }, |p| scene.nodes[p].bounds)
 }
 
+fn nearest_target_ancestor(prev: &Scene, start: Option<usize>, target_map: &HashMap<KeyRef<'_>, usize>) -> Option<NodeKey> {
+    let mut ancestor = start;
+    while let Some(index) = ancestor {
+        let parent = &prev.nodes[index];
+        if target_map.contains_key(&key_ref(parent)) {
+            return Some(node_key(parent));
+        }
+        ancestor = parent.parent;
+    }
+    None
+}
+
 fn is_chrome(n: &Node) -> bool {
     matches!(n.kind, "statusbar" | "status_bar" | "island" | "home_indicator" | "keyboard")
         || n.id.starts_with("status_") || n.id.starts_with("statusbar#")
@@ -1479,6 +1797,10 @@ fn extract_ghost_subtree(nodes: &[Node], root: usize) -> (Vec<Node>, Vec<usize>)
         .map(|&old_i| {
             let mut n = nodes[old_i].clone();
             n.strip_interactive();
+            if matches!(n.kind, "scrim" | "sheet" | "cover" | "alert" | "popover" | "menu" | "navbar") {
+                n.kind = "exiting";
+            }
+            n.anim = None;
             n.parent = n.parent.and_then(|p| index_map.get(&p).copied());
             n
         })
@@ -1497,7 +1819,7 @@ fn props_differ(a: &Node, b: &Node) -> bool {
         || matches!((&a.text, &b.text), (Some(ta), Some(tb)) if color_diff(ta.color, tb.color))
         || matches!((&a.symbol, &b.symbol), (Some(sa), Some(sb)) if color_diff(sa.color, sb.color))
         || matches!((a.glyph, b.glyph), (Some((_, ca)), Some((_, cb))) if color_diff(ca, cb))
-        || matches!((&a.composite, &b.composite), (Some(ca), Some(cb)) if composite_diff(ca, cb))
+        || composite_pair(a.composite.as_deref(), b.composite.as_deref(), b.kind).is_some()
         || matches!((&a.fill_paint, &b.fill_paint), (Some(ga), Some(gb)) if ga.differs(gb))
         || matches!((&a.gradient, &b.gradient), (Some(ga), Some(gb)) if gradient_diff(ga, gb))
         || shadow_pair(a.shadow, b.shadow).is_some()
@@ -2015,5 +2337,420 @@ mod tests {
         let target = [1.0, 0.0, 1.0, 1.0, 10.0, 0.0];
         let mid = lerp_affine(deg, target, 0.5);
         assert!((mid[0] - 0.5).abs() < 1e-9 && (mid[2] - 1.0).abs() < 1e-9 && (mid[4] - 5.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn consecutive_updates_do_not_multiply_removal_ghosts() {
+        let mut a = Animator::new();
+        let shown = || {
+            let mut kb = Node::new("keyboard", "keyboard");
+            kb.bounds = Rect { x: 0.0, y: 546.0, w: 402.0, h: 328.0 };
+            kb.anim = Some(Box::new(NodeAnim {
+                transition: Some(TransitionSpec {
+                    insertion: TransitionEffect { offset: Some([0.0, 328.0]), ..Default::default() },
+                    removal: TransitionEffect { offset: Some([0.0, 328.0]), ..Default::default() },
+                    animation: Some(linear(0.25, 1)),
+                }),
+                ..Default::default()
+            }));
+            let mut key = Node::new("keyboard#k0", "key");
+            key.parent = Some(1);
+            key.bounds = Rect { x: 10.0, y: 560.0, w: 30.0, h: 40.0 };
+            make_scene(vec![kb, key])
+        };
+        let hidden = || make_scene(vec![]);
+        a.update(&shown());
+        a.update(&hidden());
+        assert_eq!(a.ghosts.len(), 1);
+        for _ in 0..20 {
+            a.update(&hidden());
+            assert_eq!(a.ghosts.len(), 1, "ghosts must not duplicate across consecutive updates");
+        }
+        // Re-inserting cancels the removal ghost rather than doubling it.
+        a.update(&shown());
+        assert!(a.ghosts.is_empty());
+        assert!(a.inserts.contains_key(&node_key(&shown().nodes[1])));
+    }
+
+    #[test]
+    fn boundary_and_invalid_durations_and_spring_params_are_finite() {
+        for dur in [0.0, -2.0, 1e6, f64::NAN, f64::INFINITY] {
+            for curve in [AnimationCurve::Linear, AnimationCurve::EaseInOut] {
+                let spec = AnimationSpec { curve, duration: dur, delay: 0.0, speed: 1.0, repeat: None, autoreverses: false, token: 1 };
+                for t in [-0.1, 0.0, 0.016, 1.0, 1e6, f64::NAN, f64::INFINITY] {
+                    let (p, v, _) = eval_curve(&spec, t, 0.0);
+                    assert!(p.is_finite() && v.is_finite(), "dur={dur} t={t}: ({p}, {v})");
+                }
+            }
+        }
+        for (mass, k, d, settling, v0) in [
+            (0.0, 0.0, -5.0, 0.0, 0.0),
+            (f64::NAN, f64::INFINITY, f64::NAN, f64::NAN, f64::INFINITY),
+            (1.0, 300.0, 0.0, 100.0, -50.0),
+        ] {
+            let spec = AnimationSpec {
+                curve: AnimationCurve::Spring { mass, stiffness: k, damping: d, initial_velocity: v0, settling },
+                duration: 0.4,
+                delay: 0.0,
+                speed: 1.0,
+                repeat: None,
+                autoreverses: false,
+                token: 2,
+            };
+            for t in [-1.0, 0.0, 0.016, 0.5, 1e6, f64::NAN, f64::INFINITY] {
+                let (p, v, _) = eval_curve(&spec, t, 0.0);
+                assert!(p.is_finite() && v.is_finite(), "spring ({mass},{k},{d},{settling},{v0}) t={t}: ({p}, {v})");
+            }
+        }
+    }
+
+    #[test]
+    fn rapid_triple_retargeting_preserves_continuous_position() {
+        let mut a = Animator::new();
+        let make = |x: f64, tok: u64| {
+            let mut n = Node::new("puck", "box");
+            n.bounds = Rect { x, y: 100.0, w: 40.0, h: 40.0 };
+            n.anim = (tok > 0).then(|| Box::new(NodeAnim {
+                animation: Some(AnimationSpec {
+                    curve: AnimationCurve::Spring { mass: 1.0, stiffness: 250.0, damping: 24.0, initial_velocity: 0.0, settling: 0.45 },
+                    duration: 0.45,
+                    delay: 0.0,
+                    speed: 1.0,
+                    repeat: None,
+                    autoreverses: false,
+                    token: tok,
+                }),
+                ..Default::default()
+            }));
+            make_scene(vec![n])
+        };
+        a.update(&make(0.0, 0));
+        let mut prev_x = 0.0;
+        for (tok, target, dt) in [(1, 200.0, 0.08), (2, 40.0, 0.06), (3, 260.0, 0.06), (4, 100.0, 0.0)] {
+            let s = make(target, tok);
+            a.update(&s);
+            let at_join = a.render_scene(&s).nodes[1].bounds.x;
+            assert!((at_join - prev_x).abs() < 1e-4, "retarget tok={tok} jumped: {prev_x} -> {at_join}");
+            if dt > 0.0 {
+                assert!(a.tick(dt));
+                prev_x = a.render_scene(&s).nodes[1].bounds.x;
+                assert!(prev_x.is_finite() && prev_x > -50.0 && prev_x < 350.0);
+            }
+        }
+        let s_final = make(100.0, 4);
+        for _ in 0..120 {
+            if !a.tick(1.0 / 60.0) {
+                break;
+            }
+        }
+        let settled = a.render_scene(&s_final).nodes[1].bounds.x;
+        assert!((settled - 100.0).abs() < 0.2, "settled={settled}");
+    }
+
+    #[test]
+    fn matched_geometry_mid_flight_reversal_stays_opaque() {
+        let mut a = Animator::new();
+        let tab = |id: &str, x: f64, tok: u64| {
+            let mut n = Node::new(id, "shape");
+            n.bounds = Rect { x, y: 100.0, w: 60.0, h: 30.0 };
+            n.fill = Some(Color::rgba(0.0, 0.5, 1.0, 1.0));
+            n.anim = Some(Box::new(NodeAnim {
+                animation: (tok > 0).then_some(AnimationSpec {
+                    curve: AnimationCurve::Spring { mass: 1.0, stiffness: 320.0, damping: 28.0, initial_velocity: 0.0, settling: 0.35 },
+                    duration: 0.35,
+                    delay: 0.0,
+                    speed: 1.0,
+                    repeat: None,
+                    autoreverses: false,
+                    token: tok,
+                }),
+                matched: Some(onesim_protocol::MatchedGeometryMod {
+                    id: "tab".into(),
+                    namespace: "ns".into(),
+                    properties: MatchedProps::Frame,
+                    anchor: [0.5, 0.5],
+                    is_source: true,
+                }),
+                ..Default::default()
+            }));
+            make_scene(vec![n])
+        };
+        a.update(&tab("alpha", 20.0, 0));
+        let s_beta = tab("beta", 140.0, 1);
+        a.update(&s_beta);
+        assert!(a.tick(0.20));
+        let mid_beta = a.render_scene(&s_beta);
+        assert!(mid_beta.nodes.iter().any(|n| n.id == "alpha"), "alpha removal ghost still active");
+        assert!(mid_beta.nodes.iter().any(|n| n.id == "beta" && n.opacity >= 0.99));
+
+        // Reverse back to alpha while alpha ghost is still fading in displayed scene: alpha stays opaque.
+        let s_alpha = tab("alpha", 20.0, 2);
+        a.update(&s_alpha);
+        assert!(a.tick(0.112));
+        let rev = a.render_scene(&s_alpha);
+        let live_alpha = rev.nodes.iter().rfind(|n| n.id == "alpha").unwrap();
+        assert!(live_alpha.opacity >= 0.99, "mid-flight matchedGeometry reversal faded: {}", live_alpha.opacity);
+    }
+
+    #[test]
+    fn exiting_scrim_ghost_does_not_block_underlying_hit_test() {
+        let mut a = Animator::new();
+        let make_btn = || {
+            let mut b = Node::new("btn", "button");
+            b.bounds = Rect { x: 40.0, y: 120.0, w: 120.0, h: 44.0 };
+            b.action = Some(1);
+            b
+        };
+        let mut scrim = Node::new("sheet#scrim", "scrim");
+        scrim.bounds = Rect { x: 0.0, y: 0.0, w: 400.0, h: 800.0 };
+        scrim.hit_block = true;
+        scrim.fill = Some(Color::rgba(0.0, 0.0, 0.0, 0.25));
+        scrim.anim = Some(Box::new(NodeAnim {
+            transition: Some(TransitionSpec {
+                insertion: TransitionEffect { opacity: Some(0.0), ..Default::default() },
+                removal: TransitionEffect { opacity: Some(0.0), ..Default::default() },
+                animation: Some(linear(0.3, 1)),
+            }),
+            ..Default::default()
+        }));
+        let mut sheet = Node::new("sheet", "sheet");
+        sheet.bounds = Rect { x: 0.0, y: 400.0, w: 400.0, h: 400.0 };
+        sheet.anim = Some(Box::new(NodeAnim {
+            transition: Some(TransitionSpec {
+                insertion: TransitionEffect { offset: Some([0.0, 400.0]), ..Default::default() },
+                removal: TransitionEffect { offset: Some([0.0, 400.0]), ..Default::default() },
+                animation: Some(linear(0.3, 1)),
+            }),
+            ..Default::default()
+        }));
+
+        let with_modal = make_scene(vec![make_btn(), scrim, sheet]);
+        let without_modal = make_scene(vec![make_btn()]);
+        a.update(&with_modal);
+        a.update(&without_modal);
+        assert!(a.tick(0.05));
+        let rendered = a.render_scene(&without_modal);
+        assert!(rendered.nodes.iter().any(|n| n.id == "sheet#scrim" && n.kind == "exiting"));
+        assert!(!rendered.nodes.iter().any(|n| n.kind == "scrim"));
+        assert_eq!(rendered.hit_test(100.0, 140.0).map(|i| rendered.nodes[i].action), Some(Some(1)));
+    }
+
+    #[test]
+    fn prop_track_follows_scroll_and_relayout_and_survives_unrelated_update() {
+        let mut a = Animator::new();
+        let make = |orb_y: f64, scroll_y: f64, tok: u64, badge_y_extra: f64| {
+            let mut orb = Node::new("orb", "shape");
+            orb.bounds = Rect { x: 40.0, y: orb_y + scroll_y, w: 96.0, h: 96.0 };
+            orb.anim = Some(Box::new(NodeAnim { animation: (tok > 0).then_some(linear(1.8, tok)), ..Default::default() }));
+            let mut badge = Node::new("badge", "shape");
+            badge.bounds = Rect { x: 200.0, y: 120.0 + scroll_y + badge_y_extra, w: 40.0, h: 20.0 };
+            make_scene(vec![orb, badge])
+        };
+
+        a.update(&make(100.0, 0.0, 0, 0.0));
+        let target0 = make(200.0, 0.0, 1, 0.0);
+        a.update(&target0);
+        assert!(a.tick(0.9)); // progress = 0.5 -> orb at 150.0 when scroll_y = 0
+
+        // Direct apply against a shifted target still tracks scroll even before sync_layout.
+        let direct = a.apply(&make(200.0, 80.0, 1, 0.0));
+        assert!((direct.nodes[1].bounds.y - 230.0).abs() < 1e-6);
+
+        // Positive scroll shift, negative scroll shift, and huge scroll offset all keep 1:1 tracking.
+        for scroll_y in [80.0, -45.0, 2500.0] {
+            let shifted = make(200.0, scroll_y, 1, 0.0);
+            a.sync_layout(&shifted);
+            let rendered = a.render_scene(&shifted);
+            assert!((rendered.nodes[1].bounds.y - (150.0 + scroll_y)).abs() < 1e-6, "scroll_y={scroll_y}");
+        }
+
+        // Unrelated tree update while scrolled keeps the in-flight orb track alive without snapping.
+        let scrolled_unrelated = make(200.0, 120.0, 1, 5.0);
+        a.sync_layout(&scrolled_unrelated);
+        let _ = a.render_scene(&scrolled_unrelated);
+        a.update(&make(200.0, 120.0, 1, 10.0));
+        let after_update = a.render_scene(&make(200.0, 120.0, 1, 10.0));
+        assert!((after_update.nodes[1].bounds.y - 270.0).abs() < 1e-6);
+
+        // Bounce back to 0 tracks back to 150.0 + remaining progress.
+        let back0 = make(200.0, 0.0, 1, 10.0);
+        a.sync_layout(&back0);
+        let at_zero = a.render_scene(&back0);
+        assert!((at_zero.nodes[1].bounds.y - 150.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn ghosts_and_transitions_follow_scroll_and_container_relayout() {
+        use onesim_protocol::TransitionSpec;
+        let mut a = Animator::new();
+
+        let build = |scroll_off_y: f64, stack_y: f64, count: &str, phase: u8| {
+            let mut scroll = Node::new("sc", "scroll");
+            scroll.bounds = Rect { x: 0.0, y: 0.0, w: 400.0, h: 800.0 };
+            scroll.scroll = Some(crate::scene::ScrollInfo {
+                offset: (0.0, scroll_off_y),
+                max: (0.0, 400.0),
+                ..Default::default()
+            });
+
+            let mut stack = Node::new("st", "vstack");
+            stack.parent = Some(1);
+            stack.bounds = Rect { x: 0.0, y: stack_y - scroll_off_y, w: 400.0, h: 300.0 };
+
+            let mut txt = Node::new("score", "text");
+            txt.parent = Some(2);
+            txt.bounds = Rect { x: 20.0, y: stack_y + 20.0 - scroll_off_y, w: 80.0, h: 30.0 };
+            txt.text = Some(crate::scene::TextRun {
+                text: count.into(),
+                font: FontSpec::new(17.0, 20.0, 400, crate::text::TextAlign::Leading),
+                color: Color::rgba(1.0, 1.0, 1.0, 1.0),
+                strike: false,
+                offset_x: 0.0,
+                spans: vec![],
+            });
+            txt.anim = Some(Box::new(NodeAnim {
+                animation: Some(linear(0.4, if count == "10" { 1 } else { 2 })),
+                content_transition: ContentTransitionKind::NumericTextUp,
+                ..Default::default()
+            }));
+
+            let match_id = if phase == 0 { "pill_a" } else { "pill_b" };
+            let mut pill = Node::new(match_id, "shape");
+            pill.parent = Some(2);
+            pill.bounds = Rect { x: if phase == 0 { 20.0 } else { 140.0 }, y: stack_y + 60.0 - scroll_off_y, w: 60.0, h: 24.0 };
+            pill.anim = Some(Box::new(NodeAnim {
+                animation: Some(linear(0.4, 3)),
+                matched: Some(onesim_protocol::MatchedGeometryMod {
+                    id: "pill".into(),
+                    namespace: "ns".into(),
+                    properties: MatchedProps::Frame,
+                    anchor: [0.5, 0.5],
+                    is_source: true,
+                }),
+                ..Default::default()
+            }));
+
+            let mut nodes = vec![scroll, stack, txt, pill];
+            if phase == 0 {
+                // Direct child of ScrollView that leaves and shifts via scroll.offset delta.
+                let mut chip = Node::new("direct_chip", "shape");
+                chip.parent = Some(1);
+                chip.bounds = Rect { x: 30.0, y: 200.0 - scroll_off_y, w: 50.0, h: 20.0 };
+                chip.anim = Some(Box::new(NodeAnim {
+                    transition: Some(TransitionSpec {
+                        removal: TransitionEffect { opacity: Some(0.0), ..Default::default() },
+                        animation: Some(linear(0.4, 4)),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }));
+                nodes.push(chip);
+
+                let mut gone = Node::new("stack_gone", "shape");
+                gone.parent = Some(2);
+                gone.bounds = Rect { x: 40.0, y: stack_y + 100.0 - scroll_off_y, w: 50.0, h: 20.0 };
+                gone.anim = Some(Box::new(NodeAnim {
+                    transition: Some(TransitionSpec {
+                        removal: TransitionEffect { opacity: Some(0.0), ..Default::default() },
+                        animation: Some(linear(0.4, 5)),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }));
+                nodes.push(gone);
+            } else {
+                let mut ins = Node::new("ins_node", "shape");
+                ins.parent = Some(2);
+                ins.bounds = Rect { x: 220.0, y: stack_y + 100.0 - scroll_off_y, w: 50.0, h: 20.0 };
+                ins.anim = Some(Box::new(NodeAnim {
+                    transition: Some(TransitionSpec {
+                        insertion: TransitionEffect { edge: Some(TransitionEdge::Bottom), ..Default::default() },
+                        animation: Some(linear(0.4, 6)),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }));
+                nodes.push(ins);
+            }
+            make_scene(nodes)
+        };
+
+        a.update(&build(0.0, 100.0, "10", 0));
+        let next = build(0.0, 100.0, "15", 1);
+        a.update(&next);
+        assert!(a.tick(0.2));
+
+        // Now scroll down (-60 offset => +60 screen shift) and move stack_y by +10 (+70 total shift on stack children).
+        let scrolled = build(-60.0, 110.0, "15", 1);
+        a.sync_layout(&scrolled);
+        let out = a.render_scene(&scrolled);
+
+        let direct = out.nodes.iter().find(|n| n.id == "direct_chip").unwrap();
+        let stack_gone = out.nodes.iter().find(|n| n.id == "stack_gone").unwrap();
+        let pills: Vec<_> = out.nodes.iter().filter(|n| n.id.starts_with("pill_")).collect();
+        let ghost_score = out.nodes.iter().find(|n| n.id == "score" && n.text.as_ref().is_some_and(|t| t.text == "10")).unwrap();
+        assert!((direct.bounds.y - 260.0).abs() < 1e-6, "direct ScrollView child ghost should shift +60: {}", direct.bounds.y);
+        assert!((stack_gone.bounds.y - 270.0).abs() < 1e-6, "stack child ghost should shift +70: {}", stack_gone.bounds.y);
+        assert_eq!(pills.len(), 2);
+        for p in pills {
+            assert!((p.bounds.y - 230.0).abs() < 1e-6, "matchedGeometry pair {} y={}", p.id, p.bounds.y);
+        }
+        assert!(ghost_score.bounds.y > 175.0 && ghost_score.bounds.y < 195.0, "content ghost y={}", ghost_score.bounds.y);
+        assert!(a.inserts.values().any(|tr| (tr.container.y - 170.0).abs() < 1e-6));
+
+        // Sync against a scene missing anchor parents stays safe (no panics, no NaNs).
+        let minimal = make_scene(vec![]);
+        a.sync_layout(&minimal);
+        let _ = a.render_scene(&minimal);
+    }
+
+    #[test]
+    fn exiting_navbar_ghost_does_not_block_live_back_button() {
+        use onesim_protocol::TransitionSpec;
+        let mut a = Animator::new();
+        let make = |depth: usize| {
+            let mut stack = Node::new("nav", "vstack");
+            stack.bounds = Rect { x: 0.0, y: 0.0, w: 400.0, h: 800.0 };
+
+            let mut screen = Node::new(format!("nav#screen-{depth}"), "nav_screen");
+            screen.parent = Some(1);
+            screen.bounds = Rect { x: 0.0, y: 0.0, w: 400.0, h: 800.0 };
+            screen.nav_depth = Some(depth);
+            let slide = TransitionEffect { offset: Some([400.0, 0.0]), ..Default::default() };
+            screen.anim = Some(Box::new(NodeAnim {
+                transition: Some(TransitionSpec {
+                    insertion: slide.clone(),
+                    removal: slide,
+                    animation: Some(linear(0.4, 1)),
+                }),
+                ..Default::default()
+            }));
+
+            let mut bar = Node::new("0#bar", "navbar");
+            bar.parent = Some(2);
+            bar.bounds = Rect { x: 0.0, y: 62.0, w: 400.0, h: 50.0 };
+
+            let mut nodes = vec![stack, screen, bar];
+            if depth > 0 {
+                let mut back = Node::new("0#back", "button");
+                back.parent = Some(3);
+                back.bounds = Rect { x: 16.0, y: 62.0, w: 44.0, h: 44.0 };
+                back.action = Some(7);
+                nodes.push(back);
+            }
+            make_scene(nodes)
+        };
+
+        a.update(&make(0));
+        let pushed = make(1);
+        a.update(&pushed);
+        assert!(a.tick(0.36)); // 90% pushed: 0#back is inside the bar and live
+        let rendered = a.render_scene(&pushed);
+        assert_eq!(rendered.nodes.iter().filter(|n| n.kind == "navbar").count(), 1);
+        let back_box = rendered.nodes.iter().find(|n| n.id == "0#back").unwrap().bounds;
+        assert_eq!(
+            rendered.hit_test(back_box.x + back_box.w * 0.5, back_box.y + back_box.h * 0.5).map(|i| rendered.nodes[i].action),
+            Some(Some(7))
+        );
     }
 }

@@ -24,12 +24,24 @@ pub enum GuestMessage {
     #[serde(rename = "js_responder")]
     JsResponder { tag: Option<u64> },
     /// Answer to the host's `touch_ask`, sent after the touch messages before it were dispatched: whether a gesture
-    /// recognizer (react-native-gesture-handler) captured the touch.
+    /// recognizer (react-native-gesture-handler) captured the touch, and optionally whether it runs simultaneously
+    /// with the scroll view (`simultaneous`).
     #[serde(rename = "touch_answer")]
-    TouchAnswer { ask: u64, captured: bool },
+    TouchAnswer {
+        ask: u64,
+        captured: bool,
+        #[serde(default, skip_serializing_if = "crate::view::is_false")]
+        simultaneous: bool,
+    },
     /// React Native `scrollTo` / `scrollToEnd` commands.
     #[serde(rename = "scroll_to")]
-    ScrollTo { tag: u64, x: ScrollTarget, y: ScrollTarget },
+    ScrollTo {
+        tag: u64,
+        x: ScrollTarget,
+        y: ScrollTarget,
+        #[serde(default, skip_serializing_if = "crate::view::is_false")]
+        animated: bool,
+    },
     /// The app replaced the session pasteboard (section W: the share sheet's Copy).
     Pasteboard { items: Vec<String> },
     /// SwiftUI `ScrollViewProxy.scrollTo` (section M). `anchor` is a unit point; absent means top-leading.
@@ -39,6 +51,8 @@ pub enum GuestMessage {
         target: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         anchor: Option<[f64; 2]>,
+        #[serde(default, skip_serializing_if = "crate::view::is_false")]
+        animated: bool,
     },
     /// Session clock wake-up request of a SwiftUI or React Native guest (section P): ask the host for a `tick` after
     /// `afterMs` ms, or cancel pending guest ticks when `None`. Also the answer to every `tick`.
@@ -724,21 +738,33 @@ mod tests {
         let g = |j: &str| serde_json::from_str::<GuestMessage>(j).unwrap();
         assert_eq!(g(r#"{"type":"js_responder","tag":9}"#), GuestMessage::JsResponder { tag: Some(9) });
         assert_eq!(g(r#"{"type":"js_responder","tag":null}"#), GuestMessage::JsResponder { tag: None });
-        assert_eq!(g(r#"{"type":"touch_answer","ask":3,"captured":true}"#), GuestMessage::TouchAnswer { ask: 3, captured: true });
+        assert_eq!(g(r#"{"type":"touch_answer","ask":3,"captured":true}"#), GuestMessage::TouchAnswer { ask: 3, captured: true, simultaneous: false });
+        assert_eq!(
+            g(r#"{"type":"touch_answer","ask":4,"captured":true,"simultaneous":true}"#),
+            GuestMessage::TouchAnswer { ask: 4, captured: true, simultaneous: true }
+        );
         assert_eq!(serde_json::to_string(&HostMessage::TouchAsk { ask: 3 }).unwrap(), r#"{"type":"touch_ask","ask":3}"#);
         for (phase, name) in [(ScrollPhase::Release, "release"), (ScrollPhase::MomentumEnd, "momentum_end")] {
             assert_eq!(serde_json::to_value(phase).unwrap(), name);
         }
         let g: GuestMessage = serde_json::from_str(r#"{"type":"scroll_to","tag":3,"x":0,"y":"end"}"#).unwrap();
-        let GuestMessage::ScrollTo { tag: 3, x, y } = g else { panic!() };
+        let GuestMessage::ScrollTo { tag: 3, x, y, animated: false } = g else { panic!() };
         assert_eq!((x.resolve(10.0), y.resolve(10.0)), (0.0, 10.0));
+        assert!(matches!(
+            serde_json::from_str::<GuestMessage>(r#"{"type":"scroll_to","tag":3,"x":0,"y":120,"animated":true}"#).unwrap(),
+            GuestMessage::ScrollTo { tag: 3, animated: true, .. }
+        ));
         let pb: GuestMessage = serde_json::from_str(r#"{"type":"pasteboard","items":["a"]}"#).unwrap();
         assert_eq!(pb, GuestMessage::Pasteboard { items: vec!["a".into()] });
         assert_eq!(serde_json::to_string(&HostMessage::Pasteboard { items: vec!["a".into()] }).unwrap(), r#"{"type":"pasteboard","items":["a"]}"#);
-        let sid = GuestMessage::ScrollToId { scroll: "0".into(), target: "row".into(), anchor: Some([0.5, 0.0]) };
+        let sid = GuestMessage::ScrollToId { scroll: "0".into(), target: "row".into(), anchor: Some([0.5, 0.0]), animated: false };
         let sj = serde_json::to_string(&sid).unwrap();
         assert_eq!(sj, r#"{"type":"scroll_to_id","scroll":"0","target":"row","anchor":[0.5,0.0]}"#);
         assert_eq!(serde_json::from_str::<GuestMessage>(&sj).unwrap(), sid);
+        let sid_anim = GuestMessage::ScrollToId { scroll: "0".into(), target: "row".into(), anchor: None, animated: true };
+        let sja = serde_json::to_string(&sid_anim).unwrap();
+        assert_eq!(sja, r#"{"type":"scroll_to_id","scroll":"0","target":"row","animated":true}"#);
+        assert_eq!(serde_json::from_str::<GuestMessage>(&sja).unwrap(), sid_anim);
         let geo = HostMessage::Geometry {
             frames: [("g".into(), GeoBox { width: 100.0, height: 80.0, x: 16.0, y: 62.0, safe_top: 62.0, safe_bottom: 34.0, safe_leading: 0.0, safe_trailing: 0.0 })].into(),
         };

@@ -46,7 +46,7 @@ test('a frame requested outside a frame runs once at the current time; frames it
   assert.deepEqual(sent.at(-1), { type: 'schedule', afterMs: FRAME_MS });
 });
 
-test('zero-time frames run only what was asked from outside a frame, at most once per 16 ms of real time', () => {
+test('zero-time frames run only what was asked from outside a frame, at most once per frame of real time', () => {
   const { clock, flush, elapse } = setup();
   const a = [], b = [], c = [];
   timing(clock, 600, a);
@@ -54,8 +54,8 @@ test('zero-time frames run only what was asked from outside a frame, at most onc
   assert.deepEqual(a, [0]);
   clock.requestFrame((ts) => b.push(ts)); // e.g. a gesture's mapper
   flush();
-  assert.deepEqual(b, [], 'held back: a zero-time frame ran less than 16 ms ago');
-  elapse(16);
+  assert.deepEqual(b, [], 'held back: a zero-time frame ran less than a frame ago');
+  elapse(FRAME_MS);
   assert.deepEqual([a, b], [[0], [0]], 'the mapper ran at the current time; the waiting animation did not run again');
   clock.requestFrame((ts) => c.push(ts)); clock.requestFrame((ts) => c.push(ts));
   elapse(100);
@@ -73,15 +73,15 @@ test('a tick supersedes a held-back zero-time frame; what the tick sets off gets
   flush();
   clock.requestFrame((ts) => free.push(ts)); // held back (a zero-time frame just ran)
   assert.equal(clock.queued, true);
-  clock.tick(16);
-  assert.deepEqual([seen, free], [[0, 16 / 600], [16]], 'the tick ran it');
+  clock.tick(FRAME_MS);
+  assert.deepEqual([seen, free], [[0, FRAME_MS / 600], [FRAME_MS]], 'the tick ran it');
   assert.equal(clock.queued, false);
   clock.requestFrame((ts) => free.push(ts)); // e.g. requested by JS work the frame set off
   assert.equal(clock.queued, true);
   flush();
-  assert.deepEqual(free, [16, 16], 'at once, at the tick time');
+  assert.deepEqual(free, [FRAME_MS, FRAME_MS], 'at once, at the tick time');
   elapse(100);
-  assert.deepEqual(free, [16, 16], 'the superseded one never runs');
+  assert.deepEqual(free, [FRAME_MS, FRAME_MS], 'the superseded one never runs');
 });
 
 test('inFrame is true only while frames and session timers run', () => {
@@ -101,7 +101,7 @@ test('every tick is one frame stamped with its time; exact mid-animation values'
   const seen = [];
   timing(clock, 600, seen);
   flush();
-  for (let t = 16; t < 300; t += 16) clock.tick(t);
+  for (let t = FRAME_MS; t < 300; t += FRAME_MS) clock.tick(t);
   clock.tick(300); // the lagging tick at the end of `--wait 300`
   assert.equal(seen.at(-1), 0.5);
   assert.equal(clock.now(), 300);
@@ -125,7 +125,7 @@ test('waits add up: two waits of 150 equal one of 300', () => {
     let t = 0;
     for (const w of waits) {
       const end = t + w;
-      while (t + 16 < end) clock.tick((t += 16));
+      while (t + FRAME_MS < end) clock.tick((t += FRAME_MS));
       clock.tick((t = end));
     }
     return seen.at(-1);
@@ -134,17 +134,17 @@ test('waits add up: two waits of 150 equal one of 300', () => {
   assert.equal(run([300]), 0.5);
 });
 
-test('frames fall on multiples of 16 ms whatever the waits: a tick between them is one more frame', () => {
+test('frames fall on multiples of 1000/60 ms whatever the waits: a tick between them is one more frame', () => {
   const { clock, flush, last } = setup();
   const times = [];
   const loop = (ts) => { times.push(ts); clock.requestFrame(loop); };
   clock.requestFrame(loop);
   flush();
+  clock.tick(140); clock.answer();
+  assert.ok(Math.abs(last().afterMs - 10) < 1e-9, 'next frame on the 60 Hz grid, at 150');
   clock.tick(150); clock.answer();
-  assert.deepEqual(last(), { type: 'schedule', afterMs: 10 }, 'next frame on the grid, at 160');
-  clock.tick(160); clock.answer();
-  assert.deepEqual(last(), { type: 'schedule', afterMs: 16 });
-  assert.deepEqual(times, [0, 150, 160]);
+  assert.ok(Math.abs(last().afterMs - FRAME_MS) < 1e-9);
+  assert.deepEqual(times, [0, 140, 150]);
 });
 
 test('a wait longer than the animation: it ends on 1 and the guest stops asking for ticks', () => {
@@ -152,21 +152,24 @@ test('a wait longer than the animation: it ends on 1 and the guest stops asking 
   const seen = [];
   timing(clock, 100, seen);
   flush();
-  for (let t = 16; t <= 1000; t += 16) clock.tick(t);
+  for (let t = FRAME_MS; t <= 1000; t += FRAME_MS) clock.tick(t);
   clock.answer();
   assert.equal(seen.at(-1), 1);
   assert.equal(seen.filter((p) => p === 1).length, 1);
   assert.deepEqual(sent.at(-1), { type: 'schedule' });
 });
 
-test('an endless animation keeps asking for a tick 16 ms out', () => {
+test('an endless animation keeps asking for a tick 1000/60 ms out (60 Hz cadence without drift)', () => {
   const { clock, flush, last } = setup();
   let frames = 0;
   const loop = () => { frames++; clock.requestFrame(loop); };
   clock.requestFrame(loop);
   flush();
-  for (let t = 16; t <= 5000; t += 16) { clock.tick(t); clock.answer(); assert.deepEqual(last(), { type: 'schedule', afterMs: 16 }); }
-  assert.equal(frames, 1 + 312);
+  for (let k = 1; k <= 300; k++) {
+    clock.tick(k * FRAME_MS); clock.answer();
+    assert.ok(Math.abs(last().afterMs - FRAME_MS) < 1e-6);
+  }
+  assert.equal(frames, 1 + 300);
 });
 
 test('animations started during a wait start at the time of the frame that started them', () => {
@@ -199,9 +202,9 @@ test('session timers run on the first tick at or after their time, earliest firs
   assert.equal(typeof short, 'number');
   flush();
   assert.deepEqual(order, ['frame']);
-  assert.deepEqual(sent, [{ type: 'schedule', afterMs: 16 }], 'unasked: the frame; the later timer waits for an answer');
-  clock.tick(16); clock.answer();
-  assert.deepEqual(sent.at(-1), { type: 'schedule', afterMs: 84 }, 'answered: the next timer');
+  assert.deepEqual(sent, [{ type: 'schedule', afterMs: FRAME_MS }], 'unasked: the frame; the later timer waits for an answer');
+  clock.tick(FRAME_MS); clock.answer();
+  assert.ok(Math.abs(sent.at(-1).afterMs - (100 - FRAME_MS)) < 1e-9, 'answered: the next timer');
   clock.tick(99);
   assert.deepEqual(order, ['frame']);
   clock.tick(250);
@@ -264,4 +267,52 @@ test('a reloaded guest starts from the time the previous one last heard', () => 
   assert.equal(clock.now(), 1234.5);
   assert.equal(setup(-5).clock.now(), 0);
   assert.equal(setup(undefined).clock.now(), 0);
+});
+
+test('ULP-safe 60 Hz host stepping lands on exact 50 ms multiples and hands off 200 ms sequences at 200 ms', () => {
+  const stepHost = (waits) => {
+    const { clock, flush, last } = setup();
+    let val = 0, leg = 1, legStart = 0;
+    const loop = () => clock.requestFrame(loop);
+    const tickSeq = (ts) => {
+      if (leg === 1) {
+        const p = Math.min(1, (ts - legStart) / 200);
+        val = 100 * p;
+        if (p >= 1) { leg = 2; legStart = ts; }
+        clock.requestFrame(tickSeq);
+      } else {
+        const p = Math.min(1, (ts - legStart) / 200);
+        val = 100 * (1 - p);
+        if (p < 1) clock.requestFrame(tickSeq);
+      }
+    };
+    clock.requestFrame(loop);
+    clock.requestFrame(tickSeq);
+    flush();
+    const seen = [0];
+    for (const w of waits) {
+      const end = clock.now() + w;
+      while (end - clock.now() > 1e-6) {
+        const left = end - clock.now();
+        let step = Math.min(FRAME_MS, left);
+        const after = last()?.afterMs;
+        if (after != null && after > 1e-6 && after <= step + 1e-6) step = Math.min(after, left);
+        const t = clock.now() + step;
+        clock.tick(t); clock.answer();
+        seen.push(t);
+      }
+    }
+    return { seen, val, now: clock.now() };
+  };
+  const one = stepHost([300]);
+  const two = stepHost([150, 150]);
+  assert.deepEqual(one.seen, two.seen);
+  assert.equal(one.val, 50);
+  assert.equal(one.now, 300);
+  assert.equal(one.seen[12], 200);
+  assert.equal(one.seen[15], 250);
+  const longRun = stepHost([300, 400, 5000]);
+  assert.equal(longRun.seen[36], 600);
+  assert.equal(longRun.seen[42], 700);
+  assert.equal(longRun.seen.at(-1), 5700);
 });

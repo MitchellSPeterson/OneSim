@@ -77,6 +77,43 @@ pub(super) struct SheetStyle<'a> {
     pub scrolls_first: bool,
 }
 
+pub(super) fn popover_anim() -> crate::scene::NodeAnim {
+    crate::scene::NodeAnim {
+        transition: Some(TransitionSpec {
+            insertion: onesim_protocol::TransitionEffect { scale: Some(0.85), opacity: Some(0.0), ..Default::default() },
+            removal: onesim_protocol::TransitionEffect { scale: Some(0.90), opacity: Some(0.0), ..Default::default() },
+            animation: Some(spring_spec(0.28, 0.08)),
+        }),
+        removal: Some(ease_out_spec(0.20)),
+        ..Default::default()
+    }
+}
+
+pub(super) fn alert_anim() -> crate::scene::NodeAnim {
+    crate::scene::NodeAnim {
+        transition: Some(TransitionSpec {
+            insertion: onesim_protocol::TransitionEffect { scale: Some(0.85), opacity: Some(0.0), ..Default::default() },
+            removal: onesim_protocol::TransitionEffect { scale: Some(0.90), opacity: Some(0.0), ..Default::default() },
+            animation: Some(spring_spec(0.32, 0.0)),
+        }),
+        removal: Some(ease_out_spec(0.25)),
+        ..Default::default()
+    }
+}
+
+pub(super) fn scrim_fade_anim(appear: AnimationSpec, remove: AnimationSpec) -> crate::scene::NodeAnim {
+    let fade = onesim_protocol::TransitionEffect { opacity: Some(0.0), ..Default::default() };
+    crate::scene::NodeAnim {
+        transition: Some(TransitionSpec {
+            insertion: fade.clone(),
+            removal: fade,
+            animation: Some(appear),
+        }),
+        removal: Some(remove),
+        ..Default::default()
+    }
+}
+
 impl Ctx<'_> {
     pub(super) fn content_popover(&mut self, id: &str, content: &ViewNode, anchor: Option<Rect>, dismiss: Option<u64>, g: &Geo) -> Lay {
         let (w, h) = (g.w, g.h);
@@ -93,6 +130,7 @@ impl Ctx<'_> {
         card.radius = CONTENT_POPOVER_RADIUS;
         card.clip_radius = Some(CONTENT_POPOVER_RADIUS);
         card.glass = Some(crate::glass::GlassSpec { blur: Some(PRESENT_BLUR), mix: Some(if self.dark { CONTENT_POPOVER_GLASS.1 } else { CONTENT_POPOVER_GLASS.0 }), shadow: Some(POPOVER_SHADOW), ..self.glass_spec(GlassVariant::Regular, None, false) });
+        card.anim = Some(Box::new(popover_anim()));
         let scrim = Lay::new(Size { w, h }, Some(self.scrim(&format!("{id}#scrim"), (w, h), 0.0, dismiss)), vec![]);
         Lay::new(Size { w, h }, None, vec![(0.0, 0.0, scrim), (x, y, Lay::new(Size { w: cw, h: ch }, Some(card), vec![(0.0, 0.0, inner)]))])
     }
@@ -155,6 +193,7 @@ impl Ctx<'_> {
         let mut card = Node::new(format!("{id}#card"), "popover");
         card.radius = BUBBLE_RADIUS;
         card.clip_radius = Some(BUBBLE_RADIUS);
+        card.anim = Some(Box::new(popover_anim()));
         let mut kids = vec![];
         if let Some(bg) = background {
             let bl = self.view(bg, Prop { w: Some(cw), h: Some(ch) }, env);
@@ -166,6 +205,7 @@ impl Ctx<'_> {
         let mut arrow = Node::new(format!("{id}#arrow"), "arrow");
         arrow.glyph = Some((glyph, { let c = if self.dark { POPOVER_ARROW.1 } else { POPOVER_ARROW.0 }; rgba(c.0, c.1, c.2, 1.0) }));
         arrow.inspect = false;
+        arrow.anim = Some(Box::new(popover_anim()));
         let scrim = Lay::new(Size { w, h }, Some(self.scrim(&format!("{id}#scrim"), (w, h), 0.0, dismiss)), vec![]);
         Lay::new(Size { w, h }, None, vec![
             (0.0, 0.0, scrim),
@@ -193,13 +233,18 @@ impl Ctx<'_> {
             plat = Some((r, Lay::new(pl.size, Some(n), vec![(0.0, 0.0, pl)])));
             lifted = r;
         }
-        let card = self.menu_card(items, w);
+        let mut card = self.menu_card(items, w);
         let (cw, ch) = (card.size.w, card.size.h);
         let x = (lifted.center().0 - cw / 2.0).clamp(POPOVER_MARGIN, w - cw - POPOVER_MARGIN);
         let below = lifted.y + lifted.h + CONTEXT_MENU_GAP;
         let y = if below + ch <= h - g.dev_bottom { below } else { (lifted.y - CONTEXT_MENU_GAP - ch).max(g.safe_top) };
         let dim = if self.dark { CONTEXT_DIM.1 } else { CONTEXT_DIM.0 };
-        let mut under = vec![(0.0, 0.0, Lay::new(Size { w, h }, Some(self.scrim(&format!("{id}#scrim"), (w, h), dim, dismiss)), vec![]))];
+        let mut scrim = self.scrim(&format!("{id}#scrim"), (w, h), dim, dismiss);
+        scrim.anim = Some(Box::new(scrim_fade_anim(spring_spec(0.28, 0.08), ease_out_spec(0.20))));
+        if let Some(cn) = card.node.as_mut() {
+            cn.anim = Some(Box::new(popover_anim()));
+        }
+        let mut under = vec![(0.0, 0.0, Lay::new(Size { w, h }, Some(scrim), vec![]))];
         if let Some((r, l)) = plat {
             under.push((r.x, r.y, l));
         }
@@ -271,6 +316,15 @@ impl Ctx<'_> {
         let mut card = Node::new("cover", "cover");
         card.fill = Some(self.semantic(Semantic::Background));
         card.inspect = false;
+        let slide = onesim_protocol::TransitionEffect { offset: Some([0.0, g.h]), ..Default::default() };
+        card.anim = Some(Box::new(crate::scene::NodeAnim {
+            transition: Some(TransitionSpec {
+                insertion: slide.clone(),
+                removal: slide,
+                animation: Some(spring_spec(0.40, 0.0)),
+            }),
+            ..Default::default()
+        }));
         let scrim = Lay::new(Size { w: g.w, h: g.h }, Some(self.scrim("cover#scrim", (g.w, g.h), 0.0, None)), vec![]);
         let cardl = Lay::new(Size { w: g.w, h: g.h }, Some(card), vec![(0.0, 0.0, inner)]);
         Lay::new(Size { w: g.w, h: g.h }, None, vec![(0.0, 0.0, scrim), (0.0, 0.0, cardl)])
@@ -300,23 +354,42 @@ impl Ctx<'_> {
         hs.dedup_by(|a, b| (*a - *b).abs() < 0.5);
         let tops: Vec<f64> = hs.iter().map(|x| h - x).collect();
         let detent = pos.detent.min(tops.len() - 1);
-        let top = pos.top.unwrap_or(tops[detent]).clamp(large_top, h);
-        let float = top > large_top + 0.5;
-        let (cx, cw) = if float { (SHEET_FLOAT_INSET, w - 2.0 * SHEET_FLOAT_INSET) } else { (0.0, w) };
-        let sh = (h - top - if float { SHEET_FLOAT_INSET } else { 0.0 }).max(0.0);
-        let radius = style.corner_radius.unwrap_or(if float { SHEET_FLOAT_RADIUS } else { SHEET_RADIUS });
+        let top_min = (large_top - 16.0).max(0.0);
+        let top = pos.top.unwrap_or(tops[detent]).clamp(top_min, h);
+        let float_blend = if pos.top.is_some() {
+            ((top - large_top) / 48.0).clamp(0.0, 1.0)
+        } else if top > large_top + 0.5 {
+            1.0
+        } else {
+            0.0
+        };
+        let float = float_blend > 0.5;
+        let (cx, cw) = (SHEET_FLOAT_INSET * float_blend, w - 2.0 * SHEET_FLOAT_INSET * float_blend);
+        let sh = (h - top - SHEET_FLOAT_INSET * float_blend).max(0.0);
+        let radius = style.corner_radius.unwrap_or(SHEET_RADIUS + (SHEET_FLOAT_RADIUS - SHEET_RADIUS) * float_blend);
         let list = is_list(c);
         let scroller = is_scroller(c);
         let ctop = SHEET_CONTENT_TOP;
         let env = Env { size: g.body, safe_top: if scroller { ctop } else { 0.0 }, bottom_inset: if float { 0.0 } else { g.dev_bottom }, ..Env::new() };
         (self.elevated, self.floating) = (true, float);
         // Floating: lay the content out as in the large sheet (full width), then shrink it onto the card.
-        let k = if float { SHEET_FLOAT_SCALE } else { 1.0 };
+        let k = 1.0 - (1.0 - SHEET_FLOAT_SCALE) * float_blend;
         let mut cl = self.view(c, Prop { w: Some(if float { w } else { cw }), h: Some(sh / k) }, env);
-        if float {
+        if (k - 1.0).abs() > 1e-4 {
             self.scale_lay(&mut cl, k);
         }
         let mut card = Node::new(id, "sheet");
+        let sheet_spec = spring_spec(0.35, 0.0);
+        let slide = onesim_protocol::TransitionEffect { offset: Some([0.0, (h - top).max(1.0)]), ..Default::default() };
+        card.anim = Some(Box::new(crate::scene::NodeAnim {
+            animation: pos.top.is_none().then(|| sheet_spec.clone()),
+            transition: Some(TransitionSpec {
+                insertion: slide.clone(),
+                removal: slide,
+                animation: Some(sheet_spec.clone()),
+            }),
+            ..Default::default()
+        }));
         // presentationBackground: a view filling the card replaces the system background.
         let bg = style.background.map(|b| {
             let bl = self.view(b, Prop { w: Some(cw), h: Some(sh) }, Env { size: g.body, ..Env::new() });
@@ -346,14 +419,25 @@ impl Ctx<'_> {
             kids.push(((cw - GRABBER.0) / 2.0, GRABBER_Y, Lay::new(Size { w: GRABBER.0, h: GRABBER.1 }, Some(gr), vec![])));
         }
         // A full-width card runs past the screen's bottom edge so only its top corners are rounded on screen.
-        let ch = if float { sh } else { sh + 2.0 * radius };
+        let ch = sh + 2.0 * radius * (1.0 - float_blend);
         let cardl = Lay::new(Size { w: cw, h: ch }, Some(card), kids);
         // A single dim for stacked sheets (the lower one is covered anyway).
         let dim = if depth > 0 { 0.0 } else if self.dark { SHEET_SCRIM.1 } else { SHEET_SCRIM.0 };
         if live {
             return Lay::new(Size { w, h }, None, vec![(cx, top, cardl)]);
         }
-        let scrim = Lay::new(Size { w, h }, Some(self.scrim(&format!("{id}#scrim"), (w, h), dim, None)), vec![]);
+        let mut scrim_node = self.scrim(&format!("{id}#scrim"), (w, h), dim, None);
+        let fade = onesim_protocol::TransitionEffect { opacity: Some(0.0), ..Default::default() };
+        scrim_node.anim = Some(Box::new(crate::scene::NodeAnim {
+            animation: pos.top.is_none().then(|| sheet_spec.clone()),
+            transition: Some(TransitionSpec {
+                insertion: fade.clone(),
+                removal: fade,
+                animation: Some(sheet_spec),
+            }),
+            ..Default::default()
+        }));
+        let scrim = Lay::new(Size { w, h }, Some(scrim_node), vec![]);
         Lay::new(Size { w, h }, None, vec![(0.0, 0.0, scrim), (cx, top, cardl)])
     }
 
@@ -490,9 +574,14 @@ impl Ctx<'_> {
     /// `.alert`: dimmed screen, a centered Liquid Glass card.
     pub(super) fn alert(&mut self, title: &str, message: Option<&ViewNode>, actions: &[ViewNode], g: &Geo) -> Lay {
         let (w, h) = (g.w, g.h);
-        let cardl = self.alert_card("alert", Some(title), message, actions, ALERT_W);
+        let mut cardl = self.alert_card("alert", Some(title), message, actions, ALERT_W);
+        if let Some(cn) = cardl.node.as_mut() {
+            cn.anim = Some(Box::new(alert_anim()));
+        }
         let y = cardl.size.h;
-        let scrim = Lay::new(Size { w, h }, Some(self.scrim("alert#scrim", (w, h), if self.dark { ALERT_SCRIM.1 } else { ALERT_SCRIM.0 }, None)), vec![]);
+        let mut scrim_node = self.scrim("alert#scrim", (w, h), if self.dark { ALERT_SCRIM.1 } else { ALERT_SCRIM.0 }, None);
+        scrim_node.anim = Some(Box::new(scrim_fade_anim(spring_spec(0.32, 0.0), ease_out_spec(0.25))));
+        let scrim = Lay::new(Size { w, h }, Some(scrim_node), vec![]);
         Lay::new(Size { w, h }, None, vec![(0.0, 0.0, scrim), ((w - ALERT_W) / 2.0, h / 2.0 + ALERT_DY - y / 2.0, cardl)])
     }
 
@@ -500,9 +589,14 @@ impl Ctx<'_> {
     /// tap on the dim runs `dismiss` (the cancel button, when there is one).
     pub(super) fn action_sheet(&mut self, title: Option<&str>, message: Option<&ViewNode>, actions: &[ViewNode], dismiss: Option<u64>, g: &Geo) -> Lay {
         let (w, h) = (g.w, g.h);
-        let cardl = self.alert_card("sheet", title, message, actions, ALERT_W);
+        let mut cardl = self.alert_card("sheet", title, message, actions, ALERT_W);
+        if let Some(cn) = cardl.node.as_mut() {
+            cn.anim = Some(Box::new(alert_anim()));
+        }
         let y = cardl.size.h;
-        let scrim = Lay::new(Size { w, h }, Some(self.scrim("dialog#scrim", (w, h), if self.dark { ALERT_SCRIM.1 } else { ALERT_SCRIM.0 }, dismiss)), vec![]);
+        let mut scrim_node = self.scrim("dialog#scrim", (w, h), if self.dark { ALERT_SCRIM.1 } else { ALERT_SCRIM.0 }, dismiss);
+        scrim_node.anim = Some(Box::new(scrim_fade_anim(spring_spec(0.32, 0.0), ease_out_spec(0.25))));
+        let scrim = Lay::new(Size { w, h }, Some(scrim_node), vec![]);
         Lay::new(Size { w, h }, None, vec![(0.0, 0.0, scrim), ((w - ALERT_W) / 2.0, h / 2.0 + ALERT_DY - y / 2.0, cardl)])
     }
 
@@ -510,7 +604,10 @@ impl Ctx<'_> {
     /// right when there is room, else above, else below. No dim; a tap outside dismisses it.
     pub(super) fn popover(&mut self, title: Option<&str>, message: Option<&ViewNode>, actions: &[ViewNode], anchor: Option<Rect>, dismiss: Option<u64>, g: &Geo) -> Lay {
         let (w, h) = (g.w, g.h);
-        let cardl = self.alert_card("popover", title, message, actions, POPOVER_W);
+        let mut cardl = self.alert_card("popover", title, message, actions, POPOVER_W);
+        if let Some(cn) = cardl.node.as_mut() {
+            cn.anim = Some(Box::new(popover_anim()));
+        }
         let ch = cardl.size.h;
         let a = anchor.unwrap_or(Rect { x: w / 2.0, y: h / 2.0, w: 0.0, h: 0.0 });
         let (acx, acy) = a.center();
@@ -544,6 +641,7 @@ impl Ctx<'_> {
         let mut arrow = Node::new("dialog#arrow", "arrow");
         arrow.glyph = Some((glyph, { let c = if self.dark { POPOVER_ARROW.1 } else { POPOVER_ARROW.0 }; rgba(c.0, c.1, c.2, 1.0) }));
         arrow.inspect = false;
+        arrow.anim = Some(Box::new(popover_anim()));
         let arrowl = Lay::new(Size { w: aw, h: ah }, Some(arrow), vec![]);
         let scrim = Lay::new(Size { w, h }, Some(self.scrim("dialog#scrim", (w, h), 0.0, dismiss)), vec![]);
         Lay::new(Size { w, h }, None, vec![(0.0, 0.0, scrim), (x, y, cardl), (ax, ay, arrowl)])

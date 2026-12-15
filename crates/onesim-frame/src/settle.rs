@@ -55,6 +55,7 @@ struct ScrollToId {
     scroll: String,
     target: String,
     anchor: Option<[f64; 2]>,
+    animated: bool,
 }
 
 /// What one round does.
@@ -83,8 +84,8 @@ impl Settle {
 
 impl FrameLoop {
     /// A `scroll_to_id` from a SwiftUI Guest: applied in the next round.
-    pub(crate) fn scroll_to_id(&mut self, scroll: String, target: String, anchor: Option<[f64; 2]>) {
-        self.settle.scroll_ids.push((ScrollToId { scroll, target, anchor }, self.generation));
+    pub(crate) fn scroll_to_id(&mut self, scroll: String, target: String, anchor: Option<[f64; 2]>, animated: bool) {
+        self.settle.scroll_ids.push((ScrollToId { scroll, target, anchor, animated }, self.generation));
         self.settle.due = true;
     }
 
@@ -159,9 +160,20 @@ impl FrameLoop {
         for (r, at) in std::mem::take(&mut self.settle.scroll_ids) {
             match scroll_to_offset(&scene, &r.scroll, &r.target, r.anchor) {
                 Some(offset) => {
-                    let now = scene.nodes.iter().find(|n| n.id == r.scroll).and_then(|n| n.scroll).map(|info| info.offset);
+                    let now = scene.nodes.iter().find(|n| n.id == r.scroll).and_then(|n| n.scroll.as_ref()).map(|info| info.offset);
                     moved |= now.is_none_or(|now| now != offset);
-                    self.inter.scroll.insert(r.scroll, offset);
+                    if r.animated {
+                        let cur = self.inter.scroll.get(&r.scroll).copied().or(now).unwrap_or((0.0, 0.0));
+                        let vertical = scene
+                            .nodes
+                            .iter()
+                            .find(|n| n.id == r.scroll)
+                            .and_then(|n| n.scroll.as_ref())
+                            .is_none_or(|i| i.vertical);
+                        self.inter.scroll_to_animated(r.scroll, cur, offset, vertical);
+                    } else {
+                        self.inter.scroll.insert(r.scroll, offset);
+                    }
                 }
                 // No target yet: wait for the tree after the request; once that came, the request goes nowhere.
                 None if at == self.generation => self.settle.scroll_ids.push((r, at)),
@@ -230,7 +242,7 @@ pub(crate) fn scroll_to_offset(scene: &Scene, scroll_id: &str, target: &str, anc
     let scroll_idx = scene.nodes.iter().position(|n| n.id == scroll_id && n.scroll.is_some())?;
     let target_idx = (0..scene.nodes.len()).find(|&i| scene.nodes[i].anchor.as_deref() == Some(target) && is_descendant(&scene.nodes, i, scroll_idx))?;
     let sb = scene.nodes[scroll_idx].bounds;
-    let info = scene.nodes[scroll_idx].scroll?;
+    let info = scene.nodes[scroll_idx].scroll.as_ref()?;
     let tb = scene.nodes[target_idx].bounds;
     let a = anchor.unwrap_or([0.0, 0.0]);
     let x = scroll_anchor_offset(tb.x - sb.x + info.offset.0, sb.w, tb.w, a[0], info.max.0);
@@ -243,7 +255,7 @@ pub(crate) fn current_anchor(scene: &Scene, scroll_id: &str) -> Option<String> {
     let idx = scene.nodes.iter().position(|n| n.id == scroll_id && n.scroll.is_some())?;
     let (vertical, origin, offset) = {
         let n = &scene.nodes[idx];
-        let info = n.scroll?;
+        let info = n.scroll.as_ref()?;
         if info.vertical { (true, n.bounds.y, info.offset.1) } else { (false, n.bounds.x, info.offset.0) }
     };
     let mut best: Option<(f64, String)> = None;
@@ -329,7 +341,7 @@ mod helper_tests {
     fn scroll_node(offset_y: f64) -> Node {
         let mut n = Node::new("s", "scroll");
         n.bounds = Rect { x: 0.0, y: 10.0, w: 0.0, h: 100.0 };
-        n.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, offset_y), max: (0.0, 500.0), snap: None, content: None, page: None, aligned: false });
+        n.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, offset_y), max: (0.0, 500.0), ..ScrollInfo::default() });
         n
     }
 

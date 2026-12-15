@@ -75,7 +75,7 @@ impl Ctx<'_> {
                 };
                 let (fg, bg) = match (prominent, disabled) {
                     (_, true) => (dim, self.control_fill(0.16)),
-                    (true, _) => (rgba(255, 255, 255, 1.0), if self.desat { let g = if self.dark { ALERT_DESAT.1 } else { ALERT_DESAT.0 }; rgba(g, g, g, 1.0) } else { accent }),
+                    (true, _) => (env.fg.unwrap_or_else(|| rgba(255, 255, 255, 1.0)), if self.desat { let g = if self.dark { ALERT_DESAT.1 } else { ALERT_DESAT.0 }; rgba(g, g, g, 1.0) } else { accent }),
                     (false, _) => (accent, bordered_bg),
                 };
                 let (label_env, hp, vp, rounded) = self.bordered_metrics(child_env);
@@ -256,8 +256,10 @@ impl Ctx<'_> {
         let offset = self.scroll.get(&v.id).map_or(if focused { max_scroll } else { 0.0 }, |(_, y)| *y).clamp(0.0, max_scroll);
         if multiline && max_scroll > 0.0 && !disabled {
             n.scroll = Some(ScrollInfo {
-                vertical: true, offset: (0.0, offset), max: (0.0, max_scroll),
-                snap: None, content: None, page: None, aligned: false,
+                vertical: true,
+                offset: (0.0, offset),
+                max: (0.0, max_scroll),
+                ..ScrollInfo::default()
             });
         }
         let y = if multiline { pad_y - offset } else { (h - t.size.h) / 2.0 };
@@ -404,6 +406,10 @@ impl Ctx<'_> {
                 thumb.radius = PILL;
                 thumb.shadow = (!self.dark).then_some(Shadow { color: Color::rgba(0.0, 0.0, 0.0, 0.12), radius: 4.0, dx: 0.0, dy: 2.0 });
                 thumb.inspect = false;
+                thumb.anim = Some(Box::new(crate::scene::NodeAnim {
+                    animation: Some(spring_spec(0.28, 0.0)),
+                    ..Default::default()
+                }));
                 kids.push((i as f64 * sw + SEGMENTED_INSET, SEGMENTED_INSET, Lay::new(Size { w: sw - 2.0 * SEGMENTED_INSET, h: h - 2.0 * SEGMENTED_INSET }, Some(thumb), vec![])));
             }
             let fs = SEGMENTED_FONT.0;
@@ -542,7 +548,7 @@ impl Ctx<'_> {
             let lw = ll.as_ref().map_or(0.0, |l| l.size.w);
             let w = SPINNER.max(lw);
             let mut sp = Node::new(format!("{}#spinner", v.id), "spinner");
-            sp.glyph = Some((Glyph::Spinner { step: 0, spins: false }, self.semantic(Semantic::Secondary)));
+            sp.glyph = Some((Glyph::Spinner { step: 0, spins: true }, self.semantic(Semantic::Secondary)));
             sp.inspect = false;
             kids.push(((w - SPINNER) / 2.0, 0.0, Lay::new(Size { w: SPINNER, h: SPINNER }, Some(sp), vec![])));
             if let Some(l) = ll {
@@ -630,6 +636,7 @@ impl Ctx<'_> {
         let mut card = Node::new("menu", "menu");
         card.radius = MENU_RADIUS;
         card.glass = Some(crate::glass::GlassSpec { blur: Some(PRESENT_BLUR), mix: Some(if self.dark { MENU_GLASS.1 } else { MENU_GLASS.0 }), shadow: Some(POPOVER_SHADOW), ..self.glass_spec(GlassVariant::Regular, None, false) });
+        card.anim = Some(Box::new(presentation::popover_anim()));
         Lay::new(Size { w: cw, h: ch }, Some(card), kids)
     }
 

@@ -96,7 +96,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
   echo "==== iOS $ios ($dev, $fx)"
   export SIMCORE_COMPARE_IOS=$ios
   if want swiftui; then
-    shot() { local name=$1; shift; keep "$name" || return 0; ./target/debug/onesim run "$app" "${base[@]}" "$@" --screenshot "$out/onesim/$name.png" >/dev/null; }
+    shot() { local name=$1; shift; keep "$name" || return 0; ./target/debug/onesim run "$app" "${base[@]}" --settle "$@" --screenshot "$out/onesim/$name.png" >/dev/null; }
     shot home
     shot typography       --click Typography
     shot shapes           --click Shapes
@@ -139,7 +139,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
   if want swiftui && [ -z "$smoke" ]; then
     # SwiftUI TabView: tests/fixtures/swiftui-tabs-ios (see its README). Tab items by point: Home 115,822, Counter 201,822, Settings 287,822.
     tout=$out/swiftui-tabs; mkdir -p "$tout/onesim"
-    tshot() { local name=$1; shift; ./target/debug/onesim run "$tabs" "${base[@]}" "$@" --screenshot "$tout/onesim/$name.png" >/dev/null; }
+    tshot() { local name=$1; shift; ./target/debug/onesim run "$tabs" "${base[@]}" --settle "$@" --screenshot "$tout/onesim/$name.png" >/dev/null; }
     tshot tabs-home
     tshot tabs-home-dark     --dark
     tshot tabs-second        --click 201,822 --click Increment
@@ -152,7 +152,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     pfx=$fx/swiftui-pages-ios
     pshot() {
       local name=$1; shift
-      ./target/debug/onesim run "$pages" "${base[@]}" "$@" --screenshot "$pout/onesim/$name.png" >/dev/null
+      ./target/debug/onesim run "$pages" "${base[@]}" --settle "$@" --screenshot "$pout/onesim/$name.png" >/dev/null
       if [ ! -f "$pfx/$name.png" ]; then echo "Missing iOS reference: $pfx/$name.png" >&2; rc=1; fi
     }
     pshot pages-first
@@ -163,7 +163,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     python3 scripts/compare_ios.py "$pfx" "$pout/onesim" "$pout" || rc=1
     # SwiftUI gestures: tests/fixtures/swiftui-gestures-ios (see its README). Targets by label.
     gout=$out/swiftui-gestures; mkdir -p "$gout/onesim"
-    gshot() { local name=$1; shift; ./target/debug/onesim run "$gest" "${base[@]}" "$@" --screenshot "$gout/onesim/$name.png" >/dev/null; }
+    gshot() { local name=$1; shift; ./target/debug/onesim run "$gest" "${base[@]}" --settle "$@" --screenshot "$gout/onesim/$name.png" >/dev/null; }
     gshot gestures
     gshot gestures-dark          --dark
     gshot gestures-dragged       --drag "Drag me,100,0"
@@ -174,14 +174,14 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     python3 scripts/compare_ios.py $fx/swiftui-gestures-ios "$gout/onesim" "$gout" || rc=1
     # SwiftUI shapes & paths: tests/fixtures/swiftui-shapes-ios (see its README).
     sout=$out/swiftui-shapes; mkdir -p "$sout/onesim"
-    sshot() { local name=$1; shift; ./target/debug/onesim run "$shp" "${base[@]}" "$@" --screenshot "$sout/onesim/$name.png" >/dev/null; }
+    sshot() { local name=$1; shift; ./target/debug/onesim run "$shp" "${base[@]}" --settle "$@" --screenshot "$sout/onesim/$name.png" >/dev/null; }
     sshot shapes
     sshot shapes-dark --dark
     echo "== SwiftUI shapes (swiftui-shapes, iOS $ios)"
     python3 scripts/compare_ios.py $fx/swiftui-shapes-ios "$sout/onesim" "$sout" || rc=1
     # SwiftUI layout: tests/fixtures/swiftui-layout-ios (see its README). Pages are 320pt; --scroll does not tick.
     lout=$out/swiftui-layout; mkdir -p "$lout/onesim"
-    lshot() { local name=$1; shift; ./target/debug/onesim run "$layout" "${base[@]}" "$@" --screenshot "$lout/onesim/$name.png" >/dev/null; }
+    lshot() { local name=$1; shift; ./target/debug/onesim run "$layout" "${base[@]}" --settle "$@" --screenshot "$lout/onesim/$name.png" >/dev/null; }
     lshot layout
     lshot layout-dark --dark
     lshot layout-paged --scroll 201,658,320,0
@@ -189,20 +189,20 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     python3 scripts/compare_ios.py $fx/swiftui-layout-ios "$lout/onesim" "$lout" || rc=1
     # SwiftUI type: tests/fixtures/swiftui-type-ios (see its README).
     yout=$out/swiftui-type; mkdir -p "$yout/onesim"
-    yshot() { local name=$1; shift; ./target/debug/onesim run "$typeapp" "${base[@]}" "$@" --screenshot "$yout/onesim/$name.png" >/dev/null; }
+    yshot() { local name=$1; shift; ./target/debug/onesim run "$typeapp" "${base[@]}" --settle "$@" --screenshot "$yout/onesim/$name.png" >/dev/null; }
     yshot type
     yshot type-dark --dark
     echo "== SwiftUI type (swiftui-type, iOS $ios)"
     python3 scripts/compare_ios.py $fx/swiftui-type-ios "$yout/onesim" "$yout" || rc=1
     # SwiftUI line spacing: the default, modifier, and environment override share one reference.
     lsout=$out/swiftui-line-spacing; mkdir -p "$lsout/onesim"
-    lsshot() { local name=$1; ./target/debug/onesim run "$linespacing" "${base[@]}" --screenshot "$lsout/onesim/$name.png" >/dev/null; }
+    lsshot() { local name=$1; ./target/debug/onesim run "$linespacing" "${base[@]}" --settle --screenshot "$lsout/onesim/$name.png" >/dev/null; }
     lsshot line-spacing
     echo "== SwiftUI line spacing (iOS $ios)"
     python3 scripts/compare_ios.py "$fx/swiftui-line-spacing-ios" "$lsout/onesim" "$lsout" || rc=1
     # SwiftUI control styling: tests/fixtures/swiftui-control-styling-ios (see its README). One page per state.
     csout=$out/swiftui-control-styling; mkdir -p "$csout/onesim"
-    csshot() { local name=$1; shift; ./target/debug/onesim run "$controlstyling" "${base[@]}" "$@" --screenshot "$csout/onesim/$name.png" >/dev/null; }
+    csshot() { local name=$1; shift; ./target/debug/onesim run "$controlstyling" "${base[@]}" --settle "$@" --screenshot "$csout/onesim/$name.png" >/dev/null; }
     csshot labels
     csshot sizes  --click Sizes
     csshot redact --click Redact
@@ -211,7 +211,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     python3 scripts/compare_ios.py "$fx/swiftui-control-styling-ios" "$csout/onesim" "$csout" || rc=1
     # SwiftUI list row and section modifiers (tests/fixtures/ios27/swiftui-list-rows-ios/README.md).
     lrout=$out/swiftui-list-rows; mkdir -p "$lrout/onesim"
-    lrshot() { local name=$1; shift; ./target/debug/onesim run "$listrows" "${base[@]}" "$@" --screenshot "$lrout/onesim/$name.png" >/dev/null; }
+    lrshot() { local name=$1; shift; ./target/debug/onesim run "$listrows" "${base[@]}" --settle "$@" --screenshot "$lrout/onesim/$name.png" >/dev/null; }
     if [ ! -d "$fx/swiftui-list-rows-ios" ]; then
       echo "Missing iOS $ios list-rows references: $fx/swiftui-list-rows-ios" >&2
       rc=1
@@ -228,7 +228,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     fi
     # SwiftUI safe area, layout and hit-testing modifiers: tests/fixtures/swiftui-safe-area-ios (see its README).
     saout=$out/swiftui-safe-area; mkdir -p "$saout/onesim"
-    sashot() { local name=$1; shift; ./target/debug/onesim run "$safearea" "${base[@]}" "$@" --screenshot "$saout/onesim/$name.png" >/dev/null; }
+    sashot() { local name=$1; shift; ./target/debug/onesim run "$safearea" "${base[@]}" --settle "$@" --screenshot "$saout/onesim/$name.png" >/dev/null; }
     sashot safe-ignore      --click Ignore
     sashot safe-insets      --click Insets
     sashot safe-inset-sides --click "Inset sides"
@@ -260,7 +260,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     fi
     # SwiftUI controls: tests/fixtures/swiftui-controls-ios (see its README). Targets by label, picker rows by point.
     cout=$out/swiftui-controls; mkdir -p "$cout/onesim"
-    cshot() { local name=$1; shift; ./target/debug/onesim run "$controls" "${base[@]}" "$@" --screenshot "$cout/onesim/$name.png" >/dev/null; }
+    cshot() { local name=$1; shift; ./target/debug/onesim run "$controls" "${base[@]}" --settle "$@" --screenshot "$cout/onesim/$name.png" >/dev/null; }
     cshot controls
     cshot controls-dark     --dark
     cshot controls-menu     --long-press Actions
@@ -290,7 +290,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     iout=$out/swiftui-text-input; mkdir -p "$iout/onesim"
     ishot() {
       local guest=$1 name=$2; shift 2
-      ./target/debug/onesim run "$guest" "${base[@]}" "$@" --screenshot "$iout/onesim/$name.png" >/dev/null
+      ./target/debug/onesim run "$guest" "${base[@]}" --settle "$@" --screenshot "$iout/onesim/$name.png" >/dev/null
       if [ ! -f "$fx/swiftui-text-input-ios/$name.png" ]; then echo "Missing iOS reference: $fx/swiftui-text-input-ios/$name.png" >&2; rc=1; fi
     }
     ishot "$textinput" text-input
@@ -313,7 +313,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
         rc=1
         return
       fi
-      ./target/debug/onesim run "$pickers" "${base[@]}" "$@" --screenshot "$pkout/onesim/$name.png" >/dev/null
+      ./target/debug/onesim run "$pickers" "${base[@]}" --settle "$@" --screenshot "$pkout/onesim/$name.png" >/dev/null
     }
     pshot pickers
     pshot pickers-date --click 213,241
@@ -335,7 +335,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
         rc=1
         return
       fi
-      ./target/debug/onesim run "$navigation" "${base[@]}" "$@" --screenshot "$nout/onesim/$name.png" >/dev/null
+      ./target/debug/onesim run "$navigation" "${base[@]}" --settle "$@" --screenshot "$nout/onesim/$name.png" >/dev/null
     }
     nshot library
     nshot detail --click About
@@ -357,7 +357,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
         rc=1
         return
       fi
-      ./target/debug/onesim run "$popovers" "${base[@]}" "$@" --screenshot "$pvout/onesim/$name.png" >/dev/null
+      ./target/debug/onesim run "$popovers" "${base[@]}" --settle "$@" --screenshot "$pvout/onesim/$name.png" >/dev/null
     }
     pvshot popovers
     pvshot popovers-dark       --dark
@@ -386,7 +386,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
         rc=1
         return
       fi
-      ./target/debug/onesim run "$forms" "${base[@]}" "$@" --screenshot "$fmout/onesim/$name.png" >/dev/null
+      ./target/debug/onesim run "$forms" "${base[@]}" --settle "$@" --screenshot "$fmout/onesim/$name.png" >/dev/null
     }
     down=(--scroll 200,500,0,400)
     fshot forms
@@ -425,7 +425,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
         rc=1
         return
       fi
-      ./target/debug/onesim run "$refresh" "${base[@]}" "$@" --screenshot "$refreshout/onesim/$name.png" >/dev/null
+      ./target/debug/onesim run "$refresh" "${base[@]}" --settle "$@" --screenshot "$refreshout/onesim/$name.png" >/dev/null
     }
     refreshshot idle
     refreshshot refreshing --drag 201,130,0,690
@@ -441,7 +441,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       (cd "$rn" && CI=1 exec npx expo start --port "$port" >"../../$rnout/metro.log" 2>&1) &
       metro=$!
       for _ in $(seq 60); do curl -sf "http://localhost:$port/status" >/dev/null 2>&1 && break; sleep 1; done
-      rnshot() { local name=$1; shift; keep "$name" || return 0; ./target/debug/onesim expo --url "http://localhost:$port" "${base[@]}" "$@" --screenshot "$rnout/onesim/$name.png" >/dev/null || echo "onesim expo failed: $name"; }
+      rnshot() { local name=$1; shift; keep "$name" || return 0; ./target/debug/onesim expo --url "http://localhost:$port" "${base[@]}" --settle "$@" --screenshot "$rnout/onesim/$name.png" >/dev/null || echo "onesim expo failed: $name"; }
       rnshot home
       rnshot layout           --click Layout
       rnshot text             --click Text
@@ -487,33 +487,33 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       python3 scripts/compare_ios.py "$fx/$fixtures" "$o/onesim" "$o" || rc=1
     }
     rr_states_tabs() {
-      rrshot tabs-home
-      rrshot tabs-explore          --click 244,822
+      rrshot tabs-home             --wait 700 # AnimatedIcon + AnimatedSplashOverlay finish their 600 ms launch entering Keyframes
+      rrshot tabs-explore          --settle --click 244,822
       rrshot tabs-explore-expanded --click 244,822 --click 100,389 --wait 300 # the reference shows the settled 200 ms FadeIn; without --wait a shot shows its first frame (session clock, as SwiftUI)
-      rrshot tabs-home-dark        --dark
-      rrshot tabs-explore-dark     --dark --click 244,822
+      rrshot tabs-home-dark        --wait 700 --dark
+      rrshot tabs-explore-dark     --settle --dark --click 244,822
     }
     rr_states_stack() {
-      rrshot stack-list
-      rrshot stack-detail      --click 200,192
-      rrshot stack-back        --click 200,192 --click 64,84
-      rrshot stack-detail-dark --dark --click 200,192
+      rrshot stack-list        --settle
+      rrshot stack-detail      --settle --click 200,192
+      rrshot stack-back        --settle --click 200,192 --click 64,84
+      rrshot stack-detail-dark --settle --dark --click 200,192
     }
     # examples/expo-apis: tests/fixtures/rn-apis-ios (see its README). LayoutAnimation is shown settled (--wait).
     rr_states_apis() {
-      rrshot home
-      rrshot home-dark          --dark
+      rrshot home               --settle
+      rrshot home-dark          --settle --dark
       rrshot layout-expanded    --click Layout --click Toggle --wait 1000
-      rrshot actionsheet        --click Sheet --click "Show sheet"
-      rrshot actionsheet-dark   --dark --click Sheet --click Share --click 200,400 --click "Show sheet"
-      rrshot actionsheet-picked --click Sheet --click "Show sheet" --click "Save to Files"
-      rrshot actionsheet-anchored --click Sheet --click "Show sheet" --click "Save to Files" --click Anchored
-      rrshot share              --click Sheet --click "Show sheet" --click Cancel --click Share
-      rrshot share-dark         --dark --click Sheet --click Share
-      rrshot images             --click Images
-      rrshot images-dark        --dark --click Images
-      rrshot fonts              --click Fonts
-      rrshot fonts-dark         --dark --click Fonts
+      rrshot actionsheet        --settle --click Sheet --click "Show sheet"
+      rrshot actionsheet-dark   --settle --dark --click Sheet --click Share --click 200,400 --click "Show sheet"
+      rrshot actionsheet-picked --settle --click Sheet --click "Show sheet" --click "Save to Files"
+      rrshot actionsheet-anchored --settle --click Sheet --click "Show sheet" --click "Save to Files" --click Anchored
+      rrshot share              --settle --click Sheet --click "Show sheet" --click Cancel --click Share
+      rrshot share-dark         --settle --dark --click Sheet --click Share
+      rrshot images             --settle --click Images
+      rrshot images-dark        --settle --dark --click Images
+      rrshot fonts              --settle --click Fonts
+      rrshot fonts-dark         --settle --dark --click Fonts
     }
     rr_states_media() {
       rrshot home
@@ -599,12 +599,12 @@ for ios in ${SIMCORE_IOS:-27.2}; do
       rrshot category --click Category --wait 300
     }
     rr_states_web_share() {
-      rrshot home
-      rrshot browser-cancel --click 'Open browser' --click Done
-      rrshot auth-cancel --click 'Sign in' --wait 300 --click Cancel
-      rrshot file-share --click 'Share file'
-      rrshot file-closed --click 'Share file' --click 200,120
-      rrshot message-copied --click 'Share message' --click Copy
+      rrshot home --settle
+      rrshot browser-cancel --settle --click 'Open browser' --click Done
+      rrshot auth-cancel --settle --click 'Sign in' --wait 300 --click Cancel
+      rrshot file-share --settle --click 'Share file'
+      rrshot file-closed --settle --click 'Share file' --click 200,120
+      rrshot message-copied --settle --click 'Share message' --click Copy
     }
     rr_group examples/expo-web-share web-share rr_states_web_share rn-web-share-ios
     rr_group examples/expo-notifications notifications rr_states_notifications rn-notifications-ios
@@ -639,7 +639,7 @@ for ios in ${SIMCORE_IOS:-27.2}; do
     { [ -d "$d" ] && want swiftui && [ -z "$smoke" ]; } || continue
     slug=$(basename "$d"); dd="$out/devices/$slug"; mkdir -p "$dd/onesim"
     ./target/debug/onesim run "$app" --ios "$ios" --device "$slug" --screenshot "$dd/onesim/home.png" >/dev/null
-    ./target/debug/onesim run "$app" --ios "$ios" --device "$slug" --click Todos --click "New todo" --screenshot "$dd/onesim/keyboard-shift.png" >/dev/null
+    ./target/debug/onesim run "$app" --ios "$ios" --device "$slug" --settle --click Todos --click "New todo" --screenshot "$dd/onesim/keyboard-shift.png" >/dev/null
     echo "== $slug (iOS $ios)"; python3 scripts/compare_ios.py "$d" "$dd/onesim" "$dd" || rc=1
   done
 done

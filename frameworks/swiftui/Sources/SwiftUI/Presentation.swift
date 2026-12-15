@@ -90,11 +90,11 @@ struct _SheetView<Content: View, S: View>: View, _Flattenable {
     enum Mode { case sheet, cover, popover(PopoverAttachmentAnchor, Edge?) }
     typealias Body = Never
     var body: Never { fatalError() }
-    let content: Content, isPresented: Binding<Bool>, sheet: S, onDismiss: (() -> Void)?, mode: Mode
+    let content: Content, isPresented: Binding<Bool>, makeSheet: () -> S?, onDismiss: (() -> Void)?, mode: Mode
     func _children(_ path: String) -> [Node] {
         let out = SwiftUI._children(content, path)
         let rt = _Runtime.shared, b = isPresented
-        guard rt.pageIsActive, b.wrappedValue else { return out }
+        guard rt.pageIsActive, b.wrappedValue, let sheet = makeSheet() else { return out }
         let spath: String
         switch mode { case .sheet: spath = path + "/sheet"; case .cover: spath = path + "/cover"; case .popover: spath = path + "/popover" }
         // onDismiss runs whenever the presentation stops being evaluated: dismiss(), a swipe, or app code clearing the binding.
@@ -133,8 +133,11 @@ struct _SheetView<Content: View, S: View>: View, _Flattenable {
             if let bg = p["presentationBackground"] { l["background"] = bg }
             rt.layers[slot] = l
         default:
-            var l: Node = ["kind": "sheet", "content": node, "detents": p["presentationDetents"] ?? [Node](),
-                           "dragIndicator": p["presentationDragIndicator"] as? String == "visible"]
+            let detents = (p["presentationDetents"] as? [Node]) ?? []
+            let indicator = p["presentationDragIndicator"] as? String
+            let dragIndicator = indicator == "visible" || (indicator != "hidden" && detents.count > 1)
+            var l: Node = ["kind": "sheet", "content": node, "detents": detents,
+                           "dragIndicator": dragIndicator]
             if p["interactiveDismissDisabled"] as? Bool != true { l["dismiss"] = dismiss() }   // swipe-to-dismiss
             for (k, w) in [("presentationBackground", "background"), ("presentationCornerRadius", "cornerRadius"),
                            ("presentationBackgroundInteraction", "backgroundInteraction"), ("presentationContentInteraction", "contentInteraction")] {
@@ -264,25 +267,30 @@ extension View {
     }
 
     // MARK: sheet / fullScreenCover
-    public func sheet<S: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: () -> S) -> some View {
-        _SheetView(content: self, isPresented: isPresented, sheet: content(), onDismiss: onDismiss, mode: .sheet)
+    public func sheet<S: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping () -> S) -> some View {
+        _SheetView(content: self, isPresented: isPresented, makeSheet: content, onDismiss: onDismiss, mode: .sheet)
     }
-    public func sheet<Item, S: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: (Item) -> S) -> some View {
-        _SheetView(content: self, isPresented: _itemBinding(item), sheet: item.wrappedValue.map(content), onDismiss: onDismiss, mode: .sheet)
+    public func sheet<Item, S: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping (Item) -> S) -> some View {
+        _SheetView(content: self, isPresented: _itemBinding(item), makeSheet: { item.wrappedValue.map(content) }, onDismiss: onDismiss, mode: .sheet)
     }
-    public func fullScreenCover<S: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: () -> S) -> some View {
-        _SheetView(content: self, isPresented: isPresented, sheet: content(), onDismiss: onDismiss, mode: .cover)
+    public func fullScreenCover<S: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping () -> S) -> some View {
+        _SheetView(content: self, isPresented: isPresented, makeSheet: content, onDismiss: onDismiss, mode: .cover)
     }
-    public func fullScreenCover<Item, S: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: (Item) -> S) -> some View {
-        _SheetView(content: self, isPresented: _itemBinding(item), sheet: item.wrappedValue.map(content), onDismiss: onDismiss, mode: .cover)
+    public func fullScreenCover<Item, S: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping (Item) -> S) -> some View {
+        _SheetView(content: self, isPresented: _itemBinding(item), makeSheet: { item.wrappedValue.map(content) }, onDismiss: onDismiss, mode: .cover)
     }
 
     // MARK: sheet configuration (read by the enclosing `.sheet` from its content's top node)
     public func presentationDetents(_ detents: Set<PresentationDetent>) -> some View {
         _modified { ["presentationDetents": detents.map { $0.json }] }
     }
+    public func presentationDetents(_ detents: Set<PresentationDetent>, selection: Binding<PresentationDetent>) -> some View {
+        let _ = selection
+        return _modified { ["presentationDetents": detents.map { $0.json }] }
+    }
     public func presentationDragIndicator(_ visibility: Visibility) -> some View {
-        _modified { ["presentationDragIndicator": visibility == .visible ? "visible" : "hidden"] }
+        let name = visibility == .visible ? "visible" : visibility == .hidden ? "hidden" : "automatic"
+        return _modified { ["presentationDragIndicator": name] }
     }
     public func interactiveDismissDisabled(_ isDisabled: Bool = true) -> some View {
         _modified { ["interactiveDismissDisabled": isDisabled] }
@@ -321,11 +329,11 @@ extension View {
     // MARK: popover (a sheet on iPhone unless the content sets presentationCompactAdaptation)
     public func popover<P: View>(isPresented: Binding<Bool>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdge: Edge? = nil,
                                  @ViewBuilder content: @escaping () -> P) -> some View {
-        _SheetView(content: self, isPresented: isPresented, sheet: content(), onDismiss: nil, mode: .popover(attachmentAnchor, arrowEdge))
+        _SheetView(content: self, isPresented: isPresented, makeSheet: content, onDismiss: nil, mode: .popover(attachmentAnchor, arrowEdge))
     }
     public func popover<Item: Identifiable, P: View>(item: Binding<Item?>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdge: Edge? = nil,
                                                      @ViewBuilder content: @escaping (Item) -> P) -> some View {
-        _SheetView(content: self, isPresented: _itemBinding(item), sheet: item.wrappedValue.map(content), onDismiss: nil, mode: .popover(attachmentAnchor, arrowEdge))
+        _SheetView(content: self, isPresented: _itemBinding(item), makeSheet: { item.wrappedValue.map(content) }, onDismiss: nil, mode: .popover(attachmentAnchor, arrowEdge))
     }
 
     // MARK: contextMenu

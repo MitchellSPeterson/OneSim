@@ -403,6 +403,25 @@ pub struct AspectRatio {
     pub content_mode: ContentMode,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Rotation3dMod {
+    pub angle: f64,
+    pub axis: [f64; 3],
+    #[serde(default = "center_anchor")]
+    pub anchor: [f64; 2],
+    #[serde(default, rename = "anchorZ")]
+    pub anchor_z: f64,
+    #[serde(default = "default_perspective")]
+    pub perspective: f64,
+}
+
+fn center_anchor() -> [f64; 2] {
+    [0.5, 0.5]
+}
+fn default_perspective() -> f64 {
+    1.0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SwiftInputTarget {
     pub id: String,
@@ -468,6 +487,12 @@ pub enum Modifier {
     ContentMargins(Edges),
     /// `.scrollIndicators(_:axes:)`.
     ScrollIndicators(ScrollIndicators),
+    /// `.scrollBounceBehavior(_:axes:)`: `"automatic"`, `"always"`, or `"basedOnSize"`.
+    ScrollBounceBehavior(String),
+    /// `.scrollDisabled(_:)`.
+    ScrollDisabled(bool),
+    /// `.scrollClipDisabled(_:)`.
+    ScrollClipDisabled(bool),
     /// `.scrollTargetBehavior` (`.paging` or `.viewAligned`).
     ScrollTargetBehavior(ScrollSnap),
     /// `.scrollTargetLayout(isEnabled:)`.
@@ -564,6 +589,8 @@ pub enum Modifier {
     ContentShape(Box<ContentShapeMod>),
     /// `.allowsHitTesting(_:)` (section AA).
     AllowsHitTesting(bool),
+    /// `.rotation3DEffect(_:axis:anchor:anchorZ:perspective:)`.
+    Rotation3d(Box<Rotation3dMod>),
     /// `.aspectRatio(_:contentMode:)` on any view (section AA).
     AspectRatio(AspectRatio),
     /// `.coordinateSpace(_:)`: names this view's frame for `frame(in: .named(_))` and gestures (section AA).

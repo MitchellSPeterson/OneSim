@@ -30,7 +30,9 @@ fn lay_out_once(tree: &Tree, env: &Environment, inter: &Interaction, cache: &mut
 /// indicators, GIFs) and to any Scene showing a spinning refresh control (SwiftUI `.refreshable`).
 pub fn live_applies(framework: Framework, scene: &Scene) -> bool {
     framework == Framework::ReactNative
-        || scene.nodes.iter().any(|n| n.kind == "refresh" && matches!(n.glyph, Some((Glyph::SpinnerLarge { spins: true, .. }, _))))
+        || scene.nodes.iter().any(|n| {
+            matches!(n.glyph, Some((Glyph::Spinner { spins: true, .. } | Glyph::SpinnerLarge { spins: true, .. }, _)))
+        })
 }
 
 impl FrameLoop {
@@ -58,7 +60,9 @@ impl FrameLoop {
             self.live_base = None;
             return;
         };
-        let mut scene = if self.anim.is_animating() { self.anim.render_scene(target) } else { target.clone() };
+        let mut scene = self.anim.render_scene(target);
+        self.inter.apply_scroll_indicators(&mut scene);
+        self.inter.apply_pressed(&mut scene);
         if live_applies(self.framework, &scene) {
             self.live_base = Some((scene.clone(), self.clock.clock_ms));
             self.live_moving = self.live.apply(&mut scene, self.clock.clock_ms);

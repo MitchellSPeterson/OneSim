@@ -130,6 +130,23 @@ extension View {
     public func rotationEffect(_ angle: Angle, anchor: UnitPoint = .center) -> some View {
         _effect(.rotation(angle, anchor: anchor))
     }
+    public func rotation3DEffect(
+        _ angle: Angle,
+        axis: (x: CGFloat, y: CGFloat, z: CGFloat),
+        anchor: UnitPoint = .center,
+        anchorZ: CGFloat = 0,
+        perspective: CGFloat = 1
+    ) -> some View {
+        _modified {
+            ["rotation3d": [
+                "angle": angle.radians,
+                "axis": [Double(axis.x), Double(axis.y), Double(axis.z)],
+                "anchor": anchor.paintPoint,
+                "anchorZ": Double(anchorZ),
+                "perspective": Double(perspective),
+            ] as Node]
+        }
+    }
     public func scaleEffect(_ scale: CGSize, anchor: UnitPoint = .center) -> some View {
         scaleEffect(x: scale.width, y: scale.height, anchor: anchor)
     }

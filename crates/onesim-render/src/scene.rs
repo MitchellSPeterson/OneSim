@@ -188,7 +188,15 @@ pub struct SheetPos {
     pub top: Option<f64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SnapAlignment {
+    #[default]
+    Start,
+    Center,
+    End,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct ScrollInfo {
     pub vertical: bool,
     pub offset: (f64, f64),
@@ -202,6 +210,46 @@ pub struct ScrollInfo {
     pub page: Option<f64>,
     /// `.scrollTargetBehavior(.viewAligned)`.
     pub aligned: bool,
+    /// Whether overscroll rubber-banding is enabled (`UIScrollView.bounces` / SwiftUI `.scrollBounceBehavior`).
+    pub bounces: bool,
+    pub bounce_horizontal: bool,
+    pub bounce_vertical: bool,
+    pub always_bounce_horizontal: bool,
+    pub always_bounce_vertical: bool,
+    /// Deceleration rate per ms (`0.998` normal, `0.99` fast).
+    pub deceleration_rate: f64,
+    /// RN `snapToInterval` along main axis.
+    pub snap_interval: Option<f64>,
+    /// RN `snapToOffsets` explicit stops along main axis.
+    pub snap_offsets: Vec<f64>,
+    pub snap_alignment: SnapAlignment,
+    pub shows_indicators: bool,
+    pub clip_disabled: bool,
+}
+
+impl Default for ScrollInfo {
+    fn default() -> Self {
+        Self {
+            vertical: true,
+            offset: (0.0, 0.0),
+            max: (0.0, 0.0),
+            snap: None,
+            content: None,
+            page: None,
+            aligned: false,
+            bounces: true,
+            bounce_horizontal: true,
+            bounce_vertical: true,
+            always_bounce_horizontal: false,
+            always_bounce_vertical: false,
+            deceleration_rate: 0.998,
+            snap_interval: None,
+            snap_offsets: Vec::new(),
+            snap_alignment: SnapAlignment::Start,
+            shows_indicators: true,
+            clip_disabled: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -506,6 +554,10 @@ pub struct Node {
     pub space: Option<String>,
     /// A react-native-svg element (protocol section H): hit where its Svg's hit test answers with it, not by bounds.
     pub svg_hit: Option<std::sync::Arc<crate::rn_svg::SvgHit>>,
+    /// SwiftUI interactive left-edge navigation pop action id (`NavigationStack`).
+    pub nav_back: Option<u64>,
+    /// Active stack depth for `nav_screen` push/pop transition direction and parallax.
+    pub nav_depth: Option<usize>,
 }
 
 impl Node {
@@ -577,6 +629,8 @@ impl Node {
             hit_shape: None,
             space: None,
             svg_hit: None,
+            nav_back: None,
+            nav_depth: None,
         }
     }
 
@@ -594,6 +648,7 @@ impl Node {
         self.hit_block = false;
         self.hit_shape = None;
         self.svg_hit = None;
+        self.nav_back = None;
     }
 
     /// Whether (x, y) lies inside this node's drawn geometry: its rounded rect, ellipse or path (section AA).
@@ -831,11 +886,17 @@ impl Scene {
             }
             let own = accepts(n) && !n.hit_content;
             let block = self.blocks(n);
-            let inside = match &n.svg_hit {
-                Some(svg) => svg.contains(x, y),
-                None => n.bounds.contains(x, y),
+            if !(own || block) || n.hit_off {
+                return false;
+            }
+            let Some((lx, ly)) = self.local_point_clipped(i, x, y) else {
+                return false;
             };
-            (own || block) && !n.hit_off && inside && (!block || own || n.shape_contains(x, y)) && self.clipped_in(i, x, y)
+            let inside = match &n.svg_hit {
+                Some(svg) => svg.contains(lx, ly),
+                None => n.bounds.contains(lx, ly),
+            };
+            inside && (!block || own || n.shape_contains(lx, ly))
         })?;
         let mut at = Some(leaf);
         while let Some(i) = at {
@@ -852,28 +913,58 @@ impl Scene {
         (n.hit_block && n.opacity > 0.0) || n.hit_shape.is_some()
     }
 
-    fn clipped_in(&self, mut i: usize, x: f64, y: f64) -> bool {
-        while let Some(p) = self.nodes[i].parent {
-            let n = &self.nodes[p];
-            // A `.contentShape` limits its whole subtree to the shape (section AA).
-            if n.hit_shape.is_some() && !n.shape_contains(x, y) {
-                return false;
+    /// Map screen coordinates `(x, y)` through ancestor `VisualOp::Affine` transforms down into node `i`'s
+    /// local layout coordinate space while checking every ancestor `hit_shape` and `clip_radius`.
+    fn local_point_clipped(&self, i: usize, x: f64, y: f64) -> Option<(f64, f64)> {
+        let mut chain = Vec::with_capacity(8);
+        let mut cur = Some(i);
+        while let Some(k) = cur {
+            chain.push(k);
+            if chain.len() >= self.nodes.len() {
+                break;
             }
-            if let Some(r) = n.clip_radius {
-                let b = n.bounds;
-                if !b.contains(x, y) {
-                    return false;
-                }
-                let r = r.min(b.w / 2.0).min(b.h / 2.0);
-                let cx = x.clamp(b.x + r, b.x + b.w - r);
-                let cy = y.clamp(b.y + r, b.y + b.h - r);
-                if (x - cx).powi(2) + (y - cy).powi(2) > r * r {
-                    return false;
-                }
-            }
-            i = p;
+            cur = self.nodes[k].parent;
         }
-        true
+        let (mut lx, mut ly) = (x, y);
+        for &idx in chain.iter().rev() {
+            let n = &self.nodes[idx];
+            if let Some(crate::effects::Composite::Effect(
+                onesim_protocol::VisualOp::Affine { matrix: [a, b, c, d, e, f], anchor: [u, v] },
+                _,
+            )) = n.composite.as_deref()
+            {
+                let det = a * d - b * c;
+                if det.abs() < 1e-9 || !det.is_finite() {
+                    return None;
+                }
+                let ox = n.bounds.x + u * n.bounds.w;
+                let oy = n.bounds.y + v * n.bounds.h;
+                let tx = e + ox - a * ox - c * oy;
+                let ty = f + oy - b * ox - d * oy;
+                let ux = lx - tx;
+                let uy = ly - ty;
+                lx = (d * ux - c * uy) / det;
+                ly = (-b * ux + a * uy) / det;
+            }
+            if idx != i {
+                if n.hit_shape.is_some() && !n.shape_contains(lx, ly) {
+                    return None;
+                }
+                if let Some(r) = n.clip_radius {
+                    let b = n.bounds;
+                    if !b.contains(lx, ly) {
+                        return None;
+                    }
+                    let r = r.min(b.w / 2.0).min(b.h / 2.0);
+                    let cx = lx.clamp(b.x + r, b.x + b.w - r);
+                    let cy = ly.clamp(b.y + r, b.y + b.h - r);
+                    if (lx - cx).powi(2) + (ly - cy).powi(2) > r * r {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some((lx, ly))
     }
 
     /// Innermost scroll container under the point.
@@ -889,7 +980,12 @@ impl Scene {
         let modal = self.nodes.iter().rposition(|n| n.kind == "scrim");
         (0..self.nodes.len()).rev().find(|&i| {
             let n = &self.nodes[i];
-            modal.is_none_or(|m| i > m) && n.scroll.is_some() && !n.scroll_disabled && !n.hit_off && n.bounds.contains(x, y) && self.clipped_in(i, x, y) && matches(n)
+            modal.is_none_or(|m| i > m)
+                && n.scroll.is_some()
+                && !n.scroll_disabled
+                && !n.hit_off
+                && matches(n)
+                && self.local_point_clipped(i, x, y).is_some_and(|(lx, ly)| n.bounds.contains(lx, ly))
         })
     }
 
@@ -904,8 +1000,11 @@ impl Scene {
             let n = &self.nodes[i];
             let own = n.gesture.is_some() && !n.hit_content;
             let block = self.blocks(n) || n.action.is_some() || n.field.is_some();
-            modal.is_none_or(|m| i > m) && (own || block) && !n.hit_off && n.bounds.contains(x, y)
-                && (!self.blocks(n) || own || n.shape_contains(x, y)) && self.clipped_in(i, x, y)
+            if !(modal.is_none_or(|m| i > m) && (own || block) && !n.hit_off) {
+                return false;
+            }
+            self.local_point_clipped(i, x, y)
+                .is_some_and(|(lx, ly)| n.bounds.contains(lx, ly) && (!self.blocks(n) || own || n.shape_contains(lx, ly)))
         }) else {
             return vec![];
         };
@@ -987,5 +1086,70 @@ impl Scene {
             accessibility: n.a11y.as_ref().and_then(|a| a.ui()),
             children: order.iter().map(|&k| self.ui_node(k, kids)).collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod hit_tests {
+    use super::*;
+    use crate::effects::Composite;
+    use onesim_protocol::{Appearance, GestureMod, IosVersion, VisualOp};
+
+    fn make_scene(nodes: Vec<Node>) -> Scene {
+        let mut all = vec![Node::new("root", "screen")];
+        all[0].bounds = Rect { x: 0.0, y: 0.0, w: 400.0, h: 800.0 };
+        all.extend(nodes);
+        Scene { size: (400.0, 800.0), appearance: Appearance::Light, ios: IosVersion::default(), nodes: all, unsupported_symbols: vec![], notes: vec![] }
+    }
+
+    #[test]
+    fn affine_hit_testing_scales_rotates_translates_and_handles_singular() {
+        // Scaled 2x around center (150, 150) + translated +40, -10 on a (100,100,100,100) container:
+        // original corners (100..200) expand to (50..250) shifted by (40, -10) -> (90..290, 40..240).
+        let mut parent = Node::new("p", "box");
+        parent.parent = Some(0);
+        parent.bounds = Rect { x: 100.0, y: 100.0, w: 100.0, h: 100.0 };
+        parent.clip_radius = Some(0.0);
+        parent.composite = Some(Box::new(Composite::Effect(
+            VisualOp::Affine { matrix: [2.0, 0.0, 0.0, 2.0, 40.0, -10.0], anchor: [0.5, 0.5] },
+            None,
+        )));
+
+        let mut btn = Node::new("b", "button");
+        btn.parent = Some(1);
+        btn.bounds = Rect { x: 100.0, y: 100.0, w: 100.0, h: 100.0 };
+        btn.action = Some(42);
+        btn.gesture = Some(Box::new(GestureMod { key: "g".into(), pans: false, axis: None }));
+
+        let sc = make_scene(vec![parent, btn]);
+        assert_eq!(sc.hit_where(270.0, 220.0, |n| n.action.is_some()), Some(2));
+        assert_eq!(sc.gesture_targets(270.0, 220.0), vec![2]);
+        assert_eq!(sc.hit_where(295.0, 220.0, |n| n.action.is_some()), None);
+
+        // 45-degree rotation about center (150, 150) on a 100x20 bar: (150+40, 150) rotates to ~(178, 178).
+        let mut rot = Node::new("r", "button");
+        rot.parent = Some(0);
+        rot.bounds = Rect { x: 100.0, y: 140.0, w: 100.0, h: 20.0 };
+        rot.action = Some(7);
+        let c = std::f64::consts::FRAC_1_SQRT_2;
+        rot.composite = Some(Box::new(Composite::Effect(
+            VisualOp::Affine { matrix: [c, c, -c, c, 0.0, 0.0], anchor: [0.5, 0.5] },
+            None,
+        )));
+        let sc_rot = make_scene(vec![rot]);
+        assert_eq!(sc_rot.hit_where(178.0, 178.0, |n| n.action.is_some()), Some(1));
+        assert_eq!(sc_rot.hit_where(195.0, 150.0, |n| n.action.is_some()), None);
+
+        // Singular matrix (scale = 0) never matches and never panics.
+        let mut zero = Node::new("z", "button");
+        zero.parent = Some(0);
+        zero.bounds = Rect { x: 100.0, y: 100.0, w: 100.0, h: 100.0 };
+        zero.action = Some(9);
+        zero.composite = Some(Box::new(Composite::Effect(
+            VisualOp::Affine { matrix: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], anchor: [0.5, 0.5] },
+            None,
+        )));
+        let sc_zero = make_scene(vec![zero]);
+        assert_eq!(sc_zero.hit_where(150.0, 150.0, |n| n.action.is_some()), None);
     }
 }
