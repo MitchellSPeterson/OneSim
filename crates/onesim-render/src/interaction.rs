@@ -3,8 +3,9 @@
 //! Owns scroll offsets, text focus, software-keyboard shift and the press target. Feed it pointer
 //! and keyboard events together with the scene they hit; it returns what the transport must do:
 //! the native host sends the effect over the guest wire, the browser calls the Swift callbacks.
+use crate::scene::{Color, Rect, ScrollInfo, Scene};
 use crate::text_links::{Link, TextLinks};
-use crate::{autocap, chrome::Keypad, ChromeParams, Role, Scene, SheetPos};
+use crate::{autocap, chrome::Keypad, ChromeParams, Role, SheetPos};
 use onesim_protocol::{
     Axis, BackEvent, BackPhase, GestureTarget, GestureTouch, KeyboardEvent, PointerEvent, PointerKind, SwipeEdge, TouchPhase,
 };
@@ -54,9 +55,19 @@ pub struct Interaction {
     /// Finger down inside a sheet, before it is clear whether it drags the sheet or scrolls its content.
     pending: Option<SheetDrag>,
     sheet_drag: Option<SheetDrag>,
-    /// Scrollers in flight: node id -> (velocity along the axis in pt/s, spring target). Without a
-    /// target it is momentum (and a bounce past an edge); with one, a spring to that offset.
-    motion: HashMap<String, (f64, Option<f64>)>,
+    /// Scrollers in flight: node id -> (velocity along the axis in pt/s, optional spring target, spring omega).
+    motion: HashMap<String, ScrollMotion>,
+    /// Remaining scrollbar visibility time (s) per scroller id.
+    indicator: HashMap<String, f64>,
+    /// Sheet bounce / detent settle spring: layer id -> (velocity, target top, target detent).
+    sheet_motion: HashMap<String, (f64, f64, usize)>,
+    /// Active or pending interactive left-edge NavigationStack swipe-back.
+    pending_nav_back: Option<NavBackDrag>,
+    nav_back: Option<NavBackDrag>,
+    nav_back_x: Option<(u64, f64)>,
+    nav_back_motion: Option<(u64, f64, f64, f64)>,
+    /// Horizontal drag gesture on a toggle switch.
+    switch_drag: Option<SwitchDrag>,
     /// Fingers on SwiftUI gesture views (section L).
     touch: Option<Touch>,
     /// A finger down on a control inside an axis-locked pan (a list row's swipe): the control keeps a tap, the pan
@@ -187,6 +198,30 @@ struct Drag {
     samples: Vec<(f64, f64)>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ScrollMotion {
+    v: f64,
+    to: Option<f64>,
+    omega: f64,
+}
+
+#[derive(Debug, Clone)]
+struct NavBackDrag {
+    action: u64,
+    start: (f64, f64),
+    last_x: f64,
+    width: f64,
+    samples: Vec<(f64, f64)>,
+}
+
+#[derive(Debug, Clone)]
+struct SwitchDrag {
+    id: String,
+    action: u64,
+    on: bool,
+    start_x: f64,
+}
+
 /// A finger gesture on a sheet card.
 #[derive(Debug, Clone)]
 struct SheetDrag {
@@ -217,10 +252,16 @@ pub enum DragPhase {
 // UIScrollView feel. ponytail: constants fitted by eye to iOS, the knobs to retune against recordings.
 /// Edge resistance coefficient (UIScrollView's rubber band).
 const RUBBER: f64 = 0.55;
-/// Momentum decay rate, 1/s: `UIScrollView.DecelerationRate.normal` is 0.998 per ms.
-const DECEL: f64 = 2.002;
-/// Bounce spring angular frequency, rad/s (critically damped: stiffness 100, damping 20).
-const SPRING: f64 = 10.0;
+/// Bounce spring angular frequency, rad/s (fitted to iOS 27.2 UIScrollView bounce captures).
+const SPRING: f64 = 10.8;
+/// Brisk spring angular frequency, rad/s, for sheet snap, nav back, and animated scrollTo.
+const SNAP_OMEGA: f64 = 18.0;
+/// Duration (s) scroll indicators linger after scroll ends before fading out.
+const INDICATOR_LINGER: f64 = 0.6;
+/// Sheet / switch / lock rubber-band characteristic dimension.
+const SHEET_RUBBER_DIM: f64 = 200.0;
+/// Tight upward sheet rubber-band dimension above `.large` so dragging up keeps the card below the status bar / Dynamic Island.
+const SHEET_UP_RUBBER_DIM: f64 = 14.0;
 /// Below this speed (pt/s) motion stops.
 const MIN_V: f64 = 10.0;
 /// Release velocity uses the finger samples of this window (ms); an older last sample means the
@@ -229,6 +270,9 @@ const VELOCITY_WINDOW: f64 = 100.0;
 
 /// Displayed overshoot for `x` points dragged past an edge of a `d`-point viewport.
 pub fn rubber(x: f64, d: f64) -> f64 {
+    if !x.is_finite() || !d.is_finite() || x <= 0.0 || d <= 0.0 {
+        return 0.0;
+    }
     (1.0 - 1.0 / (x * RUBBER / d + 1.0)) * d
 }
 
@@ -258,13 +302,46 @@ fn unshown(o: f64, max: f64, d: f64) -> f64 {
 /// Advance one scroller by `dt` seconds: exponential momentum inside `[0, max]`, a critically
 /// damped spring back to the edge outside it, or a spring to `to` when given. Returns the new
 /// (offset, velocity); velocity 0 = at rest.
-pub fn step(mut o: f64, mut v: f64, max: f64, dt: f64, to: Option<f64>) -> (f64, f64) {
-    // 1 ms sub-steps: exact enough, and momentum hands over to the spring the moment it crosses an edge.
+#[allow(dead_code)]
+pub fn step(o: f64, v: f64, max: f64, dt: f64, to: Option<f64>) -> (f64, f64) {
+    step_with(o, v, max, dt, to, 0.998, true, SPRING)
+}
+
+/// Configurable scroller physics step supporting `UIScrollView.DecelerationRate` (`0.998` normal,
+/// `0.99` fast), `bounces`, and custom spring angular frequency `omega`.
+#[allow(clippy::too_many_arguments)]
+pub fn step_with(
+    mut o: f64,
+    mut v: f64,
+    max: f64,
+    dt: f64,
+    to: Option<f64>,
+    decel_rate: f64,
+    bounce: bool,
+    omega: f64,
+) -> (f64, f64) {
+    if !o.is_finite() {
+        o = 0.0;
+    }
+    if !v.is_finite() {
+        v = 0.0;
+    }
+    let max = if max.is_finite() { max.max(0.0) } else { 0.0 };
+    let dt = if dt.is_finite() { dt.clamp(0.0, 60.0) } else { 0.0 };
+    let decel_rate = if decel_rate.is_finite() { decel_rate } else { 0.998 };
+    let decel = -(decel_rate.clamp(0.9, 0.9999).ln()) * 1000.0;
     let h = 0.001;
-    let decay = (-DECEL * h).exp();
+    let decay = (-decel * h).exp();
+    let omega = if omega.is_finite() { omega.max(1.0) } else { SPRING };
     for _ in 0..(dt / h).round().max(1.0) as usize {
+        if !bounce && to.is_none() {
+            o = o.clamp(0.0, max);
+            if (o <= 0.0 && v <= 0.0) || (o >= max && v >= 0.0) {
+                return (o, 0.0);
+            }
+        }
         let edge = to.unwrap_or(o.clamp(0.0, max));
-        if to.is_none() && o == edge {
+        if to.is_none() && (o - edge).abs() < 1e-9 {
             v *= decay;
             if v.abs() < MIN_V {
                 return (o, 0.0);
@@ -274,11 +351,83 @@ pub fn step(mut o: f64, mut v: f64, max: f64, dt: f64, to: Option<f64>) -> (f64,
             if x.abs() < 0.1 && v.abs() < MIN_V {
                 return (edge, 0.0);
             }
-            v += (-SPRING * SPRING * x - 2.0 * SPRING * v) * h;
+            v += (-omega * omega * x - 2.0 * omega * v) * h;
         }
         o += v * h;
+        if !bounce && to.is_none() {
+            let clamped = o.clamp(0.0, max);
+            if clamped != o {
+                return (clamped, 0.0);
+            }
+        }
     }
     (o, v)
+}
+
+fn spring_step(mut x: f64, mut v: f64, target: f64, omega: f64, dt: f64) -> (f64, f64) {
+    let h = 0.001;
+    let omega = omega.max(1.0);
+    for _ in 0..(dt / h).round().max(1.0) as usize {
+        let d = x - target;
+        if d.abs() < 0.15 && v.abs() < 8.0 {
+            return (target, 0.0);
+        }
+        v += (-omega * omega * d - 2.0 * omega * v) * h;
+        x += v * h;
+    }
+    (x, v)
+}
+
+fn can_bounce(info: &ScrollInfo) -> bool {
+    if !info.bounces {
+        return false;
+    }
+    if info.vertical {
+        info.bounce_vertical && (info.max.1 > 0.0 || info.always_bounce_vertical)
+    } else {
+        info.bounce_horizontal && (info.max.0 > 0.0 || info.always_bounce_horizontal)
+    }
+}
+
+fn release_velocity(samples: &[(f64, f64)], t: f64, last: f64, invert: bool) -> f64 {
+    let fresh = samples.last().is_some_and(|s| t - s.0 <= VELOCITY_WINDOW);
+    if !fresh {
+        return 0.0;
+    }
+    let sign = if invert { -1.0 } else { 1.0 };
+    let recent: Vec<(f64, f64)> = samples
+        .iter()
+        .copied()
+        .filter(|s| t - s.0 <= VELOCITY_WINDOW)
+        .collect();
+    if recent.len() >= 2 {
+        let mut num = 0.0;
+        let mut den = 0.0;
+        for (idx, w) in recent.windows(2).enumerate() {
+            let dt = (w[1].0 - w[0].0) / 1000.0;
+            if dt > 0.0005 {
+                let weight = (idx + 1) as f64;
+                num += weight * ((w[1].1 - w[0].1) / dt);
+                den += weight;
+            }
+        }
+        if den > 0.0 {
+            return sign * (num / den);
+        }
+    }
+    match samples.first() {
+        Some(a) if t > a.0 => sign * (last - a.1) / ((t - a.0) / 1000.0),
+        _ => 0.0,
+    }
+}
+
+fn rubber_deriv(overshoot: f64, dim: f64) -> f64 {
+    if !overshoot.is_finite() || overshoot <= 0.0 {
+        return 1.0;
+    }
+    let d = if dim.is_finite() { dim.max(1.0) } else { 1.0 };
+    let k = 1.0 + RUBBER * overshoot / d;
+    RUBBER / (k * k)
 }
 
 /// Paging rest offsets: `0, page, 2*page, ...` up to `max`, plus `max` when it is not already a stop.
@@ -320,13 +469,27 @@ pub fn scroll_anchor_offset(content: f64, viewport: f64, target: f64, anchor: f6
     (content - (viewport - target) * anchor).clamp(0.0, max)
 }
 
-/// Rest stops for a paging or view-aligned scroller. Empty when it has neither.
+/// Rest stops for a paging, snap-to-offsets/interval, or view-aligned scroller. Empty when it has none.
 fn scroll_rest_stops(scene: &Scene, index: usize) -> Vec<f64> {
     let n = &scene.nodes[index];
-    let Some(info) = n.scroll else { return vec![] };
-    let (_, max, ..) = axis(n, info.offset, 0.0, 0.0);
+    let Some(info) = n.scroll.as_ref() else { return vec![] };
+    let (_, max, dim, ..) = axis(n, info.offset, 0.0, 0.0);
     if let Some(page) = info.page {
         return page_stops(page, max);
+    }
+    if !info.snap_offsets.is_empty() {
+        return info.snap_offsets.iter().map(|s| s.clamp(0.0, max)).collect();
+    }
+    if let Some(interval) = info.snap_interval.filter(|&x| x > 0.5) {
+        let align_shift = match info.snap_alignment {
+            crate::scene::SnapAlignment::Start => 0.0,
+            crate::scene::SnapAlignment::Center => -((dim - interval) * 0.5).max(0.0),
+            crate::scene::SnapAlignment::End => -(dim - interval).max(0.0),
+        };
+        return page_stops(interval, max)
+            .into_iter()
+            .map(|s| (s + align_shift).clamp(0.0, max))
+            .collect();
     }
     if !info.aligned {
         return vec![];
@@ -365,8 +528,125 @@ impl Interaction {
         !self.motion.is_empty()
     }
 
+    /// Whether any physics animation, detent snap, nav swipe settle, or indicator fade is still running.
+    pub fn has_active_motion(&self) -> bool {
+        !self.motion.is_empty()
+            || !self.sheet_motion.is_empty()
+            || self.nav_back_motion.is_some()
+            || !self.indicator.is_empty()
+    }
+
+    pub fn pressed_id(&self) -> Option<&str> {
+        self.pressed.as_deref()
+    }
+
+    /// Dim pressed buttons/toggles during live pointer hold (does not alter `Effect::None` on `Down`).
+    pub fn apply_pressed(&self, scene: &mut Scene) {
+        let Some(id) = self.pressed.as_deref() else { return };
+        let Some(root) = scene.nodes.iter().position(|n| n.id == id && matches!(n.role, Role::Button | Role::Key)) else {
+            return;
+        };
+        let mut sub = vec![false; scene.nodes.len()];
+        sub[root] = true;
+        scene.nodes[root].opacity *= 0.65;
+        for i in (root + 1)..scene.nodes.len() {
+            if scene.nodes[i].parent.is_some_and(|p| sub[p]) {
+                sub[i] = true;
+                scene.nodes[i].opacity *= 0.65;
+            }
+        }
+    }
+
+    /// Append transient auto-fading UIScrollView scrollbars for scrollers with recent activity.
+    pub fn apply_scroll_indicators(&self, scene: &mut Scene) {
+        if self.indicator.is_empty() {
+            return;
+        }
+        let dark = scene.appearance == onesim_protocol::Appearance::Dark;
+        let color = if dark {
+            Color::rgba(1.0, 1.0, 1.0, 0.38)
+        } else {
+            Color::rgba(0.0, 0.0, 0.0, 0.35)
+        };
+        let mut inserts: Vec<(usize, usize, crate::Node)> = Vec::new();
+        for (idx, n) in scene.nodes.iter().enumerate() {
+            let Some(info) = n.scroll.as_ref() else { continue };
+            if !info.shows_indicators {
+                continue;
+            }
+            let Some(&rem) = self.indicator.get(&n.id) else { continue };
+            let active = self.drag.as_ref().is_some_and(|d| d.id == n.id) || self.motion.contains_key(&n.id);
+            let fade = if active { 1.0 } else { (rem / 0.35).clamp(0.0, 1.0) };
+            if fade <= 0.01 {
+                continue;
+            }
+            let (max_axis, dim, offset) = if info.vertical {
+                (info.max.1, n.bounds.h, info.offset.1)
+            } else {
+                (info.max.0, n.bounds.w, info.offset.0)
+            };
+            if max_axis <= 0.5 || dim <= 12.0 {
+                continue;
+            }
+            let ratio = (dim / (dim + max_axis)).clamp(0.0, 1.0);
+            let min_thumb = 30.0_f64.min(dim * 0.4);
+            let base_thumb = (dim * ratio).max(min_thumb).min(dim - 6.0);
+            let over = if offset < 0.0 { -offset } else if offset > max_axis { offset - max_axis } else { 0.0 };
+            let thumb_len = (base_thumb - over).max(16.0).min(dim - 6.0);
+            let travel = (dim - 6.0 - thumb_len).max(0.0);
+            let frac = (offset / max_axis).clamp(0.0, 1.0);
+            let pos = 3.0 + frac * travel;
+            let bounds = if info.vertical {
+                Rect { x: n.bounds.x + n.bounds.w - 6.0, y: n.bounds.y + pos, w: 3.0, h: thumb_len }
+            } else {
+                Rect { x: n.bounds.x + pos, y: n.bounds.y + n.bounds.h - 6.0, w: thumb_len, h: 3.0 }
+            };
+            let mut bar = crate::Node::new(format!("{}#scrollbar", n.id), "scrollbar");
+            bar.bounds = bounds;
+            bar.radius = 1.5;
+            bar.fill = Some(Color { a: color.a * fade as f32, ..color });
+            bar.inspect = false;
+            let mut set = vec![false; scene.nodes.len()];
+            set[idx] = true;
+            let mut end = idx + 1;
+            for j in (idx + 1)..scene.nodes.len() {
+                if scene.nodes[j].parent.is_some_and(|p| set[p]) {
+                    set[j] = true;
+                    end = j + 1;
+                }
+            }
+            inserts.push((end, idx, bar));
+        }
+        if inserts.is_empty() {
+            return;
+        }
+        inserts.sort_by_key(|x| x.0);
+        let orig = std::mem::take(&mut scene.nodes);
+        let mut remap = Vec::with_capacity(orig.len());
+        let mut ins_it = inserts.into_iter().peekable();
+        for (i, node) in orig.into_iter().map(Some).chain(std::iter::once(None)).enumerate() {
+            while let Some((_, parent, mut bar)) = ins_it.next_if(|&(at, _, _)| at == i) {
+                bar.parent = remap.get(parent).copied();
+                scene.nodes.push(bar);
+            }
+            let Some(mut node) = node else { break };
+            node.parent = node.parent.map(|p| remap[p]);
+            remap.push(scene.nodes.len());
+            scene.nodes.push(node);
+        }
+    }
+
+    /// Animate a programmatic `scrollTo` smoothly toward `target` using iOS spring dynamics.
+    pub fn scroll_to_animated(&mut self, id: String, cur: (f64, f64), target: (f64, f64), vertical: bool) {
+        self.drag = None;
+        self.scroll.insert(id.clone(), cur);
+        let to = if vertical { target.1 } else { target.0 };
+        self.motion.insert(id.clone(), ScrollMotion { v: 0.0, to: Some(to), omega: SNAP_OMEGA });
+        self.indicator.insert(id, INDICATOR_LINGER);
+    }
+
     pub fn has_drag_target(&self) -> bool {
-        self.slider_drag.is_some() || self.drag.is_some()
+        self.slider_drag.is_some() || self.drag.is_some() || self.nav_back.is_some() || self.switch_drag.is_some()
     }
     /// A finger is on a scroller or one is still moving: layout should show overscroll
     /// (`SceneParams::overscroll`).
@@ -376,7 +656,13 @@ impl Interaction {
 
     /// Chrome parameters for the next layout (pair with `focus.as_deref()`).
     pub fn chrome(&self) -> ChromeParams {
-        ChromeParams { keyboard: self.focus.is_some(), shift: self.shift, keypad: self.keypad.is_some(), phone_symbols: self.phone_symbols }
+        ChromeParams {
+            keyboard: self.focus.is_some(),
+            shift: self.shift,
+            keypad: self.keypad.is_some(),
+            phone_symbols: self.phone_symbols,
+            nav_back_x: self.nav_back_x.map(|(_, x)| x),
+        }
     }
 
     /// Apply guest focus requests once per tree. Unbound inputs keep host-owned focus.
@@ -496,13 +782,19 @@ impl Interaction {
         if ev.kind == PointerKind::Scroll {
             let Some(i) = scene.scroll_target_where(ev.x, ev.y, |n| n.pager.is_none()) else { return Effect::None };
             let n = &scene.nodes[i];
-            let info = n.scroll.expect("scroll_target has scroll");
+            let info = n.scroll.as_ref().expect("scroll_target has scroll");
+            if n.scroll_disabled {
+                return Effect::None;
+            }
             let (ox, oy) = info.offset;
-            let new = ((ox + ev.dx).clamp(0.0, info.max.0), (oy + ev.dy).clamp(0.0, info.max.1));
-            self.hit = Some(n.id.clone());
+            let raw = ((ox + ev.dx).clamp(0.0, info.max.0), (oy + ev.dy).clamp(0.0, info.max.1));
             self.motion.remove(&n.id);
-            self.scroll.insert(n.id.clone(), new);
-            return if new == info.offset { Effect::None } else { Effect::Redraw };
+            self.hit = Some(n.id.clone());
+            self.scroll.insert(n.id.clone(), raw);
+            if raw != info.offset && info.shows_indicators {
+                self.indicator.insert(n.id.clone(), INDICATOR_LINGER);
+            }
+            return if raw == info.offset { Effect::None } else { Effect::Redraw };
         }
         // A touch on moving content stops it (and is not a tap); lifting releases it.
         if ev.kind == PointerKind::Down {
@@ -617,15 +909,17 @@ impl Interaction {
     /// screen pushed at the same depth reuses them; like the guest's `@State`, a popped screen's
     /// offsets must not carry over (iOS starts every pushed view at the top).
     fn forget_gone(&mut self, scene: &Scene) {
-        let has_scroll = !self.scroll.is_empty() || !self.motion.is_empty() || self.drag.is_some();
-        let has_sheet = !self.sheets.is_empty() || self.pending.is_some() || self.sheet_drag.is_some();
-        if !has_scroll && !has_sheet {
+        let has_scroll = !self.scroll.is_empty() || !self.motion.is_empty() || self.drag.is_some() || !self.indicator.is_empty();
+        let has_sheet = !self.sheets.is_empty() || self.pending.is_some() || self.sheet_drag.is_some() || !self.sheet_motion.is_empty();
+        let has_nav = self.pending_nav_back.is_some() || self.nav_back.is_some() || self.nav_back_x.is_some() || self.nav_back_motion.is_some();
+        if !has_scroll && !has_sheet && !has_nav && self.switch_drag.is_none() {
             return;
         }
         if has_scroll {
             let live: std::collections::HashSet<&str> = scene.nodes.iter().filter(|n| n.scroll.is_some()).map(|n| n.id.as_str()).collect();
             self.scroll.retain(|id, _| live.contains(id.as_str()));
             self.motion.retain(|id, _| live.contains(id.as_str()));
+            self.indicator.retain(|id, _| live.contains(id.as_str()));
             if self.drag.as_ref().is_some_and(|d| !live.contains(d.id.as_str())) {
                 self.drag = None;
             }
@@ -633,15 +927,36 @@ impl Interaction {
         if has_sheet {
             let sheets: std::collections::HashSet<&str> = scene.nodes.iter().filter(|n| n.sheet.is_some()).map(|n| n.id.as_str()).collect();
             self.sheets.retain(|id, _| sheets.contains(id.as_str()));
+            self.sheet_motion.retain(|id, _| sheets.contains(id.as_str()));
             if self.pending.as_ref().or(self.sheet_drag.as_ref()).is_some_and(|d| !sheets.contains(d.id.as_str())) {
                 self.pending = None;
                 self.sheet_drag = None;
             }
         }
+        if has_nav {
+            let act_exists = |a: u64| scene.nodes.iter().any(|n| n.nav_back == Some(a));
+            if self.pending_nav_back.as_ref().is_some_and(|b| !act_exists(b.action)) {
+                self.pending_nav_back = None;
+            }
+            if self.nav_back.as_ref().is_some_and(|b| !act_exists(b.action)) {
+                self.nav_back = None;
+            }
+            if self.nav_back_x.is_some_and(|(a, _)| !act_exists(a)) {
+                self.nav_back_x = None;
+            }
+            if self.nav_back_motion.is_some_and(|(a, ..)| !act_exists(a)) {
+                self.nav_back_motion = None;
+            }
+        }
+        if let Some(sd) = &self.switch_drag {
+            if !scene.nodes.iter().any(|n| n.id == sd.id && n.action.is_some()) {
+                self.switch_drag = None;
+            }
+        }
     }
 
     fn catch(&mut self, n: &crate::Node, x: f64, y: f64) {
-        let info = n.scroll.expect("scroller");
+        let info = n.scroll.as_ref().expect("scroller");
         let (o, max, d, f) = axis(n, info.offset, x, y);
         self.drag = Some(Drag { id: n.id.clone(), pager_start: None, raw: unshown(o, max, d), last: f, may_refresh: true, samples: vec![] });
     }
@@ -656,8 +971,148 @@ impl Interaction {
         if link_cancelled && effect == Effect::None { Effect::Redraw } else { effect }
     }
 
+    pub(crate) fn has_nav_back(scene: &Scene, x: f64, y: f64) -> bool {
+        Self::nav_back_at(scene, x, y).is_some()
+    }
+
+    fn nav_back_at(scene: &Scene, x: f64, y: f64) -> Option<NavBackDrag> {
+        if x > BACK_EDGE || scene.has_system_back() {
+            return None;
+        }
+        let modal = scene
+            .nodes
+            .iter()
+            .rposition(|n| matches!(n.kind, "scrim" | "sheet" | "cover" | "alert" | "popover" | "menu"));
+        let (idx, n) = scene
+            .nodes
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, n)| n.nav_back.is_some() && n.bounds.contains(x, y))?;
+        if modal.is_some_and(|m| m > idx) {
+            return None;
+        }
+        Some(NavBackDrag {
+            action: n.nav_back?,
+            start: (x, y),
+            last_x: x,
+            width: n.bounds.w.max(1.0),
+            samples: vec![],
+        })
+    }
+
+    fn nav_back_drag(&mut self, scene: &Scene, phase: DragPhase, x: f64, y: f64, t: f64) -> Option<Effect> {
+        match phase {
+            DragPhase::Begin => {
+                self.nav_back_motion = None;
+                self.pending_nav_back = Self::nav_back_at(scene, x, y);
+                if let Some(p) = &mut self.pending_nav_back {
+                    p.samples.push((t, x));
+                }
+                None
+            }
+            DragPhase::Move => {
+                if let Some(mut p) = self.pending_nav_back.take() {
+                    let dx = x - p.start.0;
+                    let dy = (y - p.start.1).abs();
+                    if dx > 4.0 && dx >= dy {
+                        if let Some(touch) = self.touch.take() {
+                            self.armed = None;
+                            p.samples.push((t, x));
+                            p.last_x = x;
+                            self.drag = None;
+                            self.nav_back_x = Some((p.action, dx.clamp(0.0, p.width)));
+                            self.nav_back = Some(p);
+                            return Some(Effect::Gesture(vec![Self::touch_event(&touch, TouchPhase::Cancel)]));
+                        }
+                        self.drag = None;
+                        self.pressed = None;
+                        self.switch_drag = None;
+                        p.last_x = x;
+                        p.samples.push((t, x));
+                        self.nav_back_x = Some((p.action, dx.clamp(0.0, p.width)));
+                        self.nav_back = Some(p);
+                        return Some(Effect::Redraw);
+                    } else if dy <= 4.0 && dx >= -4.0 {
+                        p.samples.push((t, x));
+                        self.pending_nav_back = Some(p);
+                    }
+                    return None;
+                }
+                let b = self.nav_back.as_mut()?;
+                b.last_x = x;
+                b.samples.push((t, x));
+                b.samples.retain(|s| t - s.0 <= VELOCITY_WINDOW);
+                let dx = (x - b.start.0).clamp(0.0, b.width);
+                self.nav_back_x = Some((b.action, dx));
+                Some(Effect::Redraw)
+            }
+            DragPhase::End => {
+                self.pending_nav_back = None;
+                let b = self.nav_back.take()?;
+                let v = release_velocity(&b.samples, t, b.last_x, false);
+                let dx = (x - b.start.0).clamp(0.0, b.width);
+                if dx + v * 0.25 > b.width * 0.5 {
+                    self.nav_back_x = None;
+                    self.nav_back_motion = None;
+                    self.acted = true;
+                    return Some(Effect::Action { id: b.action, version: self.version });
+                }
+                self.nav_back_x = Some((b.action, dx));
+                self.nav_back_motion = Some((b.action, dx, v, 0.0));
+                Some(Effect::Redraw)
+            }
+        }
+    }
+
+    fn switch_gesture(&mut self, scene: &Scene, phase: DragPhase, x: f64, y: f64) -> Option<Effect> {
+        match phase {
+            DragPhase::Begin => {
+                let n = scene.hit_test(x, y).map(|i| &scene.nodes[i]).filter(|n| {
+                    n.role == Role::Toggle && !n.disabled && n.action.is_some() && matches!(n.value.as_deref(), Some("on" | "off"))
+                })?;
+                self.switch_drag = Some(SwitchDrag {
+                    id: n.id.clone(),
+                    action: n.action?,
+                    on: n.value.as_deref() == Some("on"),
+                    start_x: x,
+                });
+                None
+            }
+            DragPhase::Move => {
+                let sd = self.switch_drag.as_ref()?;
+                let triggered = (sd.on && x - sd.start_x <= -12.0) || (!sd.on && x - sd.start_x >= 12.0);
+                if triggered {
+                    let sd = self.switch_drag.take()?;
+                    self.pressed = None;
+                    self.acted = true;
+                    Some(Effect::Action { id: sd.action, version: self.version })
+                } else {
+                    None
+                }
+            }
+            DragPhase::End => {
+                let sd = self.switch_drag.take()?;
+                let triggered = (sd.on && x - sd.start_x <= -12.0) || (!sd.on && x - sd.start_x >= 12.0);
+                if triggered {
+                    self.pressed = None;
+                    self.acted = true;
+                    Some(Effect::Action { id: sd.action, version: self.version })
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
     fn drag_inner(&mut self, scene: &Scene, phase: DragPhase, x: f64, y: f64, t: f64) -> Effect {
         if let Some(e) = self.back_drag(scene, phase, x, y, t) {
+            return e;
+        }
+        if let Some(e) = self.nav_back_drag(scene, phase, x, y, t) {
+            return e;
+        }
+        if let Some(e) = self.switch_gesture(scene, phase, x, y) {
             return e;
         }
         if let Some(e) = self.touch_drag(scene, phase, x, y, t) {
@@ -715,7 +1170,7 @@ impl Interaction {
                         return Effect::None;
                     }
                     let vertical = (y - sy).abs() > (x - sx).abs();
-                    let target = scene.scroll_target_where(sx, sy, |n| n.scroll.is_some_and(|s| s.vertical == vertical));
+                    let target = scene.scroll_target_where(sx, sy, |n| n.scroll.as_ref().is_some_and(|s| s.vertical == vertical));
                     let start = self.drag.take().and_then(|d| d.samples.first().copied()).map_or(t, |(time, _)| time);
                     if let Some(i) = target {
                         self.catch(&scene.nodes[i], sx, sy);
@@ -725,28 +1180,36 @@ impl Interaction {
                 }
                 let Some(d) = self.drag.as_mut() else { return Effect::None };
                 let Some(n) = scene.nodes.iter().find(|n| n.id == d.id) else { return Effect::None };
-                let info = n.scroll.expect("scroller");
+                let info = n.scroll.as_ref().expect("scroller");
                 let (_, max, dim, f) = axis(n, info.offset, x, y);
+                let bounce = can_bounce(info);
                 d.raw += d.last - f;
+                if !bounce {
+                    d.raw = d.raw.clamp(0.0, max);
+                }
                 d.last = f;
                 d.samples.push((t, f));
                 d.samples.retain(|s| t - s.0 <= VELOCITY_WINDOW);
-                let o = shown(d.raw, max, dim);
+                let o = if bounce { shown(d.raw, max, dim) } else { d.raw.clamp(0.0, max) };
                 let new = if info.vertical { (info.offset.0, o) } else { (o, info.offset.1) };
                 self.hit = Some(d.id.clone());
                 self.scroll.insert(d.id.clone(), new);
+                if info.shows_indicators {
+                    self.indicator.insert(d.id.clone(), INDICATOR_LINGER);
+                }
                 if new == info.offset { Effect::None } else { Effect::Redraw }
             }
             DragPhase::End => {
                 let Some(d) = self.drag.take() else { return Effect::None };
-                let fresh = d.samples.last().is_some_and(|s| t - s.0 <= VELOCITY_WINDOW);
-                let v = match (d.samples.first(), fresh) {
-                    (Some(a), true) if t > a.0 => -(d.last - a.1) / ((t - a.0) / 1000.0),
-                    _ => 0.0,
-                };
+                let mut v = release_velocity(&d.samples, t, d.last, true);
                 let id = d.id;
                 if let Some((idx, n)) = scene.nodes.iter().enumerate().find(|(_, n)| n.id == id) {
-                    let info = n.scroll.expect("scroller");
+                    let info = n.scroll.as_ref().expect("scroller");
+                    let bounce = can_bounce(info);
+                    let dim = if info.vertical { n.bounds.h } else { n.bounds.w };
+                    if info.shows_indicators {
+                        self.indicator.insert(id.clone(), INDICATOR_LINGER);
+                    }
                     if let Some(action) = n.scroll_refresh
                         .filter(|r| !r.refreshing && d.may_refresh && info.vertical && d.raw + d.last - y <= -REFRESH_PULL)
                         .and_then(|r| r.action)
@@ -757,30 +1220,45 @@ impl Interaction {
                         return Effect::Action { id: action, version: self.version };
                     }
                     if let Some(pager) = &n.pager {
-                        let moved = self.scroll.remove(&id).is_some();
                         let idle = pager.selected as f64 * n.bounds.w;
                         let projected = d.raw + d.last - x + v * 0.18 - idle;
-                        let next = if projected > n.bounds.w / 2.0 { pager.selected + 1 }
+                        let next = if projected > n.bounds.w / 2.0 { (pager.selected + 1).min(pager.actions.len().saturating_sub(1)) }
                             else if projected < -n.bounds.w / 2.0 { pager.selected.saturating_sub(1) } else { pager.selected };
+                        let cur_o = if bounce { shown(d.raw, info.max.0, n.bounds.w) } else { d.raw.clamp(0.0, info.max.0) };
+                        let target_o = next as f64 * n.bounds.w;
+                        if (cur_o - target_o).abs() > 0.5 || v.abs() >= MIN_V {
+                            self.scroll.insert(id.clone(), (cur_o, 0.0));
+                            self.motion.insert(id, ScrollMotion { v, to: Some(target_o), omega: SNAP_OMEGA });
+                        } else {
+                            self.scroll.remove(&id);
+                        }
                         if let Some(action) = pager.actions.get(next).copied().flatten().filter(|_| next != pager.selected) {
                             self.acted = true;
                             return Effect::Action { id: action, version: self.version };
                         }
-                        return if moved { Effect::Redraw } else { Effect::None };
+                        return if (cur_o - target_o).abs() > 0.5 || v.abs() >= MIN_V { Effect::Redraw } else { Effect::None };
                     }
                     let (o, max, ..) = axis(n, info.offset, x, y);
                     let in_title = info.snap.is_some_and(|s| info.vertical && o > 0.0 && o < s);
                     let outside = !(0.0..=max).contains(&o);
+                    if outside && bounce {
+                        let over = if d.raw < 0.0 { -d.raw } else { (d.raw - max).max(0.0) };
+                        v *= rubber_deriv(over, dim);
+                    }
                     let stops = scroll_rest_stops(scene, idx);
                     let off_stop = !stops.is_empty() && stops.iter().all(|s| (o - *s).abs() > 0.5);
-                    // A coast keeps today's velocity. At rest, page / view stops win unless a large
-                    // title is mid-collapse or the only thing to settle is an edge.
-                    if v.abs() >= MIN_V || in_title || (outside && !off_stop) {
-                        self.motion.insert(id, (v, None));
-                    } else if off_stop {
-                        self.motion.insert(id, (0.0, Some(nearest_stop(o, &stops))));
-                    } else if outside {
-                        self.motion.insert(id, (v, None));
+                    if outside && !bounce {
+                        self.scroll.insert(id, if info.vertical { (info.offset.0, o.clamp(0.0, max)) } else { (o.clamp(0.0, max), info.offset.1) });
+                        return Effect::Redraw;
+                    }
+                    if in_title || (outside && !off_stop) {
+                        self.motion.insert(id, ScrollMotion { v, to: None, omega: SPRING });
+                    } else if !stops.is_empty() && (v.abs() >= MIN_V || off_stop) {
+                        let decel = -(info.deceleration_rate.clamp(0.9, 0.9999).ln()) * 1000.0;
+                        let target = nearest_stop(o + v / decel, &stops);
+                        self.motion.insert(id, ScrollMotion { v: v * 0.5, to: Some(target), omega: SNAP_OMEGA });
+                    } else if v.abs() >= MIN_V || outside {
+                        self.motion.insert(id, ScrollMotion { v, to: None, omega: SPRING });
                     }
                 }
                 Effect::None
@@ -957,10 +1435,21 @@ impl Interaction {
     pub fn cancel_touches(&mut self, scene: &Scene) -> Effect {
         self.armed = None;
         self.pressed = None;
+        self.switch_drag = None;
+        self.pending_nav_back = None;
         let slider = self.slider_drag.take();
         self.pending = None;
         self.text_selection.cancel_press();
         let link_released = self.text_links.pressed.take().is_some();
+        if let Some(b) = self.nav_back.take() {
+            let dx = (b.last_x - b.start.0).clamp(0.0, b.width);
+            if dx > 0.0 {
+                self.nav_back_x = Some((b.action, dx));
+                self.nav_back_motion = Some((b.action, dx, 0.0, 0.0));
+                return Effect::Redraw;
+            }
+            self.nav_back_x = None;
+        }
         if self.back.is_some() {
             return self.cancel_back();
         }
@@ -1214,6 +1703,7 @@ impl Interaction {
                     last: y,
                     samples: vec![(t, y)],
                 });
+                self.sheet_motion.remove(&n.id);
                 Some(Effect::None)
             }
             DragPhase::Move => {
@@ -1231,7 +1721,7 @@ impl Interaction {
                     let at_largest = p.detent + 1 >= p.tops.len() || p.scrolls_first;
                     let content = scene.scroll_target(p.start.0, p.start.1).map(|i| &scene.nodes[i]);
                     let scrolls = at_largest && content.is_some_and(|n| {
-                        n.scroll.is_some_and(|s| dy < 0.0 || s.offset.1 > 0.0)
+                        n.scroll.as_ref().is_some_and(|s| dy < 0.0 || s.offset.1 > 0.0)
                             || n.scroll_refresh.is_some_and(|r| r.action.is_some())
                     });
                     if scrolls {
@@ -1246,8 +1736,16 @@ impl Interaction {
                 d.last = y;
                 d.samples.push((t, y));
                 d.samples.retain(|s| t - s.0 <= VELOCITY_WINDOW);
-                // Not above the largest detent, not below the screen's bottom edge.
-                let top = (d.top0 + (y - d.start.1)).clamp(*d.tops.last().unwrap_or(&0.0), scene.size.1);
+                let largest = *d.tops.last().unwrap_or(&0.0);
+                let low = d.tops.first().copied().unwrap_or(0.0);
+                let raw_top = d.top0 + (y - d.start.1);
+                let top = if raw_top < largest {
+                    largest - rubber(largest - raw_top, SHEET_UP_RUBBER_DIM)
+                } else if d.dismiss.is_none() && raw_top > low {
+                    low + rubber(raw_top - low, SHEET_RUBBER_DIM)
+                } else {
+                    raw_top.min(scene.size.1)
+                };
                 self.hit = Some(d.id.clone());
                 let pos = self.sheets.entry(d.id.clone()).or_default();
                 let changed = pos.top != Some(top);
@@ -1260,23 +1758,32 @@ impl Interaction {
                 }
                 let d = self.sheet_drag.take()?;
                 self.hit = Some(d.id.clone());
-                let fresh = d.samples.last().is_some_and(|s| t - s.0 <= VELOCITY_WINDOW);
-                let v = match (d.samples.first(), fresh) {
-                    (Some(a), true) if t > a.0 => (d.last - a.1) / ((t - a.0) / 1000.0),
-                    _ => 0.0,
-                };
-                let top = (d.top0 + (d.last - d.start.1)).clamp(*d.tops.last().unwrap_or(&0.0), scene.size.1) + v * SHEET_PROJECT;
-                // Past the dismiss line: gone. Otherwise the nearest detent.
+                let mut v = release_velocity(&d.samples, t, d.last, false);
+                let largest = *d.tops.last().unwrap_or(&0.0);
                 let low = d.tops.first().copied().unwrap_or(0.0);
+                let raw_top = d.top0 + (d.last - d.start.1);
+                let released_top = if raw_top < largest {
+                    v *= rubber_deriv(largest - raw_top, SHEET_UP_RUBBER_DIM);
+                    largest - rubber(largest - raw_top, SHEET_UP_RUBBER_DIM)
+                } else if d.dismiss.is_none() && raw_top > low {
+                    v *= rubber_deriv(raw_top - low, SHEET_RUBBER_DIM);
+                    low + rubber(raw_top - low, SHEET_RUBBER_DIM)
+                } else {
+                    raw_top.min(scene.size.1)
+                };
+                let top = (released_top + v * SHEET_PROJECT).clamp((largest - 16.0).max(0.0), scene.size.1);
                 let line = low + SHEET_DISMISS_FRAC * (scene.size.1 - low);
                 if top > line {
                     if let Some(id) = d.dismiss {
-                        self.sheets.insert(d.id, SheetPos { detent: d.detent, top: None });
+                        self.sheet_motion.remove(&d.id);
+                        self.sheets.insert(d.id, SheetPos { detent: d.detent, top: Some(released_top) });
                         return Some(Effect::Action { id, version: self.version });
                     }
                 }
                 let near = (0..d.tops.len()).min_by(|&a, &b| (d.tops[a] - top).abs().total_cmp(&(d.tops[b] - top).abs())).unwrap_or(0);
-                self.sheets.insert(d.id, SheetPos { detent: near, top: None });
+                let target_top = d.tops[near];
+                self.sheets.insert(d.id.clone(), SheetPos { detent: near, top: Some(released_top) });
+                self.sheet_motion.insert(d.id, (v, target_top, near));
                 Some(Effect::Redraw)
             }
         }
@@ -1286,36 +1793,55 @@ impl Interaction {
     /// Returns true when the scene needs to be laid out again.
     pub fn tick(&mut self, scene: &Scene, dt: f64) -> bool {
         let mut moving = self.text_selection.tick(scene, dt);
-        if self.motion.is_empty() && self.scroll.is_empty() {
+        if !self.has_active_motion() && self.scroll.is_empty() {
             return moving;
         }
         self.forget_gone(scene);
+        if let Some((action, cur_x, cur_v, target)) = self.nav_back_motion.take() {
+            let (nx, nv) = spring_step(cur_x, cur_v, target, SNAP_OMEGA, dt);
+            moving = true;
+            if nv == 0.0 {
+                self.nav_back_x = None;
+            } else {
+                self.nav_back_x = Some((action, nx));
+                self.nav_back_motion = Some((action, nx, nv, target));
+            }
+        }
+        for (id, (v, target_top, detent)) in std::mem::take(&mut self.sheet_motion) {
+            let cur = self.sheets.get(&id).and_then(|s| s.top).unwrap_or(target_top);
+            let (top, nv) = spring_step(cur, v, target_top, SNAP_OMEGA, dt);
+            moving = true;
+            if nv == 0.0 {
+                self.sheets.insert(id, SheetPos { detent, top: None });
+            } else {
+                self.sheets.insert(id.clone(), SheetPos { detent, top: Some(top) });
+                self.sheet_motion.insert(id, (nv, target_top, detent));
+            }
+        }
         let held = self.drag.as_ref().map(|d| d.id.clone());
         for (i, n) in scene.nodes.iter().enumerate() {
-            let Some(info) = n.scroll else { continue };
+            let Some(info) = n.scroll.as_ref() else { continue };
             if held.as_ref() == Some(&n.id) {
                 continue;
             }
+            let bounce = can_bounce(info);
             let (o, max, ..) = axis(n, info.offset, 0.0, 0.0);
-            let (o, v, to) = match self.motion.get(&n.id) {
-                Some(&(v, to)) => {
-                    let (o, v) = step(o, v, max, dt, to);
-                    (o, v, to)
+            let (o, v, to, omega) = match self.motion.get(&n.id).copied() {
+                Some(m) => {
+                    let (o, v) = step_with(o, m.v, max, dt, m.to, info.deceleration_rate, bounce, m.omega);
+                    (o, v, m.to, m.omega)
                 }
                 None if (0.0..=max).contains(&o) => continue,
-                // Stale overscroll (the content shrank under it): settle at once, like iOS.
-                None => (o.clamp(0.0, max), 0.0, None),
+                None => (o.clamp(0.0, max), 0.0, None, SPRING),
             };
-            // Never at rest mid-collapse of a large title: spring to expanded or collapsed, whichever is nearer.
-            // That wins over paging / viewAligned while the offset is inside the collapse band.
             let snap = info.snap.filter(|&s| info.vertical && to.is_none() && o > 0.0 && o < s);
             if let (0.0, Some(s)) = (v, snap) {
-                self.motion.insert(n.id.clone(), (0.0, Some(if o < s / 2.0 { 0.0 } else { s })));
+                self.motion.insert(n.id.clone(), ScrollMotion { v: 0.0, to: Some(if o < s / 2.0 { 0.0 } else { s }), omega: SPRING });
                 moving = true;
             } else if v == 0.0 && to.is_none() {
                 let stops = scroll_rest_stops(scene, i);
                 if !stops.is_empty() && stops.iter().all(|s| (o - *s).abs() > 0.5) {
-                    self.motion.insert(n.id.clone(), (0.0, Some(nearest_stop(o, &stops))));
+                    self.motion.insert(n.id.clone(), ScrollMotion { v: 0.0, to: Some(nearest_stop(o, &stops)), omega: SNAP_OMEGA });
                     moving = true;
                 } else {
                     self.motion.remove(&n.id);
@@ -1323,13 +1849,30 @@ impl Interaction {
             } else if v == 0.0 {
                 self.motion.remove(&n.id);
             } else {
-                self.motion.insert(n.id.clone(), (v, to));
+                self.motion.insert(n.id.clone(), ScrollMotion { v, to, omega });
                 moving = true;
             }
-            let new = if info.vertical { (info.offset.0, o) } else { (o, info.offset.1) };
-            self.scroll.insert(n.id.clone(), new);
-            moving |= new != info.offset;
+            if info.shows_indicators && v != 0.0 {
+                self.indicator.insert(n.id.clone(), INDICATOR_LINGER);
+            }
+            if let Some(pager) = n.pager.as_ref().filter(|_| v == 0.0) {
+                self.scroll.remove(&n.id);
+                moving |= !self.motion.contains_key(&n.id) && (info.offset.0 - pager.selected as f64 * n.bounds.w).abs() > 0.5;
+            } else {
+                let new = if info.vertical { (info.offset.0, o) } else { (o, info.offset.1) };
+                self.scroll.insert(n.id.clone(), new);
+                moving |= new != info.offset;
+            }
         }
+        self.indicator.retain(|id, rem| {
+            if held.as_deref() == Some(id.as_str()) || self.motion.contains_key(id) {
+                true
+            } else {
+                *rem -= dt;
+                moving = true;
+                *rem > 0.0
+            }
+        });
         moving
     }
 
@@ -1539,7 +2082,7 @@ pub fn resolve_label(tree: &onesim_protocol::UiNode, spec: &str) -> Result<(f64,
 
 /// A scroller along its axis: (offset, max offset, viewport length, finger coordinate).
 fn axis(n: &crate::Node, off: (f64, f64), x: f64, y: f64) -> (f64, f64, f64, f64) {
-    let info = n.scroll.expect("scroller");
+    let info = n.scroll.as_ref().expect("scroller");
     if info.vertical {
         (off.1, info.max.1, n.bounds.h, y)
     } else {
@@ -1816,7 +2359,7 @@ mod tests {
         use crate::scene::{Node, Rect, ScrollInfo};
         let mut list = Node::new("list", "list");
         list.bounds = Rect { x: 0.0, y: 0.0, w: 400.0, h: 800.0 };
-        list.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, 0.0), max: (0.0, 500.0), snap: None, content: None, page: None, aligned: false });
+        list.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, 0.0), max: (0.0, 500.0), ..ScrollInfo::default() });
         let mut held = Node::new("held", "held");
         held.parent = Some(0);
         held.bounds = Rect { x: 16.0, y: 100.0, w: 370.0, h: 52.0 };
@@ -1857,7 +2400,7 @@ mod tests {
         // A list (vertical scroller) holding a row whose swipe follows only horizontal movement.
         let mut list = Node::new("list", "list");
         list.bounds = Rect { x: 0.0, y: 0.0, w: 400.0, h: 800.0 };
-        list.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, 0.0), max: (0.0, 500.0), snap: None, content: None, page: None, aligned: false });
+        list.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, 0.0), max: (0.0, 500.0), ..ScrollInfo::default() });
         let mut row = Node::new("row", "row");
         row.parent = Some(0);
         row.bounds = Rect { x: 16.0, y: 100.0, w: 370.0, h: 52.0 };
@@ -1893,7 +2436,7 @@ mod tests {
         // A list row (NavigationLink / Button) whose button spans the row, under the row's horizontal swipe.
         let mut list = Node::new("list", "list");
         list.bounds = Rect { x: 0.0, y: 0.0, w: 400.0, h: 800.0 };
-        list.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, 0.0), max: (0.0, 500.0), snap: None, content: None, page: None, aligned: false });
+        list.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, 0.0), max: (0.0, 500.0), ..ScrollInfo::default() });
         let mut row = Node::new("row", "row");
         row.parent = Some(0);
         row.bounds = Rect { x: 16.0, y: 100.0, w: 370.0, h: 52.0 };
@@ -1975,7 +2518,7 @@ mod tests {
         let screen = |with_scroller: bool| {
             let mut n = Node::new("0/s1", "scroll");
             n.bounds = Rect { x: 0.0, y: 0.0, w: 400.0, h: 800.0 };
-            n.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, 0.0), max: (0.0, 500.0), snap: None, content: None, page: None, aligned: false });
+            n.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, 0.0), max: (0.0, 500.0), ..ScrollInfo::default() });
             let nodes = if with_scroller { vec![n] } else { vec![] };
             Scene { size: (400.0, 800.0), appearance: onesim_protocol::Appearance::Light,
                 ios: Default::default(), nodes, unsupported_symbols: vec![], notes: vec![] }
@@ -2011,7 +2554,7 @@ mod tests {
         let scene = |off: f64| {
             let mut n = Node::new("l", "list");
             n.bounds = Rect { x: 0.0, y: 0.0, w: 400.0, h: 800.0 };
-            n.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, off), max: (0.0, 500.0), snap: Some(52.0), content: None, page: None, aligned: false });
+            n.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, off), max: (0.0, 500.0), snap: Some(52.0), ..ScrollInfo::default() });
             Scene { size: (400.0, 800.0), appearance: onesim_protocol::Appearance::Light,
                 ios: Default::default(), nodes: vec![n], unsupported_symbols: vec![], notes: vec![] }
         };
@@ -2058,7 +2601,7 @@ mod tests {
         use crate::scene::{Node, Rect, ScrollInfo};
         let mut n = Node::new("s", "scroll");
         n.bounds = Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 };
-        n.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, off), max: (0.0, 300.0), snap, content: None, page: Some(100.0), aligned: false });
+        n.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, off), max: (0.0, 300.0), snap, page: Some(100.0), ..ScrollInfo::default() });
         Scene { size: (100.0, 100.0), appearance: onesim_protocol::Appearance::Light, ios: Default::default(), nodes: vec![n], unsupported_symbols: vec![], notes: vec![] }
     }
 
@@ -2071,10 +2614,8 @@ mod tests {
             vertical: false,
             offset: (500.0, 0.0),
             max: (590.0, 0.0),
-            snap: None,
-            content: None,
-            page: None,
             aligned: true,
+            ..ScrollInfo::default()
         });
         let page = |id, content: f64| {
             let mut n = Node::new(id, "page");
@@ -2137,5 +2678,109 @@ mod tests {
             }
             assert!((off - want).abs() < 1e-9, "released at {start}: rests at {off}, want {want}");
         }
+    }
+
+    #[test]
+    fn rubber_and_scroll_momentum_handle_zero_and_negative_bounds() {
+        for (x, d) in [(0.0, 0.0), (100.0, 0.0), (-50.0, 400.0), (10.0, -5.0), (f64::NAN, 400.0), (10.0, f64::NAN)] {
+            let r = rubber(x, d);
+            let rd = rubber_deriv(x, d);
+            assert!(r.is_finite() && rd.is_finite() && r >= 0.0, "({x},{d}) -> ({r},{rd})");
+        }
+        let (o1, v1) = step_with(0.0, -500.0, -20.0, 0.016, None, f64::NAN, false, SPRING);
+        assert!(o1.is_finite() && v1.is_finite() && o1 == 0.0 && v1 == 0.0);
+        let (o2, v2) = step_with(f64::NAN, f64::INFINITY, 0.0, 0.016, None, -1.0, true, f64::NAN);
+        assert!(o2.is_finite() && v2.is_finite());
+    }
+
+    #[test]
+    fn mid_fling_catch_stops_momentum_and_redrags_smoothly() {
+        use crate::scene::{Node, Rect, ScrollInfo};
+        let scene_at = |off: f64| {
+            let mut n = Node::new("s", "scroll");
+            n.bounds = Rect { x: 0.0, y: 0.0, w: 402.0, h: 800.0 };
+            n.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, off), max: (0.0, 2000.0), ..ScrollInfo::default() });
+            Scene { size: (402.0, 800.0), appearance: onesim_protocol::Appearance::Light, ios: Default::default(), nodes: vec![n], unsupported_symbols: vec![], notes: vec![] }
+        };
+        let mut it = Interaction::default();
+        it.drag(&scene_at(0.0), DragPhase::Begin, 200.0, 600.0, 0.0);
+        it.drag(&scene_at(0.0), DragPhase::Move, 200.0, 520.0, 16.0);
+        it.drag(&scene_at(80.0), DragPhase::End, 200.0, 440.0, 32.0);
+        assert!(it.has_active_motion(), "fling coasts after release");
+        let mut off = it.scroll["s"].1;
+        for _ in 0..5 {
+            assert!(it.tick(&scene_at(off), 1.0 / 60.0));
+            off = it.scroll["s"].1;
+        }
+        assert!(off > 170.0, "coasted further: {off}");
+        // Catch mid-fling with DragPhase::Begin -> momentum clears and re-drag tracks 1:1 from caught offset.
+        it.drag(&scene_at(off), DragPhase::Begin, 200.0, 400.0, 200.0);
+        assert!(!it.scrolling(), "catching a fling stops active coasting");
+        it.drag(&scene_at(off), DragPhase::Move, 200.0, 430.0, 216.0);
+        let caught = it.scroll["s"].1;
+        assert!((caught - (off - 30.0)).abs() < 1e-6, "redrag from {off}: got {caught}");
+    }
+
+    #[test]
+    fn sheet_upward_stretch_bounded_and_locked_sheet_resists_dismiss() {
+        use crate::scene::{Node, Rect};
+        let sheet_scene = |top: f64, detent: usize, dismiss: Option<u64>| {
+            let mut sh = Node::new("sheet0", "sheet");
+            sh.bounds = Rect { x: 0.0, y: top, w: 402.0, h: 874.0 - top };
+            sh.sheet = Some(crate::SheetInfo { tops: vec![415.0, 62.0], detent, top, dismiss, scrolls_first: false });
+            Scene { size: (402.0, 874.0), appearance: onesim_protocol::Appearance::Light, ios: Default::default(), nodes: vec![sh], unsupported_symbols: vec![], notes: vec![] }
+        };
+        // Large sheet dragged up by -250pt stays bounded >= 62 - 16 (below status bar / Dynamic Island).
+        let mut it = Interaction::default();
+        let s = sheet_scene(62.0, 1, Some(7));
+        it.drag(&s, DragPhase::Begin, 200.0, 300.0, 0.0);
+        it.drag(&s, DragPhase::Move, 200.0, 50.0, 32.0);
+        let dragged_top = it.sheets["sheet0"].top.unwrap();
+        assert!((62.0 - 16.0..62.0).contains(&dragged_top), "upward stretch {dragged_top} must stay clear of status bar");
+        it.drag(&sheet_scene(dragged_top, 1, Some(7)), DragPhase::End, 200.0, 50.0, 200.0);
+        assert!(it.has_active_motion());
+        for _ in 0..120 {
+            let t = it.sheets.get("sheet0").and_then(|p| p.top).unwrap_or(62.0);
+            if !it.tick(&sheet_scene(t, 1, Some(7)), 1.0 / 60.0) {
+                break;
+            }
+        }
+        assert!(it.sheets["sheet0"].top.is_none());
+
+        // Locked medium sheet resists downward drag with SHEET_RUBBER_DIM and springs back without dismissing.
+        let mut it2 = Interaction::default();
+        let s2 = sheet_scene(415.0, 0, None);
+        it2.drag(&s2, DragPhase::Begin, 200.0, 500.0, 0.0);
+        it2.drag(&s2, DragPhase::Move, 200.0, 750.0, 32.0);
+        let pull_top = it2.sheets["sheet0"].top.unwrap();
+        assert!(pull_top > 415.0 && pull_top < 550.0, "locked sheet rubber-bands: {pull_top}");
+        let end_eff = it2.drag(&sheet_scene(pull_top, 0, None), DragPhase::End, 200.0, 750.0, 200.0);
+        assert_eq!(end_eff, Effect::Redraw, "locked sheet must not fire dismiss action");
+    }
+
+    #[test]
+    fn nav_back_drag_cancel_and_fast_flick_commit() {
+        use crate::scene::{Node, Rect};
+        let mut nav = Node::new("nav", "navigation");
+        nav.bounds = Rect { x: 0.0, y: 0.0, w: 402.0, h: 874.0 };
+        nav.nav_back = Some(42);
+        let scene = Scene { size: (402.0, 874.0), appearance: onesim_protocol::Appearance::Light, ios: Default::default(), nodes: vec![nav], unsupported_symbols: vec![], notes: vec![] };
+
+        // Slow drag < 50% (100pt / 402pt) cancels and springs back to 0.
+        let mut it = Interaction::default();
+        it.drag(&scene, DragPhase::Begin, 4.0, 400.0, 0.0);
+        assert_eq!(it.drag(&scene, DragPhase::Move, 100.0, 400.0, 500.0), Effect::Redraw);
+        let cancel = it.drag(&scene, DragPhase::End, 100.0, 400.0, 700.0);
+        assert_eq!(cancel, Effect::Redraw, "slow <50% drag must cancel rather than commit");
+        assert!(it.has_active_motion());
+        while it.tick(&scene, 1.0 / 60.0) {}
+        assert!(it.nav_back_x.is_none());
+
+        // Fast rightward flick from left edge (60pt over 32ms) commits via velocity projection!
+        let mut it2 = Interaction::default();
+        it2.drag(&scene, DragPhase::Begin, 4.0, 400.0, 0.0);
+        it2.drag(&scene, DragPhase::Move, 34.0, 400.0, 16.0);
+        let commit = it2.drag(&scene, DragPhase::End, 64.0, 400.0, 32.0);
+        assert!(matches!(commit, Effect::Action { id: 42, .. }), "fast flick must commit: {commit:?}");
     }
 }

@@ -23,7 +23,9 @@ public struct ScrollView<Content: View>: View, _Primitive {
         let rt = _Runtime.shared
         rt.scrollStack.append(path)
         defer { rt.scrollStack.removeLast() }
-        let axis = axes.contains(.horizontal) && !axes.contains(.vertical) ? "horizontal" : "vertical"
+        let axis = (axes.contains(.horizontal) && axes.contains(.vertical))
+            ? "both"
+            : (axes.contains(.horizontal) && !axes.contains(.vertical) ? "horizontal" : "vertical")
         _Spaces.shared.scrolls.append((path, axis))
         var node: Node = ["kind": "scroll", "id": path, "axis": axis,
                 "indicators": showsIndicators ? "automatic" : "hidden",
@@ -512,6 +514,17 @@ final class _NavState {
         }
         _Runtime.shared.dirty = true
     }
+
+    func popToRoot(at path: String) {
+        guard depth > 0 else { return }
+        if !stack.isEmpty { discardScreens(from: 1, at: path) }
+        if let ext, !externalValues.isEmpty {
+            for _ in 0..<externalValues.count { ext.removeLast() }
+            externalValues.removeAll()
+        }
+        resetScreenState(from: 1, at: path)
+        _Runtime.shared.dirty = true
+    }
 }
 
 public struct NavigationStack<Root: View>: View, _Primitive {
@@ -543,7 +556,8 @@ public struct NavigationStack<Root: View>: View, _Primitive {
 private struct _NavScreenEffects {
     let action: UInt64
     let layers, lifecycle, changes, ticks: Int
-    let changeValues: [String: Any]
+    let changeValues, animValues: [String: Any]
+    let numTransValues: [String: Double]
     let focus: [String: [_TextFocus]]
     let schedule: Double?
     #if !os(WASI)
@@ -557,6 +571,8 @@ private struct _NavScreenEffects {
         changes = rt.changePending.count
         ticks = rt.tickHandlers.count
         changeValues = rt.changeNow
+        animValues = rt.animNow
+        numTransValues = rt.numTransNow
         focus = rt.textFocus
         schedule = rt.nextScheduleMs
         #if !os(WASI)
@@ -575,6 +591,8 @@ private struct _NavScreenEffects {
         rt.changePending.removeSubrange(changes...)
         rt.tickHandlers.removeSubrange(ticks...)
         rt.changeNow = changeValues
+        rt.animNow = animValues
+        rt.numTransNow = numTransValues
         rt.textFocus = focus
         rt.nextScheduleMs = schedule
         #if !os(WASI)
@@ -641,7 +659,9 @@ func _navigation(_ path: String, columnPath: String? = nil, externalPath: _NavPa
         effects.discard(rt)
     }
 
+    let topPrefs = rt.navigationPreferences ?? [:]
     let depth = st.depth
+    let screenId = depth == 0 ? "\(screenPath)/0" : "\(screenPath)/s\(depth)" + (st.screenRevision[depth].map { "/r\($0)" } ?? "")
     // Keep state for hidden screens, including nested stacks.
     let prefix = screenPath + "/"
     for key in rt.slots.keys where key.hasPrefix(prefix) {
@@ -652,16 +672,33 @@ func _navigation(_ path: String, columnPath: String? = nil, externalPath: _NavPa
             rt.touched.insert(key)
         }
     }
-    var nav: Node = ["kind": "navigation", "id": path, "displayMode": mode, "content": content]
+    var nav: Node = ["kind": "navigation", "id": path, "displayMode": mode, "depth": depth, "screenId": screenId, "content": content]
     if let title = st.titles[depth] { nav["title"] = title }
     if depth > 0 {
-        nav["back"] = ["action": rt.registerAction { st.pop() }, "label": st.titles[depth - 1] ?? "Back"] as Node
-    }
-    if depth == 0, rootBack != nil {
+        let popAction = rt.registerAction { st.pop() }
+        nav["back"] = ["action": popAction, "label": st.titles[depth - 1] ?? "Back"] as Node
+        nav["backSwipe"] = popAction
+        // Render the underlying screen safely without side effects for interactive swipe-back peek.
+        let savedState = (st.collectingDepth, st.registrations[depth - 1], st.titles[depth - 1], rt.navigationPreferences, rt.pageIsActive)
+        let underEffects = _NavScreenEffects(rt)
+        rt.pageIsActive = false
+        let (underContent, underMode) = render(depth - 1)
+        var underNav: Node = ["kind": "navigation", "id": "\(path)#under\(depth - 1)", "displayMode": underMode, "content": underContent]
+        if let underTitle = st.titles[depth - 1] { underNav["title"] = underTitle }
+        if depth - 1 > 0 {
+            underNav["back"] = ["action": 0, "label": st.titles[depth - 2] ?? "Back"] as Node
+        } else if rootBack != nil {
+            underNav["back"] = ["action": 0, "label": backLabel] as Node
+        }
+        underNav = _applyNavigationPreferences(rt.navigationPreferences ?? [:], to: underNav)
+        underEffects.discard(rt)
+        (st.collectingDepth, st.registrations[depth - 1], st.titles[depth - 1], rt.navigationPreferences, rt.pageIsActive) = savedState
+        nav["under"] = underNav
+    } else if rootBack != nil {
         nav["back"] = ["action": rt.registerAction { st.pop() }, "label": backLabel] as Node
     }
     rt.emittedNavigationStates[path] = st
-    return _applyNavigationPreferences(rt.navigationPreferences ?? [:], to: nav)
+    return _applyNavigationPreferences(topPrefs, to: nav)
 }
 
 struct _DestinationView<Content: View, T: Hashable, D: View>: View, _Flattenable {
@@ -881,8 +918,20 @@ public struct TabView<SelectionValue: Hashable, Content: View>: View, _Primitive
         let selectedTag = binding.map { AnyHashable($0.wrappedValue) }
         let sel = tabs.firstIndex { selectedTag != nil && $0.tag == selectedTag }
             ?? tabs.firstIndex { $0.path == st.selectedPath } ?? 0
+        let currentTabPath = tabs.indices.contains(sel) ? tabs[sel].path : nil
         let actions = tabs.map { tab in
             rt.disabled ? 0 : rt.registerAction {
+                if tab.path == currentTabPath {
+                    let pfx = tab.path + "/"
+                    let rootNav = _NavState.slotKey(tab.path)
+                    for (k, v) in rt.slots where (k == rootNav || k.hasPrefix(pfx)) && k.hasSuffix("#NavigationStack") {
+                        if let nav = v as? _NavState, nav.depth > 0 {
+                            let navPath = String(k.dropLast("#NavigationStack".count))
+                            nav.popToRoot(at: navPath)
+                        }
+                    }
+                    return
+                }
                 st.selectedPath = tab.path
                 if let binding, let value = tab.tag?.base as? SelectionValue { binding.wrappedValue = value }
                 else { rt.dirty = true }

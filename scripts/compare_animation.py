@@ -145,51 +145,150 @@ def extract_native(video_path: Path, out_dir: Path, fps: float = 60.0, motion_th
 
 
 def parse_action(spec: str):
-    """Parse an action string: `click:LABEL`, `click:X,Y`, `drag:X,Y,DX,DY`, `wait:MS`."""
+    """Parse an action string: `click:LABEL`, `drag:X,Y,DX,DY`, `live-drag:X,Y,DX,DY,DUR_MS`, `hold:TARGET,DUR_MS`, `wait:MS`, etc."""
     kind, _, arg = spec.partition(":")
     if not arg:
         raise ValueError(f"expected KIND:ARG (e.g. click:Beta), got {spec!r}")
     return kind.strip().lower(), arg.strip()
 
 
-def run_action(cli_call, sid: str, kind: str, arg: str):
-    def resolve(target: str):
-        parts = [p.strip() for p in target.split(",")]
-        if len(parts) == 2:
-            try:
-                return float(parts[0]), float(parts[1])
-            except ValueError:
-                pass
-        root = cli_call("inspect_ui_tree", {"session_id": sid})["root"]
-        stack = [root]
-        while stack:
-            n = stack.pop()
-            if n.get("label") == target or n.get("text") == target:
-                f = n["frame"]
-                return f["x"] + f["width"] / 2.0, f["y"] + f["height"] / 2.0
-            stack.extend(reversed(n.get("children", [])))
-        raise RuntimeError(f"target {target!r} not found in UI tree")
+def resolve_target(cli_call, sid: str, target: str):
+    parts = [p.strip() for p in target.split(",")]
+    if len(parts) == 2:
+        try:
+            return float(parts[0]), float(parts[1])
+        except ValueError:
+            pass
+    root = cli_call("inspect_ui_tree", {"session_id": sid})["root"]
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        if n.get("label") == target or n.get("text") == target:
+            f = n["frame"]
+            return f["x"] + f["width"] / 2.0, f["y"] + f["height"] / 2.0
+        stack.extend(reversed(n.get("children", [])))
+    raise RuntimeError(f"target {target!r} not found in UI tree")
 
-    if kind == "click":
-        x, y = resolve(arg)
-        cli_call("send_pointer_event", {"session_id": sid, "event": {"kind": "click", "x": x, "y": y}})
+
+def _parse_xy_plus(cli_call, sid: str, arg: str, extra_count: int, what: str):
+    """Parse `X,Y,<extra...>` or `LABEL,<extra...>`, resolving LABEL via `inspect_ui_tree`."""
+    parts = [p.strip() for p in arg.rsplit(",", extra_count)]
+    if len(parts) < extra_count + 1:
+        raise ValueError(f"{what} wants X,Y,... or LABEL,..., got {arg!r}")
+    # Check if caller passed X,Y,<extra...> vs LABEL,<extra...>
+    extras = [float(p) for p in parts[-extra_count:]]
+    head = arg.rsplit(",", extra_count)[0].strip()
+    x, y = resolve_target(cli_call, sid, head)
+    return x, y, extras
+
+
+def parse_live_drag_args(arg: str):
+    """Parse `X,Y,DX,DY,DUR_MS`, `X,Y,DX,DY` (default 250ms), `LABEL,DX,DY,DUR_MS`, or `LABEL,DX,DY`."""
+    raw = [p.strip() for p in arg.split(",")]
+    if len(raw) == 5:
+        try:
+            return (float(raw[0]), float(raw[1])), float(raw[2]), float(raw[3]), float(raw[4])
+        except ValueError:
+            pass
+    if len(raw) == 4:
+        try:
+            x, y, dx, dy = float(raw[0]), float(raw[1]), float(raw[2]), float(raw[3])
+            return (x, y), dx, dy, 250.0
+        except ValueError:
+            label, dx, dy, dur = arg.rsplit(",", 3)
+            return label.strip(), float(dx), float(dy), float(dur)
+    if len(raw) == 3:
+        label, dx, dy = arg.rsplit(",", 2)
+        return label.strip(), float(dx), float(dy), 250.0
+    raise ValueError(f"live-drag wants X,Y,DX,DY[,DUR_MS] or LABEL,DX,DY[,DUR_MS], got {arg!r}")
+
+
+def parse_hold_args(arg: str):
+    """Parse `X,Y,DUR_MS` or `LABEL,DUR_MS` or `TARGET` (indefinite down)."""
+    raw = [p.strip() for p in arg.split(",")]
+    if len(raw) == 3:
+        try:
+            return (float(raw[0]), float(raw[1])), float(raw[2])
+        except ValueError:
+            pass
+    if len(raw) == 2:
+        try:
+            return (float(raw[0]), float(raw[1])), None
+        except ValueError:
+            label, dur = arg.rsplit(",", 1)
+            return label.strip(), float(dur.strip())
+    if len(raw) == 1:
+        return raw[0], None
+    raise ValueError(f"hold wants X,Y[,DUR_MS] or LABEL[,DUR_MS], got {arg!r}")
+
+
+def build_create_session_params(app_path: Path | str | None, *, framework: str = "swiftui", platform: str = "ios",
+                                metro_url: str | None = None, device: str | None = None, ios: str | None = None,
+                                appearance: str = "light"):
+    cparams = {"framework": framework, "appearance": appearance}
+    if framework == "react-native":
+        cparams["platform"] = platform
+        url = metro_url
+        if url is None and app_path is not None:
+            s = str(app_path)
+            if s.startswith("http://") or s.startswith("https://"):
+                url = s
+        if url:
+            cparams["metro_url"] = url
+    elif app_path is not None:
+        cparams["app_path"] = str(app_path)
+    if device:
+        cparams["device"] = device
+    if ios:
+        cparams["os_version"] = ios
+    return cparams
+
+
+def run_action(cli_call, sid: str, kind: str, arg: str):
+    if kind in ("click", "down", "up", "double-click"):
+        x, y = resolve_target(cli_call, sid, arg)
+        wire_kind = "double_click" if kind == "double-click" else kind
+        cli_call("send_pointer_event", {"session_id": sid, "event": {"kind": wire_kind, "x": x, "y": y}})
+    elif kind == "long-press":
+        raw = [p.strip() for p in arg.split(",")]
+        dur = None
+        target = arg
+        if len(raw) == 3:
+            target = f"{raw[0]},{raw[1]}"
+            dur = float(raw[2])
+        elif len(raw) == 2:
+            try:
+                float(raw[0]); float(raw[1])
+            except ValueError:
+                target, d = arg.rsplit(",", 1)
+                dur = float(d)
+        x, y = resolve_target(cli_call, sid, target.strip())
+        ev = {"kind": "long_press", "x": x, "y": y}
+        if dur is not None:
+            ev["duration"] = dur
+        cli_call("send_pointer_event", {"session_id": sid, "event": ev})
     elif kind == "drag":
-        parts = [float(p.strip()) for p in arg.split(",")]
-        if len(parts) != 4:
-            raise ValueError(f"drag wants X,Y,DX,DY, got {arg!r}")
-        x, y, dx, dy = parts
+        x, y, (dx, dy) = _parse_xy_plus(cli_call, sid, arg, 2, "drag")
         cli_call("send_pointer_event", {"session_id": sid, "event": {"kind": "drag", "x": x, "y": y, "dx": dx, "dy": dy}})
+    elif kind == "scroll":
+        x, y, (dx, dy) = _parse_xy_plus(cli_call, sid, arg, 2, "scroll")
+        cli_call("send_pointer_event", {"session_id": sid, "event": {"kind": "scroll", "x": x, "y": y, "dx": dx, "dy": dy}})
+    elif kind == "drag-phase":
+        phase, _, coords = arg.partition(":")
+        x, y = resolve_target(cli_call, sid, coords.strip())
+        cli_call("send_drag_phase", {"session_id": sid, "phase": phase.strip(), "x": x, "y": y})
     elif kind == "wait":
         cli_call("wait", {"session_id": sid, "ms": float(arg)})
     else:
         raise ValueError(f"unknown action kind {kind!r}")
 
 
-def record_onesim(app_path: Path, out_dir: Path, setup_actions=None, triggers=None, fps: float = 60.0,
+def record_onesim(app_path: Path | str | None, out_dir: Path, setup_actions=None, triggers=None, fps: float = 60.0,
                   duration_ms: float = 700.0, device: str | None = None, ios: str | None = None,
-                  appearance: str = "light", onesim_bin: Path | None = None):
+                  appearance: str = "light", onesim_bin: Path | None = None,
+                  framework: str = "swiftui", platform: str = "ios", metro_url: str | None = None):
     """Drive `onesim serve` and record a 60fps deterministic frame sequence."""
-    onesim_bin = onesim_bin or (ROOT / "target/debug/onesim")
+    onesim_bin = onesim_bin or Path(os.environ.get("ONESIM_BIN") or (ROOT / "target/debug/onesim"))
     out_dir.mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen(
         [str(onesim_bin), "serve"],
@@ -219,17 +318,33 @@ def record_onesim(app_path: Path, out_dir: Path, setup_actions=None, triggers=No
 
     try:
         call("hello", {"protocol_version": 1})
-        cparams = {"framework": "swiftui", "app_path": str(app_path), "appearance": appearance}
-        if device:
-            cparams["device"] = device
-        if ios:
-            cparams["os_version"] = ios
+        cparams = build_create_session_params(
+            app_path,
+            framework=framework,
+            platform=platform,
+            metro_url=metro_url,
+            device=device,
+            ios=ios,
+            appearance=appearance,
+        )
         sid = call("create_session", cparams)["session_id"]
         call("start_session", {"session_id": sid})
 
         for spec in (setup_actions or []):
             k, a = parse_action(spec)
-            run_action(call, sid, k, a)
+            if k == "live-drag":
+                tgt, dx, dy, dur_ms = parse_live_drag_args(a)
+                sx, sy = tgt if isinstance(tgt, tuple) else resolve_target(call, sid, tgt)
+                dt_ms = 1000.0 / fps
+                steps = max(1, round(dur_ms / dt_ms))
+                call("send_drag_phase", {"session_id": sid, "phase": "begin", "x": sx, "y": sy})
+                for s in range(1, steps + 1):
+                    call("tick", {"session_id": sid, "dt_ms": dt_ms})
+                    f = s / steps
+                    call("send_drag_phase", {"session_id": sid, "phase": "move", "x": sx + dx * f, "y": sy + dy * f})
+                call("send_drag_phase", {"session_id": sid, "phase": "end", "x": sx + dx, "y": sy + dy})
+            else:
+                run_action(call, sid, k, a)
 
         # Capture resting frame before trigger.
         rest_file = out_dir / "rest.png"
@@ -251,16 +366,36 @@ def record_onesim(app_path: Path, out_dir: Path, setup_actions=None, triggers=No
         dt_ms = 1000.0 / fps
         n_frames = int(duration_ms / dt_ms) + 1
         frames = []
-        trig_idx = 0
         t_cur = 0.0
         for i in range(n_frames):
             if i > 0:
                 call("tick", {"session_id": sid, "dt_ms": dt_ms})
                 t_cur = i * dt_ms
-            while trig_idx < len(timed) and timed[trig_idx][0] <= t_cur + 1e-6:
-                _, k, a = timed[trig_idx]
-                run_action(call, sid, k, a)
-                trig_idx += 1
+            # Consume due triggers, allowing `live-drag` / `hold` to insert future drag-phase / up steps.
+            while True:
+                due_idx = next((idx for idx, item in enumerate(timed) if item[0] <= t_cur + 1e-6), None)
+                if due_idx is None:
+                    break
+                at_ms, k, a = timed.pop(due_idx)
+                if k == "live-drag":
+                    tgt, dx, dy, dur_ms = parse_live_drag_args(a)
+                    sx, sy = tgt if isinstance(tgt, tuple) else resolve_target(call, sid, tgt)
+                    call("send_drag_phase", {"session_id": sid, "phase": "begin", "x": sx, "y": sy})
+                    steps = max(1, round(dur_ms / dt_ms))
+                    for s in range(1, steps):
+                        f = s / steps
+                        timed.append((t_cur + s * dt_ms, "drag-phase", f"move:{sx + dx * f},{sy + dy * f}"))
+                    timed.append((t_cur + steps * dt_ms, "drag-phase", f"end:{sx + dx},{sy + dy}"))
+                    timed.sort(key=lambda x: x[0])
+                elif k == "hold":
+                    tgt, dur_ms = parse_hold_args(a)
+                    hx, hy = tgt if isinstance(tgt, tuple) else resolve_target(call, sid, tgt)
+                    call("send_pointer_event", {"session_id": sid, "event": {"kind": "down", "x": hx, "y": hy}})
+                    if dur_ms is not None and dur_ms > 0:
+                        timed.append((t_cur + dur_ms, "up", f"{hx},{hy}"))
+                        timed.sort(key=lambda x: x[0])
+                else:
+                    run_action(call, sid, k, a)
             fname = f"frame_{i:04d}.png"
             call("capture_screenshot", {"session_id": sid, "path": str(out_dir / fname)})
             frames.append({"index": i, "file": fname, "t_ms": round(t_cur, 3)})
@@ -435,10 +570,13 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_rec = sub.add_parser("record-onesim", help="Record a 60fps deterministic OneSim frame sequence")
-    p_rec.add_argument("app", type=Path, help="SwiftUI app path or prebuilt executable")
+    p_rec.add_argument("app", type=str, help="SwiftUI app path, prebuilt executable, or Metro URL")
     p_rec.add_argument("out_dir", type=Path)
+    p_rec.add_argument("--framework", choices=["swiftui", "react-native", "compose"], default="swiftui")
+    p_rec.add_argument("--platform", choices=["ios", "android"], default="ios")
+    p_rec.add_argument("--metro-url", default=None, help="Metro dev server URL for react-native sessions")
     p_rec.add_argument("--setup", action="append", default=[], help="Setup action before rest frame (e.g. click:Controls)")
-    p_rec.add_argument("--trigger", action="append", default=[], help="Timed trigger (e.g. click:Beta or 120:click:Alpha)")
+    p_rec.add_argument("--trigger", action="append", default=[], help="Timed trigger (e.g. click:Beta or 120:live-drag:200,500,0,-200,180)")
     p_rec.add_argument("--fps", type=float, default=60.0)
     p_rec.add_argument("--duration-ms", type=float, default=700.0)
     p_rec.add_argument("--device", default=None)
@@ -476,7 +614,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == "record-onesim":
         m = record_onesim(a.app, a.out_dir, setup_actions=a.setup, triggers=a.trigger, fps=a.fps,
-                          duration_ms=a.duration_ms, device=a.device, ios=a.ios, appearance=a.appearance)
+                          duration_ms=a.duration_ms, device=a.device, ios=a.ios, appearance=a.appearance,
+                          framework=a.framework, platform=a.platform, metro_url=a.metro_url)
         print(f"recorded {len(m['frames'])} OneSim frames to {a.out_dir} ({a.fps:.0f} fps, {a.duration_ms:.0f} ms)")
         return 0
     if a.cmd == "extract-native":

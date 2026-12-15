@@ -3,12 +3,13 @@
 //! Node ids in the scene are the reactTags; every RN box has `tag = Some(tag)` so the scene's
 //! hit test returns the deepest tag under a point (`action` stays for real native actions: nav back, tabs). Content starts at y=0 (RN handles safe areas).
 
-use crate::layout::common::{switch_style, tinted, Embedded, ModalLayers, NavBack, Placement, SceneParams, TabBar, TabBarItem, KNOB, SWITCH, TAB_BAR_INSET};
+use crate::effects::Composite;
+use crate::layout::common::{ease_out_spec, spring_spec, switch_style, tinted, Embedded, ModalLayers, NavBack, Placement, SceneParams, TabBar, TabBarItem, KNOB, SWITCH, TAB_BAR_INSET};
 use crate::layout::swiftui::{rn_nav_bar, rn_nav_height, rn_tab_bar};
-use crate::scene::{Color, Glyph, ImageRun, Node, Rect, Role, Scene, ScrollInfo, TextRun};
+use crate::scene::{Color, Glyph, ImageRun, Node, NodeAnim, Rect, Role, Scene, ScrollInfo, Shadow, SheetInfo, SnapAlignment, TextRun};
 use crate::text::{FontSpec, Fonts, Span, TextAlign};
 use serde_json::Value;
-use onesim_protocol::{Appearance, IosVersion, ViewKind, ViewNode, EXPO_UI_HOST, EXPO_UI_RN_HOST, SKIA_PROP, SKIA_VIEW};
+use onesim_protocol::{Appearance, IosVersion, TransitionEffect, TransitionSpec, ViewKind, ViewNode, VisualOp, EXPO_UI_HOST, EXPO_UI_RN_HOST, SKIA_PROP, SKIA_VIEW};
 use std::collections::BTreeSet;
 use taffy::prelude::*;
 use taffy::compute_leaf_layout;
@@ -41,16 +42,35 @@ struct Item<'a> {
     props: &'a Value,
     id: NodeId,
     kids: Vec<Item<'a>>,
-    /// `RNSScreen` with a visible header.
+    /// `RNSScreen` / `RNSModalScreen` with a visible header.
     header: Option<Header>,
+    /// Native stack screen metadata (`nav_screen` transition & swipe-back under-screen).
+    screen: Option<ScreenMeta<'a>>,
+    /// Interactive swipe-back stack tag on `RNSScreenStack`.
+    stack_back: Option<u64>,
     /// `RNSTabsHostIOS`.
     tabs: Option<Tabs>,
 }
 
 impl<'a> Item<'a> {
     fn new(node: &'a ViewNode, props: &'a Value, id: NodeId, kids: Vec<Item<'a>>) -> Self {
-        Item { node, props, id, kids, header: None, tabs: None }
+        Item { node, props, id, kids, header: None, screen: None, stack_back: None, tabs: None }
     }
+}
+
+struct ScreenMeta<'a> {
+    stack: String,
+    depth: usize,
+    can_swipe: bool,
+    under: Option<Box<Item<'a>>>,
+}
+
+struct StackHandover<'a> {
+    id: String,
+    prev_title: Option<String>,
+    depth: usize,
+    can_swipe: bool,
+    prev_screen: Option<&'a ViewNode>,
 }
 
 /// Native stack header of a screen (`RNSScreenStackHeaderConfig`).
@@ -181,10 +201,16 @@ struct Cx<'a, 'f> {
     insets: (f64, f64),
     /// Top inset applied to auto-adjusting scroll views under a stack header.
     inset_top: f64,
-    /// Accumulated `rotate`/`rotateZ` of the ancestors, degrees (applied to images only).
+    /// Accumulated `rotate`/`rotateZ` of ancestors that used `ImageRun.rotation`.
     rot: f32,
-    /// Hand-over from a stack to its top screen: stack tag and the previous screen's title.
-    stack: Option<(String, Option<String>)>,
+    /// Current interactive left-edge swipe-back position (if any).
+    nav_back_x: Option<f64>,
+    /// True while building an under-screen for interactive swipe-back parallax.
+    in_under: bool,
+    /// Current vertical scroll offset of enclosing scroll view (used by `PullToRefreshView`).
+    pull_y: f64,
+    /// Hand-over from a stack to its top screen.
+    stack: Option<StackHandover<'a>>,
     /// The container being built lays its children out in a row.
     parent_row: bool,
     /// Tallest `lineHeight` of a nested span of the paragraph being collected.
@@ -201,7 +227,8 @@ impl<'a, 'f> Cx<'a, 'f> {
         tree.disable_rounding();
         Self { tree, notes: BTreeSet::new(), scale: params.scale.max(1.0), dark: params.appearance == Appearance::Dark,
             android: params.device.android, fonts, modals: vec![], embedded_modals: ModalLayers::default(),
-            viewport_insets: viewport_insets(params), insets, inset_top: 0.0, rot: 0.0, stack: None,
+            viewport_insets: viewport_insets(params), insets, inset_top: 0.0, rot: 0.0,
+            nav_back_x: params.chrome.nav_back_x, in_under: false, pull_y: 0.0, stack: None,
             parent_row: false, span_lh: 0.0, safe: vec![], loaded_fonts: vec![] }
     }
 
@@ -355,7 +382,7 @@ impl<'a, 'f> Cx<'a, 'f> {
         match component.as_str() {
             "RCTRawText" | "RCTVirtualText" => return None,
             "RootView" | "RCTView" | "RCTScrollView" | "RCTScrollContentView" | "RCTImageView" | "RCTText" | "RCTSwitch"
-            | "RCTModalHostView" | "RNSScreenStack" | "RNSScreen" | "RNSScreenContentWrapper" | "RNSTabsHostIOS"
+            | "RCTModalHostView" | "RNSScreenStack" | "RNSScreen" | "RNSModalScreen" | "RNSScreenContentWrapper" | "RNSTabsHostIOS"
             | "RNSTabsScreenIOS" | "RNCSafeAreaProvider" | "RNCSafeAreaView" | "RNSSafeAreaView"
             | "ViewManagerAdapter_ExpoVideo_VideoAirPlayButtonView" | "ViewManagerAdapter_ExpoVideo_VideoView"
             | "ViewManagerAdapter_ExpoImage" | "ViewManagerAdapter_SymbolModule" | "RNGestureHandlerButton" | "RNGestureHandlerRootView"
@@ -447,11 +474,30 @@ impl<'a, 'f> Cx<'a, 'f> {
         }
         // Native containers draw one child: a stack its top screen, a tab host the selected tab.
         let mut tabs = None;
+        let mut stack_back = None;
         let mut picked: Vec<&'a ViewNode> = children.iter().collect();
         if component == "RNSScreenStack" {
-            let screens: Vec<&ViewNode> = children.iter().filter(|c| rn_component(c) == "RNSScreen").collect();
-            let prev = screens.len().checked_sub(2).and_then(|i| screens.get(i)).and_then(|s| screen_header(s)).and_then(|h| prop_str(h, "title"));
-            self.stack = Some((node.id.clone(), prev.filter(|_| screens.len() > 1)));
+            let screens: Vec<&ViewNode> = children.iter().filter(|c| matches!(rn_component(c), "RNSScreen" | "RNSModalScreen")).collect();
+            let depth = screens.len();
+            let prev_node = depth.checked_sub(2).and_then(|i| screens.get(i)).copied();
+            let prev_title = prev_node.and_then(screen_header).and_then(|h| prop_str(h, "title"));
+            let top_props = screens.last().and_then(|s| match &s.kind { ViewKind::Rn { props, .. } => Some(props.as_ref()), _ => None });
+            let is_modal_pres = top_props.and_then(|p| p.get("stackPresentation")).and_then(Value::as_str).is_some_and(|s| matches!(s, "modal" | "transparentModal" | "fullScreenModal" | "formSheet"))
+                || screens.last().is_some_and(|s| rn_component(s) == "RNSModalScreen");
+            let can_swipe = depth > 1
+                && !is_modal_pres
+                && top_props.and_then(|p| p.get("gestureEnabled")).and_then(Value::as_bool) != Some(false)
+                && top_props.and_then(|p| p.get("preventNativeDismiss")).and_then(Value::as_bool) != Some(true);
+            if can_swipe {
+                stack_back = node.id.parse().ok();
+            }
+            self.stack = Some(StackHandover {
+                id: node.id.clone(),
+                prev_title: prev_title.filter(|_| depth > 1),
+                depth,
+                can_swipe,
+                prev_screen: prev_node.filter(|_| !self.in_under && self.nav_back_x.is_some() && can_swipe),
+            });
             picked = screens.last().copied().into_iter().collect();
         } else if component == "RNSTabsHostIOS" {
             let t = tabs_info(self, props, children);
@@ -459,19 +505,46 @@ impl<'a, 'f> Cx<'a, 'f> {
             tabs = Some(t);
         }
         let mut header = None;
-        if component == "RNSScreen" {
-            let (stack, prev) = self.stack.take().unwrap_or_default();
-            if let Some(hp) = screen_header(node) {
-                let flag = |k: &str| hp.get(k).and_then(Value::as_bool) == Some(true);
-                if !flag("hidden") {
-                    let back = if flag("hideBackButton") { None } else { prop_str(hp, "backTitle").filter(|t| !t.is_empty()).or(prev) };
-                    header = Some(Header { stack, title: prop_str(hp, "title"), large: flag("largeTitle"), back });
+        let mut screen_meta = None;
+        if matches!(component.as_str(), "RNSScreen" | "RNSModalScreen") {
+            if let Some(handover) = self.stack.take() {
+                if let Some(hp) = screen_header(node) {
+                    let flag = |k: &str| hp.get(k).and_then(Value::as_bool) == Some(true);
+                    if !flag("hidden") {
+                        let back = if flag("hideBackButton") { None } else { prop_str(hp, "backTitle").filter(|t| !t.is_empty()).or(handover.prev_title) };
+                        header = Some(Header { stack: handover.id.clone(), title: prop_str(hp, "title"), large: flag("largeTitle"), back });
+                    }
+                }
+                if !self.in_under && handover.depth > 0 {
+                    let under = handover.prev_screen.and_then(|u| {
+                        let prev_in = std::mem::replace(&mut self.in_under, true);
+                        self.stack = Some(StackHandover {
+                            id: handover.id.clone(),
+                            prev_title: None,
+                            depth: 0,
+                            can_swipe: false,
+                            prev_screen: None,
+                        });
+                        let built = self.build(u);
+                        self.stack = None;
+                        self.in_under = prev_in;
+                        built.map(Box::new)
+                    });
+                    screen_meta = Some(ScreenMeta {
+                        stack: handover.id,
+                        depth: handover.depth,
+                        can_swipe: handover.can_swipe,
+                        under,
+                    });
                 }
             }
         }
         // The tab bar (83 pt with its safe area) is the bottom safe-area inset of the tab's content.
         let saved_insets = self.insets;
-        if modal {
+        let is_sheet_modal = modal && !self.android && matches!(props.get("presentationStyle").and_then(Value::as_str), Some("pageSheet" | "formSheet"));
+        if is_sheet_modal {
+            self.insets = (0.0, self.viewport_insets.1);
+        } else if modal {
             self.insets = self.viewport_insets;
         } else if tabs.as_ref().is_some_and(|t| !t.hidden) {
             self.insets.1 = TAB_BAR_INSET;
@@ -485,7 +558,7 @@ impl<'a, 'f> Cx<'a, 'f> {
             self.safe.push(id);
         }
         let mut item = Item::new(node, props, id, kids);
-        (item.header, item.tabs) = (header, tabs);
+        (item.header, item.screen, item.stack_back, item.tabs) = (header, screen_meta, stack_back, tabs);
         if modal {
             self.modals.insert(modal_index, item);
             return None;
@@ -529,12 +602,58 @@ impl<'a, 'f> Cx<'a, 'f> {
         let saved_insets = std::mem::replace(&mut self.insets, self.viewport_insets);
         self.embedded_modals.paint(out);
         for modal in std::mem::take(&mut self.modals) {
-            self.compute(modal.id, w, h, params);
-            let first = out.len();
-            paint(self, &modal, (0.0, 0.0), 0, 1.0, params, out);
             let transparent = modal.props.get("transparent").and_then(Value::as_bool) == Some(true);
-            if let Some(root) = out.get_mut(first).filter(|_| !transparent) {
-                root.fill = Some(Color::rgba(bg, bg, bg, 1.0));
+            let anim_type = modal.props.get("animationType").and_then(Value::as_str);
+            let pres_style = modal.props.get("presentationStyle").and_then(Value::as_str);
+            let is_sheet = !self.android && matches!(pres_style, Some("pageSheet" | "formSheet"));
+            if is_sheet {
+                let top = (self.viewport_insets.0 + 10.0).min((h * 0.5).max(0.0));
+                let pos = params.sheets.get(&modal.node.id).copied().unwrap_or_default();
+                let cur_top = pos.top.unwrap_or(top);
+                let sheet_h = (h - top).max(1.0);
+                let mut scrim = Node::new(format!("{}#scrim", modal.node.id), "scrim");
+                scrim.bounds = Rect { x: 0.0, y: 0.0, w, h };
+                scrim.parent = Some(0);
+                scrim.inspect = false;
+                scrim.hit_block = true;
+                scrim.fill = Some(Color::rgba(0.0, 0.0, 0.0, 0.20));
+                if anim_type != Some("none") {
+                    let fade = TransitionEffect { opacity: Some(0.0), ..Default::default() };
+                    scrim.anim = Some(Box::new(NodeAnim {
+                        transition: Some(TransitionSpec { insertion: fade.clone(), removal: fade, animation: Some(ease_out_spec(0.25)) }),
+                        ..Default::default()
+                    }));
+                }
+                out.push(scrim);
+                self.compute(modal.id, w, sheet_h, params);
+                let first = out.len();
+                paint(self, &modal, (0.0, cur_top), 0, 1.0, params, out);
+                if let Some(root) = out.get_mut(first) {
+                    if !transparent {
+                        root.fill = Some(Color::rgba(bg, bg, bg, 1.0));
+                    }
+                    root.radius = 40.0;
+                    root.clip_radius = Some(40.0);
+                    root.hit_block = true;
+                    root.sheet = Some(SheetInfo { tops: vec![top], detent: 0, top: cur_top, dismiss: None, scrolls_first: true });
+                    if pos.top.is_none() {
+                        if let Some(tr) = modal_transition(anim_type, true, sheet_h) {
+                            root.anim = Some(Box::new(NodeAnim { transition: Some(tr), ..Default::default() }));
+                        }
+                    }
+                }
+            } else {
+                self.compute(modal.id, w, h, params);
+                let first = out.len();
+                paint(self, &modal, (0.0, 0.0), 0, 1.0, params, out);
+                if let Some(root) = out.get_mut(first) {
+                    if !transparent {
+                        root.fill = Some(Color::rgba(bg, bg, bg, 1.0));
+                    }
+                    if let Some(tr) = modal_transition(anim_type, false, h) {
+                        root.anim = Some(Box::new(NodeAnim { transition: Some(tr), ..Default::default() }));
+                    }
+                }
             }
             self.embedded_modals.paint(out);
         }
@@ -877,6 +996,264 @@ fn angle_deg(a: &str) -> Option<f32> {
     a.strip_suffix("deg").and_then(|v| v.trim().parse::<f32>().ok()).or_else(|| a.strip_suffix("rad").and_then(|v| v.trim().parse::<f32>().ok()).map(f32::to_degrees))
 }
 
+fn modal_transition(anim_type: Option<&str>, default_slide: bool, h: f64) -> Option<TransitionSpec> {
+    let mode = anim_type.unwrap_or(if default_slide { "slide" } else { "none" });
+    match mode {
+        "slide" => {
+            let eff = TransitionEffect { offset: Some([0.0, h]), ..Default::default() };
+            Some(TransitionSpec { insertion: eff.clone(), removal: eff, animation: Some(spring_spec(0.35, 0.0)) })
+        }
+        "fade" => {
+            let eff = TransitionEffect { opacity: Some(0.0), ..Default::default() };
+            Some(TransitionSpec { insertion: eff.clone(), removal: eff, animation: Some(ease_out_spec(0.25)) })
+        }
+        _ => None,
+    }
+}
+
+fn screen_transition(p: &Value, component: &str, w: f64, h: f64) -> (&'static str, Option<Box<NodeAnim>>, bool) {
+    let stack_anim = p.get("stackAnimation").and_then(Value::as_str);
+    let stack_pres = p.get("stackPresentation").and_then(Value::as_str);
+    let transparent = stack_pres == Some("transparentModal");
+    let is_modal_pres = matches!(stack_pres, Some("modal" | "transparentModal" | "fullScreenModal" | "formSheet")) || component == "RNSModalScreen";
+    let custom_vertical = stack_anim == Some("slide_from_bottom")
+        || (is_modal_pres && !matches!(stack_anim, Some("none" | "fade" | "fade_from_bottom")));
+    let custom_fade = matches!(stack_anim, Some("fade" | "fade_from_bottom"));
+    if stack_anim == Some("none") {
+        let kind = if custom_vertical || custom_fade { "nav_modal_screen" } else { "nav_screen" };
+        return (kind, None, transparent);
+    }
+    if custom_vertical {
+        let eff = TransitionEffect { offset: Some([0.0, h]), ..Default::default() };
+        let anim = Box::new(NodeAnim {
+            transition: Some(TransitionSpec { insertion: eff.clone(), removal: eff, animation: Some(spring_spec(0.35, 0.0)) }),
+            ..Default::default()
+        });
+        return ("nav_modal_screen", Some(anim), transparent);
+    }
+    if custom_fade {
+        let off = (stack_anim == Some("fade_from_bottom")).then_some([0.0, 32.0]);
+        let eff = TransitionEffect { opacity: Some(0.0), offset: off, ..Default::default() };
+        let anim = Box::new(NodeAnim {
+            transition: Some(TransitionSpec { insertion: eff.clone(), removal: eff, animation: Some(ease_out_spec(0.25)) }),
+            ..Default::default()
+        });
+        return ("nav_modal_screen", Some(anim), transparent);
+    }
+    let eff = TransitionEffect { offset: Some([w, 0.0]), ..Default::default() };
+    let anim = Box::new(NodeAnim {
+        transition: Some(TransitionSpec { insertion: eff.clone(), removal: eff, animation: Some(spring_spec(0.35, 0.0)) }),
+        ..Default::default()
+    });
+    ("nav_screen", Some(anim), transparent)
+}
+
+fn mul4(a: &[[f64; 4]; 4], b: &[[f64; 4]; 4]) -> [[f64; 4]; 4] {
+    let mut r = [[0.0; 4]; 4];
+    for i in 0..4 {
+        for j in 0..4 {
+            r[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j] + a[i][3] * b[3][j];
+        }
+    }
+    r
+}
+
+fn parse_origin(v: Option<&Value>, w: f64, h: f64) -> ([f64; 2], f64) {
+    let axis = |val: &Value, len: f64, is_x: bool| -> Option<f64> {
+        if let Some(n) = val.as_f64().filter(|n| n.is_finite()) {
+            return Some(if len > 0.0 { n / len } else { 0.5 });
+        }
+        let s = val.as_str()?.trim();
+        if let Some(pct) = s.strip_suffix('%').and_then(|x| x.trim().parse::<f64>().ok()) {
+            return Some(pct / 100.0);
+        }
+        match (s, is_x) {
+            ("left", true) | ("top", false) => Some(0.0),
+            ("right", true) | ("bottom", false) => Some(1.0),
+            ("center", _) => Some(0.5),
+            _ => s.strip_suffix("px").unwrap_or(s).parse::<f64>().ok().map(|n| if len > 0.0 { n / len } else { 0.5 }),
+        }
+    };
+    let Some(v) = v else { return ([0.5, 0.5], 0.0) };
+    if let Some(a) = v.as_array() {
+        let u = a.first().and_then(|x| axis(x, w, true)).unwrap_or(0.5);
+        let vv = a.get(1).and_then(|x| axis(x, h, false)).unwrap_or(0.5);
+        let z = a.get(2).and_then(Value::as_f64).filter(|n| n.is_finite()).unwrap_or(0.0);
+        return ([u, vv], z);
+    }
+    if let Some(s) = v.as_str() {
+        let parts: Vec<&str> = s.split_whitespace().collect();
+        let u = parts.first().and_then(|p| axis(&Value::String((*p).into()), w, true)).unwrap_or(0.5);
+        let vv = parts.get(1).and_then(|p| axis(&Value::String((*p).into()), h, false)).unwrap_or(0.5);
+        let z = parts.get(2).and_then(|p| p.parse::<f64>().ok()).filter(|n| n.is_finite()).unwrap_or(0.0);
+        return ([u, vv], z);
+    }
+    ([0.5, 0.5], 0.0)
+}
+
+struct ParsedTransform {
+    tx: f64,
+    ty: f64,
+    spin: f32,
+    composite: Option<Composite>,
+}
+
+fn parse_transform(p: &Value, w: f64, h: f64, component: &str) -> ParsedTransform {
+    let mut out = ParsedTransform { tx: 0.0, ty: 0.0, spin: 0.0, composite: None };
+    let Some(arr) = p.get("transform").and_then(Value::as_array) else { return out };
+    if arr.is_empty() {
+        return out;
+    }
+    let (origin, origin_z) = parse_origin(p.get("transformOrigin"), w, h);
+    let default_origin = (origin[0] - 0.5).abs() < 1e-6 && (origin[1] - 0.5).abs() < 1e-6 && origin_z.abs() < 1e-6;
+    let (mut tx, mut ty, mut rot_deg) = (0.0, 0.0, 0.0f32);
+    let (mut only_translate, mut only_rotate_z_and_translate) = (true, true);
+    for t in arr {
+        let Some(obj) = t.as_object() else { continue };
+        for (k, v) in obj {
+            match k.as_str() {
+                "translateX" => tx += v.as_f64().filter(|n| n.is_finite()).unwrap_or(0.0),
+                "translateY" => ty += v.as_f64().filter(|n| n.is_finite()).unwrap_or(0.0),
+                "rotate" | "rotateZ" => {
+                    only_translate = false;
+                    rot_deg += v.as_str().and_then(angle_deg).unwrap_or(0.0);
+                }
+                _ => {
+                    only_translate = false;
+                    only_rotate_z_and_translate = false;
+                }
+            }
+        }
+    }
+    if only_translate {
+        out.tx = tx;
+        out.ty = ty;
+        return out;
+    }
+    let is_chevron = component == "ViewManagerAdapter_SymbolModule"
+        && p.get("name").and_then(Value::as_str).is_some_and(|n| n.starts_with("chevron."));
+    let quarter_turn = ((rot_deg / 90.0).round() * 90.0 - rot_deg).abs() < 0.01;
+    let is_media = matches!(component, SKIA_VIEW | "RCTImageView" | "ViewManagerAdapter_ExpoImage" | "ViewManagerAdapter_ExpoVideo_VideoView")
+        || crate::rn_svg::is_svg_view(component);
+    if only_rotate_z_and_translate && default_origin && ((is_chevron && quarter_turn) || is_media) {
+        out.tx = tx;
+        out.ty = ty;
+        out.spin = rot_deg;
+        return out;
+    }
+    let mut m = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+    let mut used_3d = origin_z.abs() > 1e-6;
+    let ang = |v: &Value| v.as_str().and_then(angle_deg).map(|d| (d as f64).to_radians()).unwrap_or(0.0);
+    for t in arr.iter().rev() {
+        let Some(obj) = t.as_object() else { continue };
+        for (k, v) in obj {
+            let elem = match k.as_str() {
+                "translateX" => {
+                    let v = v.as_f64().filter(|n| n.is_finite()).unwrap_or(0.0);
+                    [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [v, 0.0, 0.0, 1.0]]
+                }
+                "translateY" => {
+                    let v = v.as_f64().filter(|n| n.is_finite()).unwrap_or(0.0);
+                    [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, v, 0.0, 1.0]]
+                }
+                "translateZ" => {
+                    let v = v.as_f64().filter(|n| n.is_finite()).unwrap_or(0.0);
+                    used_3d |= v != 0.0;
+                    [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, v, 1.0]]
+                }
+                "scale" => {
+                    let s = v.as_f64().filter(|n| n.is_finite()).unwrap_or(1.0);
+                    [[s, 0.0, 0.0, 0.0], [0.0, s, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+                }
+                "scaleX" => {
+                    let s = v.as_f64().filter(|n| n.is_finite()).unwrap_or(1.0);
+                    [[s, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+                }
+                "scaleY" => {
+                    let s = v.as_f64().filter(|n| n.is_finite()).unwrap_or(1.0);
+                    [[1.0, 0.0, 0.0, 0.0], [0.0, s, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+                }
+                "rotate" | "rotateZ" => {
+                    let (s, c) = ang(v).sin_cos();
+                    [[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+                }
+                "rotateX" => {
+                    let (s, c) = ang(v).sin_cos();
+                    used_3d |= s.abs() > 1e-9;
+                    [[1.0, 0.0, 0.0, 0.0], [0.0, c, s, 0.0], [0.0, -s, c, 0.0], [0.0, 0.0, 0.0, 1.0]]
+                }
+                "rotateY" => {
+                    let (s, c) = ang(v).sin_cos();
+                    used_3d |= s.abs() > 1e-9;
+                    [[c, 0.0, -s, 0.0], [0.0, 1.0, 0.0, 0.0], [s, 0.0, c, 0.0], [0.0, 0.0, 0.0, 1.0]]
+                }
+                "skewX" => {
+                    let t = ang(v).tan();
+                    [[1.0, 0.0, 0.0, 0.0], [t, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+                }
+                "skewY" => {
+                    let t = ang(v).tan();
+                    [[1.0, t, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+                }
+                "perspective" => {
+                    let d = v.as_f64().filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0);
+                    used_3d |= d > 0.0;
+                    let k = if d > 0.0 { -1.0 / d } else { 0.0 };
+                    [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, k], [0.0, 0.0, 0.0, 1.0]]
+                }
+                "matrix" => {
+                    let Some(a) = v.as_array().filter(|a| a.len() == 16) else { continue };
+                    let vals: Option<Vec<f64>> = a.iter().map(|x| x.as_f64().filter(|n| n.is_finite())).collect();
+                    let Some(a) = vals else { continue };
+                    let mat = [[a[0], a[1], a[2], a[3]], [a[4], a[5], a[6], a[7]], [a[8], a[9], a[10], a[11]], [a[12], a[13], a[14], a[15]]];
+                    let planar = [a[2], a[3], a[6], a[7], a[8], a[9], a[11], a[14]].iter().all(|v| v.abs() < 1e-9)
+                        && (a[10] - 1.0).abs() < 1e-9
+                        && (a[15] - 1.0).abs() < 1e-9;
+                    used_3d |= !planar;
+                    mat
+                }
+                _ => continue,
+            };
+            m = mul4(&m, &elem);
+        }
+    }
+    if !m.iter().flatten().all(|v| v.is_finite()) {
+        return out;
+    }
+    let op = if !used_3d && m[0][3].abs() < 1e-9 && m[1][3].abs() < 1e-9 && (m[3][3] - 1.0).abs() < 1e-6 {
+        let aff = [m[0][0], m[0][1], m[1][0], m[1][1], m[3][0], m[3][1]];
+        if (aff[0] - 1.0).abs() < 1e-4 && aff[1].abs() < 1e-4 && aff[2].abs() < 1e-4 && (aff[3] - 1.0).abs() < 1e-4 && aff[4].abs() < 1e-4 && aff[5].abs() < 1e-4 {
+            return out;
+        }
+        VisualOp::Affine {
+            matrix: aff,
+            anchor: origin,
+        }
+    } else {
+        let (ax, ay, az) = (origin[0] * w, origin[1] * h, origin_z);
+        let mut p = m;
+        for j in 0..4 {
+            p[3][j] -= ax * m[0][j] + ay * m[1][j] + az * m[2][j];
+        }
+        for row in &mut p {
+            let pw = row[3];
+            row[0] += ax * pw;
+            row[1] += ay * pw;
+            row[2] += az * pw;
+        }
+        let proj = [p[0][0], p[0][1], p[0][3], p[1][0], p[1][1], p[1][3], p[3][0], p[3][1], p[3][3]];
+        const ID: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        if (0..9).all(|i| (proj[i] - ID[i]).abs() < 1e-4) {
+            return out;
+        }
+        VisualOp::Projection {
+            matrix: proj,
+        }
+    };
+    out.composite = Some(Composite::Effect(op, None));
+    out
+}
+
 /// `origin`: page position of the parent's content origin (scroll offset already subtracted).
 fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opacity: f32, params: &SceneParams, out: &mut Vec<Node>) {
     let Ok(&l) = cx.tree.layout(it.id) else { return };
@@ -884,24 +1261,57 @@ fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opaci
     if cx.tree.style(it.id).is_ok_and(|s| s.display == Display::None) {
         return;
     }
-    // ponytail: transform supports translateX/translateY only; scale/rotate/skew are ignored (Scene has no transforms).
-    let (mut tx, mut ty) = (0.0, 0.0);
-    for t in p.get("transform").and_then(Value::as_array).into_iter().flatten() {
-        tx += num(t, "translateX").unwrap_or(0.0);
-        ty += num(t, "translateY").unwrap_or(0.0);
-    }
-    let mut spin = 0.0f32;
-    for t in p.get("transform").and_then(Value::as_array).into_iter().flatten() {
-        let r = t.get("rotateZ").or(t.get("rotate")).and_then(Value::as_str).and_then(angle_deg);
-        spin += r.unwrap_or(0.0);
-    }
-    let (x, y) = (origin.0 + l.location.x as f64 + tx, origin.1 + l.location.y as f64 + ty);
-    let (w, h) = (l.size.width as f64, l.size.height as f64);
     let ViewKind::Rn { component, .. } = &it.node.kind else { return };
+    let (w, h) = (l.size.width as f64, l.size.height as f64);
+    let tr = parse_transform(p, w, h, component);
+    let (mut x, y) = (origin.0 + l.location.x as f64 + tr.tx, origin.1 + l.location.y as f64 + tr.ty);
+    let mut node_parent = parent;
+    if let Some(sm) = &it.screen {
+        let swipe_x = cx.nav_back_x.filter(|&sx| sx > 0.0 && sm.can_swipe).map(|sx| sx.min(w));
+        if let (Some(sx), Some(under)) = (swipe_x, sm.under.as_deref()) {
+            let prev_nb = cx.nav_back_x.take();
+            cx.compute(under.id, w, h, params);
+            paint(cx, under, (origin.0 - 0.30 * (w - sx).max(0.0), origin.1), parent, parent_opacity, params, out);
+            cx.nav_back_x = prev_nb;
+            let mut dim = Node::new(format!("{}#nav-dim", sm.stack), "dim");
+            dim.bounds = Rect { x: origin.0, y: origin.1, w, h };
+            dim.parent = Some(parent);
+            dim.inspect = false;
+            let frac = (1.0 - (sx / w.max(1.0)).clamp(0.0, 1.0)) as f32;
+            dim.fill = Some(Color::rgba(0.0, 0.0, 0.0, 0.10 * frac));
+            out.push(dim);
+        }
+        let bg = if cx.dark { 0.0 } else { 1.0 };
+        let (kind, anim, transparent) = screen_transition(p, component, w, h);
+        let mut wrap = Node::new(format!("{}#nav-screen-{}", sm.stack, it.node.id), kind);
+        wrap.bounds = Rect { x: origin.0 + swipe_x.unwrap_or(0.0), y: origin.1, w, h };
+        wrap.parent = Some(parent);
+        wrap.inspect = false;
+        wrap.nav_depth = Some(sm.depth);
+        if !transparent {
+            wrap.fill = Some(Color::rgba(bg, bg, bg, 1.0));
+        }
+        wrap.shadow = swipe_x.map(|_| Shadow { color: Color::rgba(0.0, 0.0, 0.0, 0.18), radius: 14.0, dx: -4.0, dy: 0.0 });
+        wrap.anim = anim;
+        node_parent = out.len();
+        out.push(wrap);
+        x += swipe_x.unwrap_or(0.0);
+    }
+    let spin = tr.spin;
+    if let Some(comp) = tr.composite {
+        let mut wrap = Node::new(format!("{}#xform", it.node.id), "visual_op");
+        wrap.bounds = Rect { x, y, w, h };
+        wrap.parent = Some(node_parent);
+        wrap.inspect = false;
+        wrap.composite = Some(Box::new(comp));
+        node_parent = out.len();
+        out.push(wrap);
+    }
     let mut n = Node::new(&it.node.id, "view");
     n.bounds = Rect { x, y, w, h };
-    n.parent = Some(parent);
+    n.parent = Some(node_parent);
     n.tag = it.node.id.parse().ok();
+    n.nav_back = it.stack_back;
     n.opacity = (num(p, "opacity").unwrap_or(1.0) as f32).clamp(0.0, 1.0) * parent_opacity;
     n.fill = cx.color(p.get("backgroundColor"));
     let black = Color::rgba(0.0, 0.0, 0.0, 1.0);
@@ -913,6 +1323,7 @@ fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opaci
         n.clip_radius = Some(n.radius);
     }
     let (mut ox, mut oy) = (x, y);
+    let mut next_pull_y = 0.0;
     if scroll_view {
         n.kind = "scroll";
         n.scroll_disabled = p.get("scrollEnabled").and_then(Value::as_bool) == Some(false);
@@ -928,8 +1339,51 @@ fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opaci
         // `contentOffset` is only the initial offset: any host scroll state wins.
         let initial = p.get("contentOffset").map_or((0.0, 0.0), |o| (num(o, "x").unwrap_or(0.0), num(o, "y").unwrap_or(0.0)));
         let off = params.scroll.get(&it.node.id).copied().unwrap_or(initial);
-        let off = (off.0.clamp(0.0, max.0), off.1.clamp(0.0, max.1));
-        n.scroll = Some(ScrollInfo { vertical, offset: off, max, snap: None, content: Some(content), page: None, aligned: false });
+        let off = if params.overscroll {
+            if vertical { (off.0.clamp(0.0, max.0), off.1) } else { (off.0, off.1.clamp(0.0, max.1)) }
+        } else {
+            (off.0.clamp(0.0, max.0), off.1.clamp(0.0, max.1))
+        };
+        let bounces = p.get("bounces").and_then(Value::as_bool).unwrap_or(true);
+        let deceleration_rate = match p.get("decelerationRate") {
+            Some(Value::String(s)) if s == "fast" => 0.99,
+            Some(Value::Number(v)) => v.as_f64().filter(|d| d.is_finite() && *d > 0.0 && *d < 1.0).unwrap_or(0.998),
+            _ => 0.998,
+        };
+        let snap_offsets = p.get("snapToOffsets").and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_f64).filter(|v| v.is_finite()).collect())
+            .unwrap_or_default();
+        let snap_alignment = match p.get("snapToAlignment").and_then(Value::as_str) {
+            Some("center") => SnapAlignment::Center,
+            Some("end") => SnapAlignment::End,
+            _ => SnapAlignment::Start,
+        };
+        let shows_indicators = if vertical {
+            p.get("showsVerticalScrollIndicator").and_then(Value::as_bool).unwrap_or(true)
+        } else {
+            p.get("showsHorizontalScrollIndicator").and_then(Value::as_bool).unwrap_or(true)
+        };
+        n.scroll = Some(ScrollInfo {
+            vertical,
+            offset: off,
+            max,
+            content: Some(content),
+            page: (p.get("pagingEnabled").and_then(Value::as_bool) == Some(true)).then_some(if vertical { h } else { w }),
+            bounces,
+            bounce_horizontal: !vertical && bounces,
+            bounce_vertical: vertical && bounces,
+            always_bounce_horizontal: p.get("alwaysBounceHorizontal").and_then(Value::as_bool).unwrap_or(false),
+            always_bounce_vertical: p.get("alwaysBounceVertical").and_then(Value::as_bool).unwrap_or(false),
+            deceleration_rate,
+            snap_interval: num(p, "snapToInterval").filter(|v| *v > 0.0),
+            snap_offsets,
+            snap_alignment,
+            shows_indicators,
+            ..ScrollInfo::default()
+        });
+        if vertical && !refreshing && off.1 < 0.0 {
+            next_pull_y = off.1;
+        }
         (ox, oy) = (x - off.0, y - off.1 + it_top);
     }
     if let Some(g) = p.get("experimental_backgroundImage").and_then(Value::as_array).and_then(|a| a.first()) {
@@ -1019,10 +1473,19 @@ fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opaci
         }
         "PullToRefreshView" => {
             // The spinner sits centred in the open band above the content (`origin` is the content's, shifted by the band).
+            let c = cx.color(p.get("tintColor")).unwrap_or(if cx.dark { REFRESH_TINT.1 } else { REFRESH_TINT.0 });
             if p.get("refreshing").and_then(Value::as_bool) == Some(true) {
-                let c = cx.color(p.get("tintColor")).unwrap_or(if cx.dark { REFRESH_TINT.1 } else { REFRESH_TINT.0 });
                 n.bounds = Rect { x: x + (w - REFRESH_SPINNER) / 2.0, y: y - (REFRESH_H + REFRESH_SPINNER) / 2.0, w: REFRESH_SPINNER, h: REFRESH_SPINNER };
                 n.glyph = Some((Glyph::SpinnerLarge { step: 0, spins: true }, c));
+            } else if cx.pull_y < 0.0 {
+                let pull = (-cx.pull_y).min(REFRESH_H);
+                let progress = (pull / REFRESH_H).clamp(0.0, 1.0);
+                if progress > 0.05 {
+                    let step = (progress * 11.0).round().clamp(0.0, 11.0) as u8;
+                    n.bounds = Rect { x: x + (w - REFRESH_SPINNER) / 2.0, y: y - (pull + REFRESH_SPINNER) / 2.0, w: REFRESH_SPINNER, h: REFRESH_SPINNER };
+                    n.opacity *= progress as f32;
+                    n.glyph = Some((Glyph::SpinnerLarge { step, spins: false }, c));
+                }
             }
             n.kind = "refresh";
         }
@@ -1217,8 +1680,11 @@ fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opaci
             out.push(c);
         }
     }
-    let (saved_inset, saved_rot) = (cx.inset_top, cx.rot);
+    let (saved_inset, saved_rot, saved_pull) = (cx.inset_top, cx.rot, cx.pull_y);
     cx.rot += spin;
+    if scroll_view {
+        cx.pull_y = next_pull_y;
+    }
     let bar_h = it.header.as_ref().map(|hd| rn_nav_height(params, cx.fonts, params.viewport.0, hd.title.as_deref(), hd.large));
     if let Some(bh) = bar_h {
         cx.inset_top = cx.insets.0 + bh;
@@ -1260,10 +1726,17 @@ fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opaci
         arc.glyph = Some((Glyph::AndroidSpinner, cx.color(p.get("colors").and_then(|colors| colors.get(0))).unwrap_or(ANDROID_ACCENT)));
         out.push(arc);
     }
-    (cx.inset_top, cx.rot) = (saved_inset, saved_rot);
+    (cx.inset_top, cx.rot, cx.pull_y) = (saved_inset, saved_rot, saved_pull);
     if let Some(hd) = &it.header {
         let back = hd.back.clone().map(|label| NavBack { action: hd.stack.parse().ok(), label, pill: true });
+        let nav_start = out.len();
         rn_nav_bar(params, cx.fonts, &hd.stack, cx.insets.0, hd.title.as_deref(), hd.large, back, me, out);
+        let shift_x = out[me].bounds.x - origin.0;
+        if shift_x != 0.0 {
+            for node in &mut out[nav_start..] {
+                node.bounds.x += shift_x;
+            }
+        }
     }
     if let Some(t) = it.tabs.as_ref().filter(|t| !t.hidden) {
         rn_tab_bar(params, cx.fonts, &t.bar, &it.node.id, me, eff, out);
@@ -1629,7 +2102,9 @@ mod tests {
         assert_eq!((back.role, back.label.as_deref()), (Role::Button, Some("Fruits")));
         let tabs: Vec<_> = scene.nodes.iter().filter(|n| n.id.starts_with("3#tab-") && n.role == Role::Button).collect();
         assert_eq!(tabs.iter().map(|n| n.label.as_deref().unwrap()).collect::<Vec<_>>(), ["Home", "Explore"]);
-        assert!(tabs[1].fill.is_some() && tabs[0].fill.is_none(), "selected tab has the capsule");
+        let pill = scene.nodes.iter().find(|n| n.id == "3#tabpill").expect("floating tab pill");
+        assert!(pill.fill.is_some() && pill.bounds.x == tabs[1].bounds.x, "selected tab owns the sliding capsule");
+        assert!(tabs.iter().all(|n| n.fill.is_none()), "tab items stay transparent behind the sliding capsule");
         assert!(tabs.iter().all(|n| n.action == Some(3)), "items are hit-testable (the host maps them to SelectTab)");
     }
 
@@ -1896,6 +2371,211 @@ mod tests {
             ios: IosVersion::Ios27, scroll: &scroll, focus: None, overscroll: false, status_bar: true, chrome: Default::default(), sheets: &sheets,
         };
         build_scene(&serde_json::from_value(root).unwrap(), &params, &mut Fonts::new())
+    }
+
+    #[test]
+    fn transforms_2d_3d_and_origin_map_to_composite() {
+        let tree = json!({"kind":"rn","id":"1","component":"RootView","props":{},"children":[
+            {"kind":"rn","id":"2","component":"RCTView","props":{"width":100,"height":40,"backgroundColor":0xffff0000u32,"transform":[{"translateX":12},{"scale":1.5},{"rotate":"45deg"}],"transformOrigin":["0%","50%",0]},"children":[]},
+            {"kind":"rn","id":"3","component":"RCTView","props":{"width":100,"height":40,"transform":[{"perspective":600},{"rotateY":"30deg"}]},"children":[]},
+            {"kind":"rn","id":"4","component":"RCTView","props":{"width":50,"height":20,"transform":[{"translateX":8},{"translateY":-3}]},"children":[]},
+            {"kind":"rn","id":"5","component":"ViewManagerAdapter_SymbolModule","props":{"width":20,"height":20,"name":"chevron.right","transform":[{"rotate":"90deg"}]},"children":[]},
+            {"kind":"rn","id":"6","component":"RCTView","props":{"width":40,"height":20,"transform":[{"scale":1},{"rotateZ":"0deg"}]},"children":[]},
+            {"kind":"rn","id":"7","component":"RCTView","props":{"width":40,"height":20,"transform":[{"perspective":600},{"rotateY":"0deg"}]},"children":[]}
+        ]});
+        let s = presented_tree(tree);
+        let idx = |id: &str| s.nodes.iter().position(|n| n.id == id);
+        let find = |id: &str| s.nodes.iter().find(|n| n.id == id).unwrap();
+        assert!(matches!(find("2#xform").composite.as_deref(), Some(Composite::Effect(VisualOp::Affine { anchor, .. }, None)) if (*anchor == [0.0, 0.5])));
+        assert_eq!(find("2").parent, idx("2#xform"));
+        assert!(find("2").composite.is_none());
+        assert!(matches!(find("3#xform").composite.as_deref(), Some(Composite::Effect(VisualOp::Projection { .. }, None))));
+        assert_eq!(find("3").parent, idx("3#xform"));
+        assert!(find("3").composite.is_none());
+        // Pure translate, quarter-turn chevron, and identity transforms emit no #xform wrapper.
+        assert!(find("4").composite.is_none());
+        assert!(idx("4#xform").is_none());
+        assert_eq!((find("4").bounds.x, find("4").bounds.y), (8.0, 77.0));
+        assert!(find("5").composite.is_none());
+        assert_eq!(find("5").label.as_deref(), Some("chevron.down"));
+        assert!(idx("6#xform").is_none() && find("6").composite.is_none());
+        assert!(idx("7#xform").is_none() && find("7").composite.is_none());
+
+        // Leaf RCTView with transform must still rasterize its fill (not blank white).
+        let leaf_tree: ViewNode = serde_json::from_value(json!({
+            "kind":"rn","id":"1","component":"RootView","props":{},"children":[
+                {"kind":"rn","id":"2","component":"RCTView","props":{"width":60,"height":60,"backgroundColor":0xffff0000u32,"transform":[{"scale":1.5}]},"children":[]}
+            ]
+        })).unwrap();
+        let dev = device(DEFAULT_DEVICE).unwrap();
+        let (scroll, sheets) = (HashMap::new(), HashMap::new());
+        let params = SceneParams {
+            viewport: (200.0, 200.0), device: dev, scale: 1.0, appearance: Appearance::Light, dynamic_type: Default::default(),
+            ios: IosVersion::Ios27, scroll: &scroll, focus: None, overscroll: false, status_bar: false, chrome: Default::default(), sheets: &sheets,
+        };
+        let mut fonts = Fonts::new();
+        let leaf_scene = build_scene(&leaf_tree, &params, &mut fonts);
+        let pm = crate::render(&leaf_scene, &mut fonts, 1.0);
+        let red_pixels = pm.pixels().iter().filter(|p| p.red() > 200 && p.green() < 20 && p.blue() < 20).count();
+        assert!(red_pixels > 3000, "transformed leaf must paint red fill pixels, got {red_pixels}");
+    }
+
+    #[test]
+    fn scroll_props_overscroll_and_pull_to_refresh() {
+        let tree: ViewNode = serde_json::from_value(json!({
+            "kind":"rn","id":"1","component":"RootView","props":{},"children":[
+                {"kind":"rn","id":"7","component":"RCTScrollView","props":{
+                    "height":400,"bounces":true,"alwaysBounceVertical":true,"decelerationRate":"fast",
+                    "pagingEnabled":false,"snapToInterval":80,"snapToOffsets":[0,80,160],"snapToAlignment":"center",
+                    "showsVerticalScrollIndicator":false
+                },"children":[
+                    {"kind":"rn","id":"8","component":"PullToRefreshView","props":{"refreshing":false},"children":[]},
+                    {"kind":"rn","id":"9","component":"RCTScrollContentView","props":{},"children":[
+                        {"kind":"rn","id":"10","component":"RCTView","props":{"height":900},"children":[]}
+                    ]}
+                ]}
+            ]
+        })).unwrap();
+        let dev = device(DEFAULT_DEVICE).unwrap();
+        let mut scroll = HashMap::new();
+        scroll.insert("7".to_string(), (0.0, -30.0));
+        let params = SceneParams {
+            viewport: (402.0, 874.0), device: dev, scale: 3.0, appearance: Appearance::Light, dynamic_type: Default::default(),
+            ios: IosVersion::Ios27, scroll: &scroll, focus: None, overscroll: true, status_bar: false, chrome: Default::default(), sheets: &HashMap::new(),
+        };
+        let scene = build_scene(&tree, &params, &mut Fonts::new());
+        let sv = scene.nodes.iter().find(|n| n.id == "7").unwrap();
+        let info = sv.scroll.as_ref().unwrap();
+        assert_eq!(info.offset.1, -30.0);
+        assert!(info.bounces && info.always_bounce_vertical);
+        assert_eq!(info.deceleration_rate, 0.99);
+        assert_eq!(info.snap_interval, Some(80.0));
+        assert_eq!(info.snap_offsets, vec![0.0, 80.0, 160.0]);
+        assert_eq!(info.snap_alignment, SnapAlignment::Center);
+        assert!(!info.shows_indicators);
+        let ptr = scene.nodes.iter().find(|n| n.id == "8").unwrap();
+        assert!(matches!(ptr.glyph, Some((Glyph::SpinnerLarge { spins: false, .. }, _))));
+        assert!(ptr.opacity > 0.1 && ptr.opacity < 1.0);
+    }
+
+    #[test]
+    fn modal_animation_and_page_sheet() {
+        let tree = json!({"kind":"rn","id":"1","component":"RootView","props":{},"children":[
+            {"kind":"rn","id":"2","component":"RCTModalHostView","props":{"visible":true,"animationType":"slide","presentationStyle":"pageSheet"},"children":[
+                {"kind":"rn","id":"3","component":"RCTView","props":{"flex":1},"children":[]}
+            ]},
+            {"kind":"rn","id":"4","component":"RCTModalHostView","props":{"visible":true,"animationType":"fade","transparent":true},"children":[
+                {"kind":"rn","id":"5","component":"RCTView","props":{"flex":1},"children":[]}
+            ]}
+        ]});
+        let s = presented_tree(tree);
+        assert!(s.nodes.iter().any(|n| n.id == "2#scrim" && n.hit_block));
+        let card = s.nodes.iter().find(|n| n.id == "2").unwrap();
+        assert!(card.bounds.y >= 62.0 && card.radius == 40.0 && card.sheet.is_some());
+        let tr = card.anim.as_ref().and_then(|a| a.transition.as_ref()).unwrap();
+        assert!(tr.insertion.offset.is_some());
+        let fade_modal = s.nodes.iter().find(|n| n.id == "4").unwrap();
+        let ftr = fade_modal.anim.as_ref().and_then(|a| a.transition.as_ref()).unwrap();
+        assert_eq!(ftr.insertion.opacity, Some(0.0));
+    }
+
+    #[test]
+    fn native_stack_nav_screen_and_swipe_back() {
+        let screen = |id: &str, title: &str, body: Value| {
+            json!({"kind":"rn","id":id,"component":"RNSScreen","props":{},"children":[
+                {"kind":"rn","id":format!("{id}c"),"component":"RNSScreenContentWrapper","props":{"flex":1},"children":[body]},
+                {"kind":"rn","id":format!("{id}h"),"component":"RNSScreenStackHeaderConfig","props":{"title":title},"children":[]}
+            ]})
+        };
+        let tree: ViewNode = serde_json::from_value(json!({"kind":"rn","id":"1","component":"RootView","props":{},"children":[
+            {"kind":"rn","id":"2","component":"RNSScreenStack","props":{"flex":1},"children":[
+                screen("10", "Root", json!({"kind":"rn","id":"11","component":"RCTView","props":{"flex":1},"children":[]})),
+                screen("20", "Detail", json!({"kind":"rn","id":"21","component":"RCTView","props":{"flex":1},"children":[]}))
+            ]}
+        ]})).unwrap();
+        let dev = device(DEFAULT_DEVICE).unwrap();
+        let chrome = crate::ChromeParams { nav_back_x: Some(100.0), ..Default::default() };
+        let params = SceneParams {
+            viewport: (402.0, 874.0), device: dev, scale: 3.0, appearance: Appearance::Light, dynamic_type: Default::default(),
+            ios: IosVersion::Ios27, scroll: &HashMap::new(), focus: None, overscroll: false, status_bar: true, chrome, sheets: &HashMap::new(),
+        };
+        let s = build_scene(&tree, &params, &mut Fonts::new());
+        let stack = s.nodes.iter().find(|n| n.id == "2").unwrap();
+        assert_eq!(stack.nav_back, Some(2));
+        // Under-screen renders with -0.30 parallax during interactive swipe-back.
+        let under = s.nodes.iter().find(|n| n.id == "11").unwrap();
+        assert!((under.bounds.x - (-0.30 * (402.0 - 100.0))).abs() < 0.01);
+        let nav_wrap = s.nodes.iter().find(|n| n.kind == "nav_screen").unwrap();
+        assert_eq!((nav_wrap.nav_depth, nav_wrap.bounds.x), (Some(2), 100.0));
+        let top = s.nodes.iter().find(|n| n.id == "21").unwrap();
+        assert_eq!(top.bounds.x, 100.0);
+        let back = s.nodes.iter().find(|n| n.id == "2#back").unwrap();
+        assert_eq!(back.bounds.x, 116.0);
+    }
+
+    #[test]
+    fn malformed_transforms_zero_origin_and_edge_deceleration_rates() {
+        let tree = json!({"kind":"rn","id":"1","component":"RootView","props":{},"children":[
+            {"kind":"rn","id":"2","component":"RCTView","props":{"width":0,"height":0,"transform":[],"transformOrigin":[10,10,0]},"children":[]},
+            {"kind":"rn","id":"3","component":"RCTView","props":{"width":50,"height":30,"transform":[{"scale":null},{"rotate":"invalid"},42],"transformOrigin":["50%","50%",0]},"children":[]},
+            {"kind":"rn","id":"4","component":"RCTView","props":{"width":50,"height":30,"transform":[{"translateX":0},{"rotateZ":"0deg"}]},"children":[]},
+            {"kind":"rn","id":"5","component":"RCTScrollView","props":{"height":200,"decelerationRate":-0.5},"children":[
+                {"kind":"rn","id":"6","component":"RCTScrollContentView","props":{},"children":[
+                    {"kind":"rn","id":"7","component":"RCTView","props":{"height":600},"children":[]}
+                ]}
+            ]},
+            {"kind":"rn","id":"8","component":"RCTScrollView","props":{"height":200,"decelerationRate":999.0},"children":[
+                {"kind":"rn","id":"9","component":"RCTScrollContentView","props":{},"children":[
+                    {"kind":"rn","id":"10","component":"RCTView","props":{"height":600},"children":[]}
+                ]}
+            ]},
+            {"kind":"rn","id":"11","component":"RCTScrollView","props":{"height":200,"decelerationRate":"bad"},"children":[
+                {"kind":"rn","id":"12","component":"RCTScrollContentView","props":{},"children":[
+                    {"kind":"rn","id":"13","component":"RCTView","props":{"height":600},"children":[]}
+                ]}
+            ]}
+        ]});
+        let s = presented_tree(tree);
+        for id in ["2", "3", "4"] {
+            let n = s.nodes.iter().find(|n| n.id == id).unwrap();
+            assert!(n.bounds.x.is_finite() && n.bounds.y.is_finite() && n.composite.is_none());
+            assert!(!s.nodes.iter().any(|n| n.id == format!("{id}#xform")));
+        }
+        for id in ["5", "8", "11"] {
+            let rate = s.nodes.iter().find(|n| n.id == id).unwrap().scroll.as_ref().unwrap().deceleration_rate;
+            assert!(rate.is_finite(), "scroll {id} rate={rate}");
+        }
+    }
+
+    #[test]
+    fn deep_nested_screens_and_unicode_rtl_nav_titles() {
+        let screen = |id: &str, title: &str, back_title: Option<&str>| {
+            let mut hprops = serde_json::Map::new();
+            hprops.insert("title".into(), json!(title));
+            if let Some(bt) = back_title {
+                hprops.insert("backTitle".into(), json!(bt));
+            }
+            json!({"kind":"rn","id":id,"component":"RNSScreen","props":{},"children":[
+                {"kind":"rn","id":format!("{id}c"),"component":"RNSScreenContentWrapper","props":{"flex":1},"children":[
+                    {"kind":"rn","id":format!("{id}b"),"component":"RCTView","props":{"flex":1},"children":[]}
+                ]},
+                {"kind":"rn","id":format!("{id}h"),"component":"RNSScreenStackHeaderConfig","props":hprops,"children":[]}
+            ]})
+        };
+        let s = presented_tree(json!({"kind":"rn","id":"1","component":"RootView","props":{},"children":[
+            {"kind":"rn","id":"2","component":"RNSScreenStack","props":{"flex":1},"children":[
+                screen("10", "Root", None),
+                screen("20", "Level 2", Some("Root")),
+                screen("30", "Level 3", Some("Level 2")),
+                screen("40", "الإعدادات ⚙️", Some("رجوع"))
+            ]}
+        ]}));
+        let stack = s.nodes.iter().find(|n| n.id == "2").unwrap();
+        assert_eq!(stack.nav_back, Some(2));
+        let nav_wrap = s.nodes.iter().find(|n| n.kind == "nav_screen").unwrap();
+        assert_eq!(nav_wrap.nav_depth, Some(4));
+        assert!(s.nodes.iter().any(|n| n.text.as_ref().is_some_and(|t| t.text.contains("الإعدادات ⚙️"))));
+        assert!(s.nodes.iter().all(|n| n.bounds.x.is_finite() && n.bounds.y.is_finite()));
     }
 
 }

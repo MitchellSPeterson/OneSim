@@ -116,7 +116,7 @@ final class _Spaces {
         let key: String
         if name.hasPrefix("#scroll") {
             let axis = name.split(separator: ":").dropFirst().first.map(String.init)
-            guard let s = scrolls.filter({ _Spaces.isAncestor($0.path, of: path) && (axis == nil || $0.axis == axis) })
+            guard let s = scrolls.filter({ _Spaces.isAncestor($0.path, of: path) && (axis == nil || $0.axis == axis || $0.axis == "both") })
                 .max(by: { $0.path.count < $1.path.count }) else { return nil }
             key = "\(s.path)#space:#scroll:\(s.axis)"
             if _Runtime.shared.geometries[key] == nil, !wantScroll { wantScroll = true; _Runtime.shared.dirty = true }

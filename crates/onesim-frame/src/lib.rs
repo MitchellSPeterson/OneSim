@@ -461,8 +461,8 @@ impl FrameLoop {
                     self.answered(fonts, step);
                 }
             }
-            GuestMessage::ScrollToId { scroll, target, anchor } if self.framework == Framework::SwiftUi => {
-                self.scroll_to_id(scroll, target, anchor);
+            GuestMessage::ScrollToId { scroll, target, anchor, animated } if self.framework == Framework::SwiftUi => {
+                self.scroll_to_id(scroll, target, anchor, animated);
             }
             m @ (GuestMessage::FocusRequest { .. }
             | GuestMessage::ScrollTo { .. }
@@ -623,7 +623,7 @@ impl FrameLoop {
             focus: self.inter.focus.as_deref(),
             animating: self.anim.is_animating()
                 || self.live_moving
-                || self.inter.scrolling()
+                || self.inter.has_active_motion()
                 || self.inter.holding()
                 || self.clock.guest_due_ms.is_some(),
             awaiting: self.awaiting,
@@ -649,7 +649,22 @@ impl FrameLoop {
         }
         let changed = match self.dirty {
             Dirty::Layout => {
+                let had_kb = self
+                    .target
+                    .as_ref()
+                    .is_some_and(|s| s.nodes.iter().any(|n| n.kind == "keyboard"));
                 self.lay_out(fonts);
+                let has_kb = self
+                    .target
+                    .as_ref()
+                    .is_some_and(|s| s.nodes.iter().any(|n| n.kind == "keyboard"));
+                if had_kb != has_kb {
+                    if let Some(target) = &self.target {
+                        self.anim.update(target);
+                    }
+                } else if let Some(target) = &self.target {
+                    self.anim.sync_layout(target);
+                }
                 self.present();
                 self.presented.is_some()
             }
@@ -661,6 +676,12 @@ impl FrameLoop {
         };
         self.dirty = Dirty::Clean;
         changed
+    }
+
+    /// Whether any finite animation, transition, scroll momentum/bounce, detent snap, or indicator
+    /// fade is currently active (excludes forever-repeating / live spinner loops).
+    pub fn has_finite_animations(&self) -> bool {
+        self.anim.has_finite_animations() || self.inter.has_active_motion()
     }
 
     /// Diagnostics found by [`FrameLoop::refresh`] since the last [`FrameLoop::handle`] or call to this.

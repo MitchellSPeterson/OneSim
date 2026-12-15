@@ -31,6 +31,7 @@ impl Ctx<'_> {
         mode: DisplayMode,
         back: Option<&onesim_protocol::BackButton>,
         chrome: Option<&NavigationChrome>,
+        stack: Option<&onesim_protocol::NavigationStack>,
         content: &ViewNode,
         p: Prop,
         env: Env,
@@ -73,8 +74,9 @@ impl Ctx<'_> {
         let scroller = is_scroller(content);
         let edge_bg = self.semantic(if is_list(content) { Semantic::GroupedBackground } else { Semantic::Background });
         let mut bg = Node::new(&v.id, "navigation");
-        bg.fill = Some(self.semantic(if is_list(content) { Semantic::GroupedBackground } else { Semantic::Background }));
+        bg.fill = (!self.floating).then(|| self.semantic(if is_list(content) { Semantic::GroupedBackground } else { Semantic::Background }));
         bg.label = title.map(str::to_string);
+        bg.nav_back = (!self.in_nav_under).then(|| stack.and_then(|s| s.back_swipe)).flatten();
         let cenv = Env { safe_top: 0.0, bottom_inset: bottom, fg: None, ..env };
         let mut kids = vec![];
         let mut offset = 0.0;
@@ -86,7 +88,7 @@ impl Ctx<'_> {
             if let Some(s) = c.node.as_mut().and_then(|n| n.scroll.as_mut()).filter(|_| large) {
                 s.snap = Some(band);
             }
-            offset = c.node.as_ref().and_then(|n| n.scroll).map_or(0.0, |s| s.offset.1);
+            offset = c.node.as_ref().and_then(|n| n.scroll.as_ref()).map_or(0.0, |s| s.offset.1);
             kids.push((0.0, 0.0, c));
             // Content reaches under the bar once the large title has collapsed.
             if offset > band && bar_h > 0.0 && chrome.navigation_bar_background_visibility != BarVisibility::Hidden {
@@ -160,7 +162,52 @@ impl Ctx<'_> {
             let items = self.toolbar_items(chrome, w, self.margin, true, cenv).items;
             kids.push((0.0, (h - bottom).max(0.0), Lay::new(Size { w, h: bottom_h }, Some(bar), items)));
         }
-        Lay::new(Size { w, h }, Some(bg), kids)
+        if let Some(st) = stack.filter(|_| !self.in_nav_under) {
+            let screen_key = st
+                .screen_id
+                .as_deref()
+                .map(Cow::Borrowed)
+                .unwrap_or_else(|| Cow::Owned(st.depth.to_string()));
+            let mut screen = Node::new(format!("{}#nav-screen-{screen_key}", v.id), "nav_screen");
+            screen.fill = bg.fill;
+            screen.inspect = false;
+            screen.nav_depth = Some(st.depth);
+            let slide = onesim_protocol::TransitionEffect { offset: Some([w, 0.0]), ..Default::default() };
+            screen.anim = Some(Box::new(crate::scene::NodeAnim {
+                transition: Some(TransitionSpec {
+                    insertion: slide.clone(),
+                    removal: slide,
+                    animation: Some(spring_spec(0.35, 0.0)),
+                }),
+                ..Default::default()
+            }));
+            let swipe_x = self
+                .params
+                .chrome
+                .nav_back_x
+                .filter(|&x| x > 0.0 && st.back_swipe.is_some())
+                .map(|x| x.min(w));
+            let mut nav_kids = Vec::new();
+            if let Some(sx) = swipe_x {
+                screen.shadow = Some(Shadow { color: Color::rgba(0.0, 0.0, 0.0, 0.18), radius: 14.0, dx: -4.0, dy: 0.0 });
+                if let Some(under) = st.under.as_deref() {
+                    let prev_under = std::mem::replace(&mut self.in_nav_under, true);
+                    let u_lay = self.view(under, Prop { w: Some(w), h: Some(h) }, env);
+                    self.in_nav_under = prev_under;
+                    nav_kids.push((-0.30 * (w - sx).max(0.0), 0.0, u_lay));
+                }
+                let mut dim = Node::new(format!("{}#nav-dim", v.id), "dim");
+                dim.inspect = false;
+                let frac = (1.0 - (sx / w.max(1.0)).clamp(0.0, 1.0)) as f32;
+                dim.fill = Some(Color::rgba(0.0, 0.0, 0.0, 0.10 * frac));
+                nav_kids.push((0.0, 0.0, Lay::new(Size { w, h }, Some(dim), vec![])));
+            }
+            let screen_lay = Lay::new(Size { w, h }, Some(screen), kids);
+            nav_kids.push((swipe_x.unwrap_or(0.0), 0.0, screen_lay));
+            Lay::new(Size { w, h }, Some(bg), nav_kids)
+        } else {
+            Lay::new(Size { w, h }, Some(bg), kids)
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -393,6 +440,24 @@ impl Ctx<'_> {
         bar.glass = Some(crate::glass::GlassSpec { variant: GlassVariant::Regular, tint: None, interactive: false, blur: None, mix: None, shadow: None, flat: None });
         let (label, accent) = if self.dark { (rgba(255, 255, 255, 1.0), rgba(10, 132, 255, 1.0)) } else { (rgba(0, 0, 0, 1.0), rgba(0, 136, 255, 1.0)) };
         let mut kids = vec![];
+        if !t.items.is_empty() {
+            let sel_idx = t.selected.min(t.items.len() - 1);
+            let mut pill = Node::new(format!("{host}#tabpill"), "tabpill");
+            pill.radius = PILL;
+            pill.inspect = false;
+            // iOS 27 sinks the selection into the bar (tabs-home(-dark).png, ios27); iOS 26 raises it.
+            pill.fill = Some(match (self.dark, self.ios >= IosVersion::Ios27) {
+                (true, true) => rgba(10, 10, 10, 1.0),
+                (false, true) => rgba(225, 225, 231, 1.0),
+                (true, false) => rgba(58, 58, 60, 1.0),
+                (false, false) => rgba(233, 233, 235, 1.0),
+            });
+            pill.anim = Some(Box::new(crate::scene::NodeAnim {
+                animation: Some(spring_spec(0.30, 0.15)),
+                ..Default::default()
+            }));
+            kids.push((4.0 + sel_idx as f64 * 86.0, 4.0, Lay::new(Size { w: 94.0, h: 54.0 }, Some(pill), vec![])));
+        }
         for (i, tab) in t.items.iter().enumerate() {
             let sel = i == t.selected;
             let mut item = Node::new(format!("{host}#tab-{}", tab.key), "button");
@@ -402,14 +467,6 @@ impl Ctx<'_> {
             item.disabled = tab.action == Some(0);
             item.action = tab.action.or_else(|| host.parse().ok()).filter(|_| !item.disabled);
             item.radius = PILL;
-            if sel {
-                // iOS 27 sinks the selection into the bar (tabs-home(-dark).png, ios27); iOS 26 raises it.
-                item.fill = Some(match (self.dark, self.ios >= IosVersion::Ios27) {
-                    (true, true) => rgba(10, 10, 10, 1.0),
-                    (false, true) => rgba(225, 225, 231, 1.0),
-                    (true, false) => rgba(58, 58, 60, 1.0),
-                    (false, false) => rgba(233, 233, 235, 1.0), });
-            }
             let tint = if sel { t.tint.unwrap_or(accent) } else { label };
             let path = if sel { tab.selected_icon.as_ref().or(tab.icon.as_ref()) } else { tab.icon.as_ref() };
             let mut icon = Node::new(format!("{host}#tab-{}#icon", tab.key), "image");
@@ -495,7 +552,7 @@ impl Ctx<'_> {
         let drag = self.scroll.get(&v.id).map_or(idle, |off| off.0);
         let offset = self.clamp_offset(drag, max, w);
         if pages.len() > 1 && pages.iter().any(|page| page.action.is_some()) {
-            n.scroll = Some(ScrollInfo { vertical: false, offset: (offset, 0.0), max: (max, 0.0), snap: None, content: None, page: Some(w), aligned: false });
+            n.scroll = Some(ScrollInfo { vertical: false, offset: (offset, 0.0), max: (max, 0.0), page: Some(w), always_bounce_horizontal: true, ..ScrollInfo::default() });
             n.pager = Some(Box::new(Pager { selected, actions: pages.iter().map(|page| page.action).collect() }));
         }
 

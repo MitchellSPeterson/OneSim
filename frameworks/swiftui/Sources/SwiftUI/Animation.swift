@@ -213,7 +213,7 @@ public struct Spring: Equatable, Hashable, Sendable {
 
     public init(duration: TimeInterval = 0.5, bounce: Double = 0.0) {
         let d = max(duration, 1e-3)
-        let b = min(max(bounce, -1.0), 1.0)
+        let b = min(max(bounce, -0.9999), 0.9999)
         let zeta = b >= 0 ? 1.0 - b : 1.0 / (1.0 + b)
         let k = pow(2.0 * .pi / d, 2.0)
         let c = 2.0 * zeta * k.squareRoot()
@@ -240,8 +240,9 @@ public struct Spring: Equatable, Hashable, Sendable {
     }
     public var settlingDuration: TimeInterval {
         let w0 = (stiffness / mass).squareRoot()
-        let z = max(min(dampingRatio, 1.0), 0.05)
-        return min(max(-log(0.001) / (z * w0), response), 4.0)
+        let z = max(dampingRatio, 0.05)
+        let rate = z > 1.0 + 1e-5 ? w0 * (z - (z * z - 1.0).squareRoot()) : min(z, 1.0) * w0
+        return min(max(-log(0.001) / max(rate, 1e-4), response), 10.0)
     }
 
     public static var smooth: Spring { Spring(duration: 0.5, bounce: 0.0) }
@@ -678,7 +679,7 @@ extension View {
     }
 
     public func animation<V: View>(_ animation: Animation?, @ViewBuilder body: (PlaceholderContentView<Self>) -> V) -> some View {
-        body(PlaceholderContentView(content: self)).animation(animation)
+        body(PlaceholderContentView(isolateAnimationFrom: self)).animation(animation)
     }
 
     public func transaction(_ transform: @escaping (inout Transaction) -> Void) -> some View {
@@ -698,6 +699,15 @@ public struct PlaceholderContentView<Value>: View, _Flattenable {
     let emitChildren: (String) -> [Node]
     init<V: View>(content: V) {
         emitChildren = { path in SwiftUI._children(content, path) }
+    }
+    init<V: View>(isolateAnimationFrom content: V) {
+        emitChildren = { path in
+            SwiftUI._children(content, path).map { node in
+                var n = node
+                n["modifiers"] = ((n["modifiers"] as? [Node]) ?? []) + [["animation": NSNull()]]
+                return n
+            }
+        }
     }
     init(emitChildren: @escaping (String) -> [Node]) {
         self.emitChildren = emitChildren
@@ -1095,6 +1105,7 @@ public struct ContentTransition: Equatable, Sendable {
         case interpolate
         case opacity
         case numericText(countsDown: Bool)
+        case numericTextValue(Double)
         case symbolEffect
     }
     let kind: Kind
@@ -1106,8 +1117,7 @@ public struct ContentTransition: Equatable, Sendable {
         ContentTransition(kind: .numericText(countsDown: countsDown))
     }
     public static func numericText(value: Double) -> ContentTransition {
-        let _ = value
-        return ContentTransition(kind: .numericText(countsDown: false))
+        ContentTransition(kind: .numericTextValue(value))
     }
     public static var symbolEffect: ContentTransition { ContentTransition(kind: .symbolEffect) }
 
@@ -1117,8 +1127,16 @@ public struct ContentTransition: Equatable, Sendable {
         case .interpolate: return "interpolate"
         case .opacity: return "opacity"
         case .numericText(let down): return down ? "numericTextDown" : "numericTextUp"
+        case .numericTextValue: return "numericTextUp"
         case .symbolEffect: return "symbolEffect"
         }
+    }
+
+    func wireName(at path: String, runtime rt: _Runtime) -> String {
+        guard case .numericTextValue(let value) = kind else { return wireName }
+        rt.numTransNow[path] = value
+        if let prev = rt.numTransSeen[path], value < prev { return "numericTextDown" }
+        return "numericTextUp"
     }
 }
 
@@ -1840,9 +1858,13 @@ public struct TimelineView<Schedule: TimelineSchedule, Content: View>: View, _Fl
         var nextDate: Date? = nil
         var iter = schedule.entries(from: now, mode: .normal).makeIterator()
         var steps = 0
-        while let d = iter.next(), steps < 64 {
+        var prevEpoch = -Double.infinity
+        while let d = iter.next(), steps < 100_000 {
             steps += 1
-            if d.timeIntervalSince1970 <= now.timeIntervalSince1970 + 1e-6 {
+            let t = d.timeIntervalSince1970
+            if steps > 1 && t <= prevEpoch + 1e-9 { break }
+            prevEpoch = t
+            if t <= now.timeIntervalSince1970 + 1e-6 {
                 activeDate = d
             } else {
                 nextDate = d

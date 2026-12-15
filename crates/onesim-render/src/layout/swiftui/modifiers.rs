@@ -190,6 +190,15 @@ impl Ctx<'_> {
                 });
                 self.mods(v, rest, p, Env { tint_paint: index, ..env })
             }
+            Modifier::Rotation3d(r) => {
+                let inner = self.mods(v, rest, p, env);
+                let Some(op) = rotation3d_op(r, inner.size.w, inner.size.h) else { return inner };
+                let mut out = self.visual_op(format!("{}#rot3d{}", v.id, rest.len()), op, inner);
+                if let Some(n) = out.node.as_deref_mut() {
+                    self.stamp_node(n, env);
+                }
+                out
+            }
             Modifier::Effect(_) => {
                 let start = rest.iter().rposition(|m| !matches!(m, Modifier::Effect(_))).map_or(0, |i| i + 1);
                 let inner = self.mods(v, &mods[..start], p, env);
@@ -350,6 +359,9 @@ impl Ctx<'_> {
             | Modifier::ListLayout(_)
             | Modifier::ContentMargins(_)
             | Modifier::ScrollIndicators(_)
+            | Modifier::ScrollBounceBehavior(_)
+            | Modifier::ScrollDisabled(_)
+            | Modifier::ScrollClipDisabled(_)
             | Modifier::ScrollRefresh(_)
             | Modifier::ScrollTargetBehavior(_)
             | Modifier::ScrollPosition => self.mods(v, rest, p, env),
@@ -610,7 +622,7 @@ impl Ctx<'_> {
             ViewKind::Empty | ViewKind::Rn { .. } | ViewKind::Compose { .. } => Lay::new(Size::default(), Some(Node::new(&v.id, "empty")), vec![]),
             // Only the root's presentation layer is drawn (see `layout`); nested, it is transparent.
             ViewKind::Presentation { content, .. } => self.view(content, p, env),
-            ViewKind::Scroll { axis, child, .. } => self.scroll(v, *axis == Axis::Vertical, child, p, env),
+            ViewKind::Scroll { axis, child, .. } => self.scroll(v, *axis, child, p, env),
             ViewKind::Grid { alignment, horizontal_spacing, vertical_spacing, rows } => {
                 self.grid(v, *alignment, *horizontal_spacing, *vertical_spacing, rows, p, child_env)
             }
@@ -624,8 +636,8 @@ impl Ctx<'_> {
             ViewKind::PageTabView { selected, pages, index_display, index_background } => {
                 self.page_tab_view(v, *selected, pages, (*index_display, *index_background), p, child_env)
             }
-            ViewKind::Navigation { title, display_mode, back, chrome, content } => {
-                self.navigation(v, title.as_deref(), *display_mode, back.as_deref(), chrome.as_deref(), content, p, env)
+            ViewKind::Navigation { title, display_mode, back, chrome, stack, content } => {
+                self.navigation(v, title.as_deref(), *display_mode, back.as_deref(), chrome.as_deref(), stack.as_deref(), content, p, env)
             }
             ViewKind::Toggle { is_on, action, label, disabled } => self.toggle(v, *is_on, *action, label, *disabled, p, env),
             ViewKind::Stepper { label, decrement, increment } => self.stepper(v, label, *decrement, *increment, p, env),
@@ -1016,4 +1028,47 @@ pub(super) fn variant_symbol_name(name: &str, bits: u8, known: impl Fn(&str) -> 
     };
     let tries = [(slash, shape, fill), (false, shape, fill), (slash, None, fill), (slash, shape, false), (false, None, fill), (false, shape, false), (slash, None, false)];
     tries.into_iter().map(|(sl, sh, fi)| compose(sl, sh, fi)).find(|n| known(n)).unwrap_or_else(|| name.to_string())
+}
+
+fn rotation3d_op(r: &onesim_protocol::Rotation3dMod, w: f64, h: f64) -> Option<VisualOp> {
+    if !(r.angle.is_finite() && r.axis.iter().all(|v| v.is_finite()) && r.anchor.iter().all(|v| v.is_finite())
+        && r.anchor_z.is_finite() && r.perspective.is_finite())
+    {
+        return None;
+    }
+    let len = (r.axis[0] * r.axis[0] + r.axis[1] * r.axis[1] + r.axis[2] * r.axis[2]).sqrt();
+    if len < 1e-9 || r.angle.abs() < 1e-12 {
+        return None;
+    }
+    let (ux, uy, uz) = (r.axis[0] / len, r.axis[1] / len, r.axis[2] / len);
+    let (s, c) = r.angle.sin_cos();
+    let t = 1.0 - c;
+    // Row-vector rotation matrix around unit axis `u`: v * R = c*v + (1-c)*(u·v)*u + s*(u × v).
+    let rot = [
+        [c + t * ux * ux, t * ux * uy + s * uz, t * ux * uz - s * uy, 0.0],
+        [t * ux * uy - s * uz, c + t * uy * uy, t * uy * uz + s * ux, 0.0],
+        [t * ux * uz + s * uy, t * uy * uz - s * ux, c + t * uz * uz, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let k = if r.perspective != 0.0 { -r.perspective / w.max(h).max(1.0) } else { 0.0 };
+    let persp = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, k], [0.0, 0.0, 0.0, 1.0]];
+    let mut m = [[0.0; 4]; 4];
+    for i in 0..4 {
+        for j in 0..4 {
+            m[i][j] = rot[i][0] * persp[0][j] + rot[i][1] * persp[1][j] + rot[i][2] * persp[2][j] + rot[i][3] * persp[3][j];
+        }
+    }
+    let (ax, ay, az) = (r.anchor[0] * w, r.anchor[1] * h, r.anchor_z);
+    let mut p = m;
+    for j in 0..4 {
+        p[3][j] -= ax * m[0][j] + ay * m[1][j] + az * m[2][j];
+    }
+    for row in &mut p {
+        let pw = row[3];
+        row[0] += ax * pw;
+        row[1] += ay * pw;
+    }
+    Some(VisualOp::Projection {
+        matrix: [p[0][0], p[0][1], p[0][3], p[1][0], p[1][1], p[1][3], p[3][0], p[3][1], p[3][3]],
+    })
 }

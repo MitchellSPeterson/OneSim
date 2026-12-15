@@ -8,7 +8,8 @@ p = subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIP
 def walk(value):
     if isinstance(value, dict):
         yield value
-        for child in value.values():
+        for key, child in value.items():
+            if key == 'under': continue
             yield from walk(child)
     elif isinstance(value, list):
         for child in value:

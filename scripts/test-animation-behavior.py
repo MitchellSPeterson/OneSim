@@ -91,7 +91,7 @@ def start_app(cli, app_path):
 
 
 def test_swiftui_animation(cli, app_path):
-    print("  [1/4] swiftui-animation: matchedGeometryEffect, transition, contentTransition, interruption")
+    print("  [1/7] swiftui-animation: matchedGeometryEffect, transition, contentTransition, interruption")
     sid = start_app(cli, app_path)
 
     # 1. matchedGeometryEffect: Alpha -> Beta slides smoothly across ticks, not single-frame snap.
@@ -187,7 +187,7 @@ def test_swiftui_animation(cli, app_path):
 
 
 def test_swiftui_gestures(cli, app_path):
-    print("  [2/4] swiftui-gestures: incremental drag (@GestureState live tracking) & double-tap")
+    print("  [2/7] swiftui-gestures: incremental drag (@GestureState live tracking) & double-tap")
     sid = start_app(cli, app_path)
     tree0 = cli.call("inspect_ui_tree", {"session_id": sid})["root"]
     drag_node = find_node(tree0, lambda n: n.get("text") == "Drag me")
@@ -216,17 +216,19 @@ def test_swiftui_gestures(cli, app_path):
 
 
 def test_swiftui_showcase(cli, app_path):
-    print("  [3/4] swiftui-showcase: half-sheet drag snap-back vs dismiss, modal hit-testing, scroll momentum")
+    print("  [3/7] swiftui-showcase: half-sheet drag snap-back vs dismiss, modal hit-testing, scroll momentum")
     sid = start_app(cli, app_path)
 
     # Navigate to Controls and open half sheet.
     click_label(cli, sid, "Controls")
+    cli.call("wait", {"session_id": sid, "ms": 450.0})
     tree_ctrl = cli.call("inspect_ui_tree", {"session_id": sid})["root"]
     more_btn = find_node(tree_ctrl, lambda n: n.get("label") == "More" or n.get("text") == "More")
     assert more_btn is not None
     more_x, more_y = center(more_btn)
 
     click_label(cli, sid, "Show half sheet")
+    cli.call("wait", {"session_id": sid, "ms": 450.0})
     tree_sh = cli.call("inspect_ui_tree", {"session_id": sid})["root"]
     open_another = find_node(tree_sh, lambda n: n.get("label") == "Open another" or n.get("text") == "Open another")
     assert open_another is not None, "half sheet should be presented"
@@ -262,7 +264,9 @@ def test_swiftui_showcase(cli, app_path):
     assert back is not None
     bx, by = center(back)
     cli.call("send_pointer_event", {"session_id": sid, "event": {"kind": "click", "x": bx, "y": by}})
+    cli.call("wait", {"session_id": sid, "ms": 450.0})
     click_label(cli, sid, "Long list")
+    cli.call("wait", {"session_id": sid, "ms": 450.0})
     tree_ll = cli.call("inspect_ui_tree", {"session_id": sid})["root"]
     row1 = find_node(tree_ll, lambda n: n.get("text") == "Row 1")
     assert row1 is not None
@@ -290,7 +294,7 @@ def test_swiftui_showcase(cli, app_path):
 
 
 def test_swiftui_tabs(cli, app_path):
-    print("  [4/4] swiftui-tabs: tab switching preserves state & rapid taps")
+    print("  [4/7] swiftui-tabs: tab switching preserves state & rapid taps")
     sid = start_app(cli, app_path)
     # Tab items on iPhone 18 Pro: Home 115,822, Counter 201,822, Settings 287,822
     cli.call("send_pointer_event", {"session_id": sid, "event": {"kind": "click", "x": 201.0, "y": 822.0}})
@@ -308,15 +312,261 @@ def test_swiftui_tabs(cli, app_path):
     cli.call("stop_session", {"session_id": sid})
 
 
+def find_puck(tree):
+    return find_node(
+        tree,
+        lambda n: n.get("kind") == "shape"
+        and abs(n["frame"]["width"] - 44.0) < 2.0
+        and abs(n["frame"]["height"] - 44.0) < 2.0,
+    )
+
+
+def test_swiftui_motion_bench(cli, app_path):
+    print("  [5/7] swiftui-motion-bench: bounce, mid-fling catch, sheet limits, nav swipe-back, spring retargeting")
+    sid = start_app(cli, app_path)
+
+    # 1. Scroll bounce & mid-fling catch & .scrollBounceBehavior(.basedOnSize)
+    row0 = find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("text") == "Scroll Row 0")
+    assert row0 is not None
+    y0 = row0["frame"]["y"]
+
+    # Overscroll drag down from top, then release and verify bounce recovery to y0.
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "begin", "x": 200.0, "y": 450.0, "time_ms": 0.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "move", "x": 200.0, "y": 650.0, "time_ms": 200.0})
+    y_over = find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("text") == "Scroll Row 0")["frame"]["y"]
+    assert y_over > y0 + 50.0, f"expected overscroll down from {y0:.1f}, got {y_over:.1f}"
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "end", "x": 200.0, "y": 650.0, "time_ms": 400.0})
+    cli.call("wait", {"session_id": sid, "ms": 700.0})
+    y_back = find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("text") == "Scroll Row 0")["frame"]["y"]
+    assert abs(y_back - y0) < 1.5, f"overscroll bounce must recover to {y0:.1f}, got {y_back:.1f}"
+
+    # Fast upward flick, let momentum coast, then catch mid-fling and drag opposite direction smoothly.
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "begin", "x": 200.0, "y": 600.0, "time_ms": 1000.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "move", "x": 200.0, "y": 500.0, "time_ms": 1016.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "move", "x": 200.0, "y": 400.0, "time_ms": 1032.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "end", "x": 200.0, "y": 400.0, "time_ms": 1040.0})
+    for _ in range(4):
+        r = cli.call("tick", {"session_id": sid, "dt_ms": 16.0})
+    assert r["animating"], "scroll fling should still be coasting"
+    y_coast = find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("text") == "Scroll Row 0")["frame"]["y"]
+    assert y_coast < y0 - 150.0, f"expected upward fling to scroll row0 far up, got {y_coast:.1f}"
+
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "begin", "x": 200.0, "y": 500.0, "time_ms": 1200.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "move", "x": 200.0, "y": 560.0, "time_ms": 1250.0})
+    y_caught = find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("text") == "Scroll Row 0")["frame"]["y"]
+    assert y_caught > y_coast + 40.0, f"mid-fling catch + drag down must move row0 down from {y_coast:.1f}, got {y_caught:.1f}"
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "end", "x": 200.0, "y": 560.0, "time_ms": 1450.0})
+    cli.call("wait", {"session_id": sid, "ms": 300.0})
+
+    # Short non-overflowing ScrollView (.scrollBounceBehavior(.basedOnSize)): does not bounce.
+    click_label(cli, sid, "Short")
+    short_node = find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("text") == "Short Non-Overflowing Content")
+    assert short_node is not None
+    ys0 = short_node["frame"]["y"]
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "begin", "x": 200.0, "y": 450.0, "time_ms": 1800.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "move", "x": 200.0, "y": 650.0, "time_ms": 1900.0})
+    ys1 = find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("text") == "Short Non-Overflowing Content")["frame"]["y"]
+    assert abs(ys1 - ys0) < 1.0, f"non-overflowing basedOnSize ScrollView must not bounce: {ys0:.1f} -> {ys1:.1f}"
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "end", "x": 200.0, "y": 650.0, "time_ms": 2000.0})
+
+    # 2. Modals tab: detent expand, bounded .large upward stretch, dismiss, locked sheet resistance
+    click_label(cli, sid, "Modals")
+    click_label(cli, sid, "Medium + Large Sheet")
+    cli.call("wait", {"session_id": sid, "ms": 500.0})
+    sh_tree = cli.call("inspect_ui_tree", {"session_id": sid})["root"]
+    sh_node = find_node(sh_tree, lambda n: n.get("kind") == "sheet")
+    assert sh_node is not None and sh_node["frame"]["y"] > 350.0, f"expected initial medium detent, got {sh_node}"
+
+    # Expand medium -> large
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "begin", "x": 200.0, "y": 500.0, "time_ms": 2100.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "move", "x": 200.0, "y": 200.0, "time_ms": 2200.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "end", "x": 200.0, "y": 200.0, "time_ms": 2350.0})
+    cli.call("wait", {"session_id": sid, "ms": 500.0})
+    sh_large = find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("kind") == "sheet")
+    assert sh_large is not None and abs(sh_large["frame"]["y"] - 62.0) < 2.0, f"expected .large top ~62pt, got {sh_large}"
+
+    # Upward drag past .large (-180pt) stays tightly bounded clear of Dynamic Island / status bar.
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "begin", "x": 200.0, "y": 240.0, "time_ms": 2900.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "move", "x": 200.0, "y": 60.0, "time_ms": 3000.0})
+    sh_up = find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("kind") == "sheet")
+    assert sh_up is not None and 46.0 <= sh_up["frame"]["y"] < 62.0, (
+        f".large upward rubber-band top must stay in [46, 62) clear of status bar, got {sh_up['frame']['y']:.1f}"
+    )
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "end", "x": 200.0, "y": 60.0, "time_ms": 3150.0})
+    cli.call("wait", {"session_id": sid, "ms": 500.0})
+
+    # Fast swipe down dismisses detent sheet.
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "begin", "x": 200.0, "y": 180.0, "time_ms": 3700.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "move", "x": 200.0, "y": 420.0, "time_ms": 3748.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "end", "x": 200.0, "y": 640.0, "time_ms": 3796.0})
+    cli.call("wait", {"session_id": sid, "ms": 500.0})
+    assert find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("text") == "Detent Sheet") is None
+
+    # Locked sheet resists downward swipe and remains presented.
+    click_label(cli, sid, "Locked Sheet (No Dismiss)")
+    cli.call("wait", {"session_id": sid, "ms": 500.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "begin", "x": 200.0, "y": 520.0, "time_ms": 4400.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "move", "x": 200.0, "y": 740.0, "time_ms": 4500.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "end", "x": 200.0, "y": 740.0, "time_ms": 4700.0})
+    cli.call("wait", {"session_id": sid, "ms": 500.0})
+    assert find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("text") == "Locked Sheet") is not None
+    click_label(cli, sid, "Close Sheet")
+    cli.call("wait", {"session_id": sid, "ms": 500.0})
+
+    # 3. Controls tab: NavigationStack push + interactive left-edge swipe-back (cancel vs fast flick commit)
+    click_label(cli, sid, "Controls")
+    click_label(cli, sid, "Push Detail Screen")
+    cli.call("wait", {"session_id": sid, "ms": 500.0})
+    pushed0 = find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("text") == "Pushed Screen")
+    assert pushed0 is not None
+    px0 = pushed0["frame"]["x"]
+
+    # Slow <50% drag cancels and snaps back to Detail View.
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "begin", "x": 4.0, "y": 400.0, "time_ms": 5300.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "move", "x": 100.0, "y": 400.0, "time_ms": 5600.0})
+    pushed_mid = find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("text") == "Pushed Screen")
+    assert pushed_mid is not None and pushed_mid["frame"]["x"] > px0 + 80.0
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "end", "x": 100.0, "y": 400.0, "time_ms": 5800.0})
+    cli.call("wait", {"session_id": sid, "ms": 500.0})
+    pushed_rest = find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("text") == "Pushed Screen")
+    assert pushed_rest is not None and abs(pushed_rest["frame"]["x"] - px0) < 1.5, "slow <50% swipe-back must snap back"
+
+    # Fast edge flick commits pop back to Controls Bench.
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "begin", "x": 4.0, "y": 400.0, "time_ms": 6400.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "move", "x": 80.0, "y": 400.0, "time_ms": 6416.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "move", "x": 160.0, "y": 400.0, "time_ms": 6432.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "end", "x": 220.0, "y": 400.0, "time_ms": 6448.0})
+    cli.call("wait", {"session_id": sid, "ms": 500.0})
+    assert find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("text") == "Push Detail Screen") is not None
+
+    # 4. Motion tab: rapid mid-flight spring interruption/retargeting continuity on Animate Puck.
+    click_label(cli, sid, "Motion")
+    puck0 = find_puck(cli.call("inspect_ui_tree", {"session_id": sid})["root"])
+    assert puck0 is not None
+    x_rest = puck0["frame"]["x"]
+    click_label(cli, sid, "Animate Puck")
+    cli.call("tick", {"session_id": sid, "dt_ms": 96.0})
+    puck_mid = find_puck(cli.call("inspect_ui_tree", {"session_id": sid})["root"])
+    assert puck_mid is not None
+    x_mid = puck_mid["frame"]["x"]
+    assert x_mid > x_rest + 20.0, f"puck should move right mid-spring: {x_rest:.1f} -> {x_mid:.1f}"
+    # Retarget back to rest mid-flight -> position must remain continuous, then settle at x_rest.
+    click_label(cli, sid, "Animate Puck")
+    puck_join = find_puck(cli.call("inspect_ui_tree", {"session_id": sid})["root"])
+    assert puck_join is not None and abs(puck_join["frame"]["x"] - x_mid) < 12.0, (
+        f"mid-flight spring retargeting jumped: mid={x_mid:.1f} -> join={puck_join['frame']['x']:.1f}"
+    )
+    cli.call("wait", {"session_id": sid, "ms": 900.0})
+    puck_end = find_puck(cli.call("inspect_ui_tree", {"session_id": sid})["root"])
+    assert puck_end is not None and abs(puck_end["frame"]["x"] - x_rest) < 1.5, f"puck failed to return to {x_rest:.1f}: {puck_end['frame']['x']:.1f}"
+
+    cli.call("stop_session", {"session_id": sid})
+
+
+def test_swiftui_edge_app(cli, app_path):
+    print("  [6/7] swiftui edge-cases: scrollDisabled(true) & unicode/RTL navigationTitle")
+    sid = start_app(cli, app_path)
+    tree0 = cli.call("inspect_ui_tree", {"session_id": sid})["root"]
+    assert find_node(tree0, lambda n: n.get("text") == "الإعدادات ⚙️") is not None, "unicode/RTL navigationTitle missing"
+    row0 = find_node(tree0, lambda n: n.get("text") == "Locked Row 0")
+    assert row0 is not None
+    y0 = row0["frame"]["y"]
+
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "begin", "x": 200.0, "y": 550.0, "time_ms": 0.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "move", "x": 200.0, "y": 300.0, "time_ms": 48.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "end", "x": 200.0, "y": 300.0, "time_ms": 100.0})
+    cli.call("wait", {"session_id": sid, "ms": 300.0})
+    y_after = find_node(cli.call("inspect_ui_tree", {"session_id": sid})["root"], lambda n: n.get("text") == "Locked Row 0")["frame"]["y"]
+    assert abs(y_after - y0) < 1.0, f"scrollDisabled(true) must prevent scrolling: {y0:.1f} -> {y_after:.1f}"
+
+    cli.call("stop_session", {"session_id": sid})
+
+
+def test_swiftui_prism_pulse_drag_follows_orbs(cli, app_path):
+    print("  [7/7] swiftui-prism: Pulse PhaseAnimator orbs follow ScrollView drag & bounce")
+    sid = start_app(cli, app_path)
+    cli.call("wait", {"session_id": sid, "ms": 300.0})
+
+    def read_pulse():
+        tree = cli.call("inspect_ui_tree", {"session_id": sid})["root"]
+        card = find_node(tree, lambda n: n.get("id") == "0/t/0/0/0/0/0")
+        c1 = find_node(tree, lambda n: n.get("id") == "0/t/0/0/0/0/1/0")
+        c2 = find_node(tree, lambda n: n.get("id") == "0/t/0/0/0/0/1/1")
+        assert card is not None and c1 is not None and c2 is not None, "Pulse hero card or circles missing"
+        return card["frame"]["y"], c1["frame"]["y"], c2["frame"]["y"]
+
+    y_card0, y_c1_0, y_c2_0 = read_pulse()
+    rel1_0 = y_c1_0 - y_card0
+    rel2_0 = y_c2_0 - y_card0
+
+    # Drag ScrollView downward (rubber-band overscroll) and hold without lifting.
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "begin", "x": 200.0, "y": 300.0, "time_ms": 300.0})
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "move", "x": 200.0, "y": 460.0, "time_ms": 332.0})
+    y_card_drag, y_c1_drag, y_c2_drag = read_pulse()
+    assert y_card_drag >= y_card0 + 60.0, f"expected card to overscroll down >= 60pt: {y_card0:.1f} -> {y_card_drag:.1f}"
+    assert abs((y_c1_drag - y_card_drag) - rel1_0) < 2.0, (
+        f"circle 1 drifted from card during drag: rel {rel1_0:.1f} -> {y_c1_drag - y_card_drag:.1f}"
+    )
+    assert abs((y_c2_drag - y_card_drag) - rel2_0) < 2.0, (
+        f"circle 2 drifted from card during drag: rel {rel2_0:.1f} -> {y_c2_drag - y_card_drag:.1f}"
+    )
+
+    # Wait 300ms while still held: circles continue animating locally relative to the held card.
+    cli.call("wait", {"session_id": sid, "ms": 300.0})
+    y_card_hold, y_c1_hold, y_c2_hold = read_pulse()
+    assert abs(y_card_hold - y_card_drag) < 1.5, f"held card drifted: {y_card_drag:.1f} -> {y_card_hold:.1f}"
+    assert abs((y_c1_hold - y_card_hold) - rel1_0) < 30.0, f"held circle 1 escaped card: {y_c1_hold - y_card_hold:.1f}"
+    assert abs((y_c2_hold - y_card_hold) - rel2_0) < 30.0, f"held circle 2 escaped card: {y_c2_hold - y_card_hold:.1f}"
+
+    # Release and let rubber-band bounce recover; circles return with the card.
+    cli.call("send_drag_phase", {"session_id": sid, "phase": "end", "x": 200.0, "y": 460.0, "time_ms": 650.0})
+    cli.call("wait", {"session_id": sid, "ms": 600.0})
+    y_card_back, y_c1_back, y_c2_back = read_pulse()
+    assert abs(y_card_back - y_card0) < 1.5, f"card failed to bounce back to {y_card0:.1f}: {y_card_back:.1f}"
+    assert abs((y_c1_back - y_card_back) - rel1_0) < 35.0
+    assert abs((y_c2_back - y_card_back) - rel2_0) < 35.0
+
+    cli.call("stop_session", {"session_id": sid})
+
+
+EDGE_CASE_SWIFT = """import SwiftUI
+
+@main
+struct EdgeCaseApp: App {
+    var body: some Scene {
+        WindowGroup {
+            NavigationStack {
+                ScrollView {
+                    VStack(spacing: 12) {
+                        ForEach(0..<30, id: \\.self) { i in
+                            Text("Locked Row \\(i)").frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                        }
+                    }
+                    .padding(16)
+                }
+                .scrollDisabled(true)
+                .navigationTitle("الإعدادات ⚙️")
+            }
+        }
+    }
+}
+"""
+
+
 def main():
     subprocess.run(["cargo", "build", "-q", "-p", "onesim-cli"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(prefix="onesim-anim-behavior-") as tmp:
         tmp = Path(tmp)
+        edge_src = tmp / "edge-src"
+        edge_src.mkdir()
+        (edge_src / "EdgeCaseApp.swift").write_text(EDGE_CASE_SWIFT)
         apps = {
             "animation": tmp / "animation",
             "gestures": tmp / "gestures",
             "showcase": tmp / "showcase",
             "tabs": tmp / "tabs",
+            "motion-bench": tmp / "motion-bench",
+            "prism": tmp / "prism",
         }
         for name, out in apps.items():
             subprocess.run(
@@ -325,6 +575,13 @@ def main():
                 check=True,
                 stdout=subprocess.DEVNULL,
             )
+        apps["edge"] = tmp / "edge"
+        subprocess.run(
+            [str(ROOT / "scripts/build-swift-app.sh"), str(edge_src), str(apps["edge"])],
+            cwd=ROOT,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
         print("Running SwiftUI animation & interactive behavior suite:")
         cli = OneSimClient()
         try:
@@ -332,9 +589,12 @@ def main():
             test_swiftui_gestures(cli, apps["gestures"])
             test_swiftui_showcase(cli, apps["showcase"])
             test_swiftui_tabs(cli, apps["tabs"])
+            test_swiftui_motion_bench(cli, apps["motion-bench"])
+            test_swiftui_edge_app(cli, apps["edge"])
+            test_swiftui_prism_pulse_drag_follows_orbs(cli, apps["prism"])
         finally:
             cli.close()
-    print("All 4 SwiftUI animation & behavior suites passed.")
+    print("All 7 SwiftUI animation & behavior suites passed.")
     return 0
 
 

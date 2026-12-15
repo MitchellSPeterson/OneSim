@@ -571,7 +571,7 @@ mod tests {
         let line = std::ffi::CString::new(r#"{"type":"scroll_to_id","scroll":"s","target":"row12"}"#).unwrap();
         assert_eq!(unsafe { simcore_send_line(line.as_ptr()) }, 0);
         linked::submit(true);
-        let offset = with(|s| s.scene().unwrap().nodes.iter().find(|n| n.id == "s").unwrap().scroll.unwrap().offset.1);
+        let offset = with(|s| s.scene().unwrap().nodes.iter().find(|n| n.id == "s").unwrap().scroll.as_ref().unwrap().offset.1);
         assert_eq!(offset, 1200.0);
         let lines = linked::LINES.with(|l| l.borrow().clone());
         assert!(lines.iter().any(|l| l["type"] == "scroll_position" && l["target"] == "row12"), "the writeback follows: {lines:?}");

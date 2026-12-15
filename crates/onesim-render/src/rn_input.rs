@@ -23,12 +23,13 @@ pub enum Out {
     Effect(Effect),
 }
 
-/// What the input functions read: the scene being touched, the tree it came from, and the software keyboard's
-/// height while shown (`look::keyboard_height`).
+/// What the input functions read: the scene being touched, the tree it came from, the software keyboard's
+/// height while shown (`look::keyboard_height`), and the deterministic session clock (`clock_ms`).
 pub struct RnCtx<'a> {
     pub scene: &'a Scene,
     pub root: &'a ViewNode,
     pub keyboard: f64,
+    pub clock_ms: f64,
 }
 
 /// Who a live drag belongs to.
@@ -44,8 +45,8 @@ enum DragOwner {
     /// finger point (x, y, t). `asked`: the finger passed the slop along a scroller's axis at (x, y, t) and the guest
     /// was sent `touch_ask` number `seq`; its `touch_answer` (or `ANSWER_TIMEOUT_MS` of silence) decides.
     Pending { x: f64, y: f64, last: (f64, f64, f64), asked: Option<Asked> },
-    /// The React Native scroller took the pan; the host scrolls it.
-    Scroll,
+    /// The React Native scroller took the pan; the host scrolls it (`simultaneous` keeps JS touches active too).
+    Scroll { simultaneous: bool },
 }
 
 /// A `touch_ask` waiting for its answer: its number and the finger point (x, y, t) where the slop was passed.
@@ -75,15 +76,13 @@ pub struct RnInput {
     sent_frames: BTreeMap<String, [f64; 4]>,
 }
 
-use crate::interaction::now_ms;
-
 fn touch_message(phase: TouchPhase, n: &Node, x: f64, y: f64, timestamp: f64) -> HostMessage {
     HostMessage::Touch { phase, tag: n.tag.unwrap_or(0), x, y, lx: x - n.bounds.x, ly: y - n.bounds.y, timestamp }
 }
 
 /// A `scroll` event for the scroller `n` at `offset` (none if `n` is not a React Native scroller).
 fn scroll_message(n: &Node, phase: ScrollPhase, offset: (f64, f64)) -> Option<Out> {
-    let info = n.scroll?;
+    let info = n.scroll.as_ref()?;
     let tag = n.id.parse::<u64>().ok()?;
     let (content_width, content_height) =
         info.content.unwrap_or(if info.vertical { (n.bounds.w, n.bounds.h + info.max.1) } else { (n.bounds.w + info.max.0, n.bounds.h) });
@@ -184,14 +183,14 @@ impl RnInput {
             if effect == Effect::Redraw {
                 let new = hit.as_ref().and_then(|h| inter.scroll.get(h)).copied();
                 if let (Some(n), Some(new)) = (n, new) {
-                    let old = n.scroll.map_or(new, |i| i.offset);
+                    let old = n.scroll.as_ref().map_or(new, |i| i.offset);
                     out.extend([(ScrollPhase::Begin, old), (ScrollPhase::Scroll, new), (ScrollPhase::End, new)].into_iter().filter_map(|(p, o)| scroll_message(n, p, o)));
                 }
             } else if let Some(n) = n {
                 // Pulled down past the top: iOS reports the rubber-band overscroll as a negative offset (a RefreshControl
                 // fires on it); the content springs back to 0 on release.
                 // ponytail: no rubber-band drawing, the overscroll is only reported.
-                if n.scroll.is_some_and(|i| i.vertical && i.offset.1 <= 0.0) && pull < 0.0 {
+                if n.scroll.as_ref().is_some_and(|i| i.vertical && i.offset.1 <= 0.0) && pull < 0.0 {
                     out.extend([(ScrollPhase::Begin, (0.0, 0.0)), (ScrollPhase::Scroll, (0.0, pull)), (ScrollPhase::End, (0.0, 0.0))].into_iter().filter_map(|(p, o)| scroll_message(n, p, o)));
                 }
             }
@@ -239,7 +238,7 @@ impl RnInput {
     fn touch(&mut self, inter: &mut Interaction, cx: &RnCtx, ev: PointerEvent) -> (Option<String>, bool, Vec<Out>) {
         let scene = cx.scene;
         let hit = scene.hit_test(ev.x, ev.y).map(|i| &scene.nodes[i]);
-        let now = now_ms();
+        let now = cx.clock_ms;
         let send = |phase, n: &Node, x, y, t, wait| Out::Send(touch_message(phase, n, x, y, t), wait);
         let mut target = hit;
         let mut out = vec![];
@@ -265,6 +264,32 @@ impl RnInput {
                 target = self.touch.take().and_then(|t| scene.nodes.iter().find(|n| n.tag == Some(t))).or(hit);
                 if let Some(n) = target.filter(|n| n.tag.is_some()) {
                     out.push(send(TouchPhase::End, n, ev.x, ev.y, now, Wait::Settle));
+                }
+            }
+            PointerKind::DoubleClick => {
+                if let Some(n) = hit.filter(|n| n.tag.is_some()) {
+                    let mut t = now;
+                    for i in 0..2 {
+                        out.push(send(TouchPhase::Start, n, ev.x, ev.y, t, Wait::None));
+                        t += 48.0;
+                        let wait = if i == 1 { Wait::Settle } else { Wait::None };
+                        out.push(send(TouchPhase::End, n, ev.x, ev.y, t, wait));
+                        t += 100.0;
+                    }
+                }
+            }
+            PointerKind::LongPress => {
+                if let Some(n) = hit.filter(|n| n.tag.is_some()) {
+                    let dur_s = ev.duration.unwrap_or(1.0);
+                    let dur = if dur_s.is_finite() { dur_s.max(0.0) * 1000.0 } else { 1000.0 };
+                    let end = now + dur;
+                    out.push(send(TouchPhase::Start, n, ev.x, ev.y, now, Wait::None));
+                    let mut t = now + 50.0;
+                    while t < end {
+                        out.push(send(TouchPhase::Move, n, ev.x, ev.y, t, Wait::None));
+                        t += 50.0;
+                    }
+                    out.push(send(TouchPhase::End, n, ev.x, ev.y, end, Wait::Settle));
                 }
             }
             _ => {
@@ -304,6 +329,7 @@ impl RnInput {
             (DragPhase::Begin, _) => {
                 let hit = scene.hit_test(x, y);
                 self.drag = match scene.scroll_target(x, y) {
+                    _ if Interaction::has_nav_back(scene, x, y) => DragOwner::Native,
                     _ if hit.is_some_and(|i| scene.nodes[i].role == Role::Slider) => DragOwner::Native,
                     Some(i) if scene.nodes[i].tag.is_some() => DragOwner::Pending { x, y, last: (x, y, t_ms), asked: None },
                     Some(_) => DragOwner::Native,
@@ -328,7 +354,7 @@ impl RnInput {
                     let (dx, dy) = (x - sx, y - sy);
                     let vertical = dy.abs() > dx.abs();
                     let along = if vertical { dy.abs() } else { dx.abs() };
-                    let target = scene.scroll_target_where(sx, sy, |n| n.tag.is_some() && n.scroll.is_some_and(|s| s.vertical == vertical));
+                    let target = scene.scroll_target_where(sx, sy, |n| n.tag.is_some() && n.scroll.as_ref().is_some_and(|s| s.vertical == vertical));
                     if let Some(i) = target.filter(|_| along >= crate::interaction::PAN_SLOP) {
                         self.asks += 1;
                         self.scroller = Some(scene.nodes[i].id.clone());
@@ -338,20 +364,41 @@ impl RnInput {
                 }
                 self.drag = DragOwner::Pending { x: sx, y: sy, last: (x, y, t_ms), asked };
                 if asked.is_some_and(|a| t_ms - a.t > ANSWER_TIMEOUT_MS) {
-                    out.extend(self.decide(inter, scene, false));
+                    out.extend(self.decide(inter, scene, false, false));
                 }
             }
             (DragPhase::Move, DragOwner::Js) => out.extend(touch(TouchPhase::Move, self.touch)),
-            (DragPhase::Move, DragOwner::Native | DragOwner::Scroll) => {
+            (DragPhase::Move, DragOwner::Native) => {
                 out.push(Out::Effect(inter.drag(scene, phase, x, y, t_ms)));
                 out.extend(self.scrolled(inter, scene));
             }
-            (DragPhase::End, DragOwner::Native) => out.push(Out::Effect(inter.drag(scene, phase, x, y, t_ms))),
-            (DragPhase::End, DragOwner::Scroll) => {
+            (DragPhase::Move, DragOwner::Scroll { simultaneous }) => {
                 out.push(Out::Effect(inter.drag(scene, phase, x, y, t_ms)));
                 out.extend(self.scrolled(inter, scene));
+                if simultaneous {
+                    out.extend(touch(TouchPhase::Move, self.touch));
+                }
+            }
+            (DragPhase::End, DragOwner::Native) => {
+                let eff = inter.drag(scene, phase, x, y, t_ms);
+                if let Effect::Action { id, .. } = eff {
+                    if scene.nodes.iter().any(|n| n.nav_back == Some(id)) {
+                        out.push(Out::Send(HostMessage::NativeBack { tag: id }, Wait::Settle));
+                    } else {
+                        out.push(Out::Effect(eff));
+                    }
+                } else {
+                    out.push(Out::Effect(eff));
+                }
+            }
+            (DragPhase::End, DragOwner::Scroll { simultaneous }) => {
+                out.push(Out::Effect(inter.drag(scene, phase, x, y, t_ms)));
+                out.extend(self.scrolled(inter, scene));
+                if simultaneous {
+                    out.extend(touch(TouchPhase::End, self.touch.take()));
+                }
                 if let Some(n) = self.scroller.take().and_then(|id| scene.nodes.iter().find(|n| n.id == id)) {
-                    let off = inter.scroll.get(&n.id).copied().or(n.scroll.map(|i| i.offset)).unwrap_or_default();
+                    let off = inter.scroll.get(&n.id).copied().or(n.scroll.as_ref().map(|i| i.offset)).unwrap_or_default();
                     // A fling or bounce carries on: its end is reported by `scrolled` once it stops.
                     let fling = inter.moving(&n.id);
                     out.extend(scroll_message(n, if fling { ScrollPhase::Release } else { ScrollPhase::End }, off));
@@ -376,13 +423,13 @@ impl RnInput {
     /// owns settles as if lifted at rest.
     pub fn cancel(&mut self, inter: &mut Interaction, cx: &RnCtx, x: f64, y: f64, t_ms: Option<f64>) -> Vec<Out> {
         let scene = cx.scene;
-        let t_ms = t_ms.unwrap_or_else(now_ms);
+        let t_ms = t_ms.unwrap_or(cx.clock_ms);
         let mut out = vec![];
-        if matches!(self.drag, DragOwner::Native | DragOwner::Scroll) {
+        if matches!(self.drag, DragOwner::Native | DragOwner::Scroll { .. }) {
             out.push(Out::Effect(inter.cancel_touches(scene)));
             out.extend(self.scrolled(inter, scene));
             if let Some(n) = self.scroller.take().and_then(|id| scene.nodes.iter().find(|n| n.id == id)) {
-                let off = inter.scroll.get(&n.id).copied().or(n.scroll.map(|i| i.offset)).unwrap_or_default();
+                let off = inter.scroll.get(&n.id).copied().or(n.scroll.as_ref().map(|i| i.offset)).unwrap_or_default();
                 out.extend(scroll_message(n, ScrollPhase::End, off));
             }
         }
@@ -398,7 +445,7 @@ impl RnInput {
     /// lift must not end a touch JS already cancelled). A scroll the host owns settles at rest.
     pub fn forget_touches(&mut self, inter: &mut Interaction, scene: &Scene) -> Vec<Out> {
         let mut out = vec![];
-        if matches!(self.drag, DragOwner::Native | DragOwner::Scroll) {
+        if matches!(self.drag, DragOwner::Native | DragOwner::Scroll { .. }) {
             out.push(Out::Effect(inter.cancel_touches(scene)));
             out.extend(self.scrolled(inter, scene));
         }
@@ -412,17 +459,19 @@ impl RnInput {
     /// it, a blocking JS responder contains the scroller (RCTScrollView's `_shouldDisableScrollInteraction`) or the
     /// scroller is gone; otherwise the scroller takes the pan from where the finger passed the slop (the content lags
     /// the finger by the slop, as UIScrollView's does) to the latest finger point.
-    fn decide(&mut self, inter: &mut Interaction, scene: &Scene, captured: bool) -> Vec<Out> {
+    fn decide(&mut self, inter: &mut Interaction, scene: &Scene, captured: bool, simultaneous: bool) -> Vec<Out> {
         let DragOwner::Pending { last: (lx, ly, lt), asked: Some(a), .. } = self.drag else { return vec![] };
         let i = self.scroller.as_ref().and_then(|id| scene.nodes.iter().position(|n| &n.id == id));
         let Some(i) = i.filter(|&i| !captured && !self.blocker.is_some_and(|b| blocked_by(scene, i, b))) else {
             self.drag = DragOwner::Js;
             return vec![];
         };
-        self.drag = DragOwner::Scroll;
+        self.drag = DragOwner::Scroll { simultaneous };
         let mut out = vec![];
-        let n = self.touch.take().and_then(|t| scene.nodes.iter().find(|n| n.tag == Some(t)));
-        out.extend(n.map(|n| Out::Send(touch_message(TouchPhase::Cancel, n, lx, ly, lt), Wait::None)));
+        if !simultaneous {
+            let n = self.touch.take().and_then(|t| scene.nodes.iter().find(|n| n.tag == Some(t)));
+            out.extend(n.map(|n| Out::Send(touch_message(TouchPhase::Cancel, n, lx, ly, lt), Wait::None)));
+        }
         // The innermost scroller goes through `drag` (a sheet's drag arbitration included); an outer one directly.
         out.push(Out::Effect(if scene.scroll_target(a.x, a.y) == Some(i) {
             inter.drag(scene, DragPhase::Begin, a.x, a.y, a.t)
@@ -430,7 +479,7 @@ impl RnInput {
             inter.begin_scroll(scene, i, a.x, a.y, a.t)
         }));
         let n = &scene.nodes[i];
-        out.extend(scroll_message(n, ScrollPhase::Begin, n.scroll.map_or((0.0, 0.0), |s| s.offset)));
+        out.extend(scroll_message(n, ScrollPhase::Begin, n.scroll.as_ref().map_or((0.0, 0.0), |s| s.offset)));
         out.push(Out::Effect(inter.drag(scene, DragPhase::Move, lx, ly, lt)));
         out.extend(self.scrolled(inter, scene));
         out
@@ -444,7 +493,7 @@ impl RnInput {
         }
         let mut out = vec![];
         for n in scene.nodes.iter().filter(|n| n.tag.is_some()) {
-            if let (Some(info), Some(&new)) = (n.scroll, inter.scroll.get(&n.id)) {
+            if let (Some(info), Some(&new)) = (n.scroll.as_ref(), inter.scroll.get(&n.id)) {
                 if new != info.offset {
                     out.extend(scroll_message(n, ScrollPhase::Scroll, new));
                 }
@@ -496,19 +545,27 @@ impl RnInput {
                     self.blocker = tag;
                     continue;
                 }
-                GuestMessage::TouchAnswer { ask, captured } => {
+                GuestMessage::TouchAnswer { ask, captured, simultaneous } => {
                     if !matches!(self.drag, DragOwner::Pending { asked: Some(a), .. } if a.seq == ask) {
                         continue; // a drag that already ended or was decided
                     }
-                    out.extend(self.decide(inter, scene, captured));
+                    out.extend(self.decide(inter, scene, captured, simultaneous));
                 }
-                GuestMessage::ScrollTo { tag, x, y } => {
+                GuestMessage::ScrollTo { tag, x, y, animated } => {
                     let tag_str = tag.to_string();
                     let Some(n) = scene.nodes.iter().find(|n| n.id == tag_str && n.scroll.is_some()) else { continue };
-                    let max = n.scroll.map_or((0.0, 0.0), |i| i.max);
+                    let info = n.scroll.as_ref().expect("scroll_target");
+                    let max = info.max;
                     let off = (x.resolve(max.0).clamp(0.0, max.0), y.resolve(max.1).clamp(0.0, max.1));
-                    inter.scroll.insert(n.id.clone(), off);
-                    out.extend(scroll_message(n, ScrollPhase::End, off));
+                    if animated {
+                        let cur = inter.scroll.get(&n.id).copied().unwrap_or(info.offset);
+                        inter.scroll_to_animated(n.id.clone(), cur, off, info.vertical);
+                        out.extend(scroll_message(n, ScrollPhase::Release, cur));
+                        self.fling = Some(n.id.clone());
+                    } else {
+                        inter.scroll.insert(n.id.clone(), off);
+                        out.extend(scroll_message(n, ScrollPhase::End, off));
+                    }
                 }
                 _ => {}
             }
@@ -596,7 +653,7 @@ mod tests {
         let sc = scene(&root, &inter);
         let (x, y) = center(&sc, "3");
         let b = sc.nodes.iter().find(|n| n.id == "3").unwrap().bounds;
-        let cx = RnCtx { scene: &sc, root: &root, keyboard: 300.0 };
+        let cx = RnCtx { scene: &sc, root: &root, keyboard: 300.0, clock_ms: 0.0 };
         let (hit, acted, out) = rn.pointer(&mut inter, &cx, PointerEvent::new(PointerKind::Click, x, y));
         assert_eq!((hit.as_deref(), acted), (Some("3"), true));
         let touch = |phase| HostMessage::Touch { phase, tag: 3, x, y, lx: x - b.x, ly: y - b.y, timestamp: 0.0 };
@@ -623,12 +680,12 @@ mod tests {
         let (root, mut inter, mut rn) = (tree(), Interaction::default(), RnInput::default());
         let sc = scene(&root, &inter);
         let (x, y) = center(&sc, "4");
-        let (_, _, out) = rn.pointer(&mut inter, &RnCtx { scene: &sc, root: &root, keyboard: 300.0 }, PointerEvent::new(PointerKind::Click, x, y));
+        let (_, _, out) = rn.pointer(&mut inter, &RnCtx { scene: &sc, root: &root, keyboard: 300.0, clock_ms: 0.0 }, PointerEvent::new(PointerKind::Click, x, y));
         assert_eq!(inter.focus.as_deref(), Some("4"));
         assert_eq!(sent(&out)[2..], [(HostMessage::Focus { tag: 4 }, Wait::None), (HostMessage::Keyboard { height: 300.0 }, Wait::None)]);
         // Single line: return submits, blurs and hides the keyboard.
         let sc = scene(&root, &inter);
-        let cx = RnCtx { scene: &sc, root: &root, keyboard: 300.0 };
+        let cx = RnCtx { scene: &sc, root: &root, keyboard: 300.0, clock_ms: 0.0 };
         let out = rn.keyboard(&mut inter, &cx, KeyboardEvent::Key { key: "enter".into() }).unwrap();
         assert_eq!(inter.focus, None);
         assert_eq!(sent(&out), vec![
@@ -637,11 +694,11 @@ mod tests {
         let (x, y) = center(&sc, "5");
         rn.pointer(&mut inter, &cx, PointerEvent::new(PointerKind::Click, x, y));
         let sc = scene(&root, &inter);
-        let out = rn.keyboard(&mut inter, &RnCtx { scene: &sc, root: &root, keyboard: 300.0 }, KeyboardEvent::Key { key: "enter".into() }).unwrap();
+        let out = rn.keyboard(&mut inter, &RnCtx { scene: &sc, root: &root, keyboard: 300.0, clock_ms: 0.0 }, KeyboardEvent::Key { key: "enter".into() }).unwrap();
         assert_eq!(inter.focus.as_deref(), Some("5"));
         assert!(!sent(&out).iter().any(|(m, _)| matches!(m, HostMessage::Blur { .. })), "{out:?}");
         // Typed text reaches the guest as the interaction's text effect.
-        let out = rn.keyboard(&mut inter, &RnCtx { scene: &sc, root: &root, keyboard: 300.0 }, KeyboardEvent::Text { text: "hi".into() }).unwrap();
+        let out = rn.keyboard(&mut inter, &RnCtx { scene: &sc, root: &root, keyboard: 300.0, clock_ms: 0.0 }, KeyboardEvent::Text { text: "hi".into() }).unwrap();
         assert!(matches!(&out[0], Out::Effect(Effect::TextInput { field: 5, text, .. }) if text == "hi"), "{out:?}");
     }
 
@@ -649,7 +706,7 @@ mod tests {
     fn drag_phases_go_to_the_view_the_drag_began_on() {
         let (root, mut inter, mut rn) = (tree(), Interaction::default(), RnInput::default());
         let sc = scene(&root, &inter);
-        let cx = RnCtx { scene: &sc, root: &root, keyboard: 0.0 };
+        let cx = RnCtx { scene: &sc, root: &root, keyboard: 0.0, clock_ms: 0.0 };
         let (x, y) = center(&sc, "3");
         let mut phase = |p, y, t| match &sent(&rn.drag(&mut inter, &cx, p, x, y, t))[..] {
             [(HostMessage::Touch { phase, tag: 3, .. }, Wait::None)] => Some(*phase),
@@ -700,7 +757,7 @@ mod tests {
         let mut sc = scene(root, &inter);
         let (x, y) = center(&sc, on);
         let mut msgs: Vec<HostMessage> = vec![];
-        let out = rn.pointer(&mut inter, &RnCtx { scene: &sc, root, keyboard: 0.0 }, PointerEvent::new(PointerKind::Down, x, y)).2;
+        let out = rn.pointer(&mut inter, &RnCtx { scene: &sc, root, keyboard: 0.0, clock_ms: 0.0 }, PointerEvent::new(PointerKind::Down, x, y)).2;
         msgs.extend(sent(&out).into_iter().map(|(m, _)| m));
         let moves = 10;
         for i in 0..=moves + 1 {
@@ -710,26 +767,26 @@ mod tests {
                 _ => (DragPhase::End, step * moves as f64 + lift),
             };
             let f = i.min(moves) as f64 / moves as f64;
-            let out = rn.drag(&mut inter, &RnCtx { scene: &sc, root, keyboard: 0.0 }, phase, x + dx * f, y + dy * f, t);
+            let out = rn.drag(&mut inter, &RnCtx { scene: &sc, root, keyboard: 0.0, clock_ms: t }, phase, x + dx * f, y + dy * f, t);
             let out = sent(&out).into_iter().map(|(m, _)| m).collect::<Vec<_>>();
             let ask = out.iter().find_map(|m| if let HostMessage::TouchAsk { ask } = m { Some(*ask) } else { None });
             msgs.extend(out);
             sc = scene(root, &inter);
             let reply = match (ask, guest) {
                 (Some(ask), Guest::Answers { captured, responder }) => {
-                    vec![GuestMessage::JsResponder { tag: responder }, GuestMessage::TouchAnswer { ask, captured }]
+                    vec![GuestMessage::JsResponder { tag: responder }, GuestMessage::TouchAnswer { ask, captured, simultaneous: false }]
                 }
-                (Some(ask), Guest::Stale) => vec![GuestMessage::TouchAnswer { ask: ask + 1, captured: false }],
+                (Some(ask), Guest::Stale) => vec![GuestMessage::TouchAnswer { ask: ask + 1, captured: false, simultaneous: false }],
                 _ => vec![],
             };
             if !reply.is_empty() {
-                let (_, out) = rn.apply_requests(&mut inter, &RnCtx { scene: &sc, root, keyboard: 0.0 }, reply);
+                let (_, out) = rn.apply_requests(&mut inter, &RnCtx { scene: &sc, root, keyboard: 0.0, clock_ms: t }, reply);
                 msgs.extend(sent(&out).into_iter().map(|(m, _)| m));
                 sc = scene(root, &inter);
             }
         }
         // A late answer for the finished drag changes nothing.
-        let (_, out) = rn.apply_requests(&mut inter, &RnCtx { scene: &sc, root, keyboard: 0.0 }, vec![GuestMessage::TouchAnswer { ask: rn.asks, captured: false }]);
+        let (_, out) = rn.apply_requests(&mut inter, &RnCtx { scene: &sc, root, keyboard: 0.0, clock_ms: 0.0 }, vec![GuestMessage::TouchAnswer { ask: rn.asks, captured: false, simultaneous: false }]);
         assert!(out.is_empty(), "{out:?}");
         for _ in 0..600 {
             let moving = inter.tick(&sc, 1.0 / 60.0);
@@ -744,7 +801,7 @@ mod tests {
     }
 
     fn offset(sc: &Scene, id: &str) -> (f64, f64) {
-        sc.nodes.iter().find(|n| n.id == id).unwrap().scroll.unwrap().offset
+        sc.nodes.iter().find(|n| n.id == id).unwrap().scroll.as_ref().unwrap().offset
     }
 
     fn scroll_phases(msgs: &[HostMessage], tag: u64) -> Vec<(ScrollPhase, f64, f64)> {
@@ -883,10 +940,10 @@ mod tests {
         let (mut inter, mut rn) = (Interaction::default(), RnInput::default());
         let sc = scene(&root, &inter);
         let (x, y) = center(&sc, "12");
-        let out = rn.pointer(&mut inter, &RnCtx { scene: &sc, root: &root, keyboard: 0.0 }, PointerEvent::moved(PointerKind::Scroll, x, y, 0.0, 100.0)).2;
+        let out = rn.pointer(&mut inter, &RnCtx { scene: &sc, root: &root, keyboard: 0.0, clock_ms: 0.0 }, PointerEvent::moved(PointerKind::Scroll, x, y, 0.0, 100.0)).2;
         assert!(sent(&out).is_empty(), "{out:?}");
-        let to = GuestMessage::ScrollTo { tag: 2, x: onesim_protocol::ScrollTarget::Pos(0.0), y: onesim_protocol::ScrollTarget::Pos(100.0) };
-        rn.apply_requests(&mut inter, &RnCtx { scene: &sc, root: &root, keyboard: 0.0 }, vec![to]);
+        let to = GuestMessage::ScrollTo { tag: 2, x: onesim_protocol::ScrollTarget::Pos(0.0), y: onesim_protocol::ScrollTarget::Pos(100.0), animated: false };
+        rn.apply_requests(&mut inter, &RnCtx { scene: &sc, root: &root, keyboard: 0.0, clock_ms: 0.0 }, vec![to]);
         assert_eq!(offset(&scene(&root, &inter), "2").1, 100.0);
     }
 
@@ -915,9 +972,73 @@ mod tests {
     fn focus_request_from_the_guest_focuses_and_shows_the_keyboard() {
         let (root, mut inter, mut rn) = (tree(), Interaction::default(), RnInput::default());
         let sc = scene(&root, &inter);
-        let (changed, out) = rn.apply_requests(&mut inter, &RnCtx { scene: &sc, root: &root, keyboard: 300.0 }, vec![GuestMessage::FocusRequest { tag: Some(4) }]);
+        let (changed, out) = rn.apply_requests(&mut inter, &RnCtx { scene: &sc, root: &root, keyboard: 300.0, clock_ms: 0.0 }, vec![GuestMessage::FocusRequest { tag: Some(4) }]);
         assert!(changed);
         assert_eq!(inter.focus.as_deref(), Some("4"));
         assert_eq!(sent(&out), vec![(HostMessage::Focus { tag: 4 }, Wait::None), (HostMessage::Keyboard { height: 300.0 }, Wait::None)]);
+    }
+
+    #[test]
+    fn edge_swipe_back_commits_native_back() {
+        let stack: ViewNode = serde_json::from_value(json!({"kind":"rn","id":"1","component":"RootView","props":{},"children":[
+            {"kind":"rn","id":"2","component":"RNSScreenStack","props":{"flex":1},"children":[
+                {"kind":"rn","id":"10","component":"RNSScreen","props":{},"children":[]},
+                {"kind":"rn","id":"20","component":"RNSScreen","props":{},"children":[]}
+            ]}
+        ]})).unwrap();
+        let (mut inter, mut rn) = (Interaction::default(), RnInput::default());
+        let sc = scene(&stack, &inter);
+        let mut out = vec![];
+        out.extend(rn.drag(&mut inter, &RnCtx { scene: &sc, root: &stack, keyboard: 0.0, clock_ms: 0.0 }, DragPhase::Begin, 8.0, 300.0, 0.0));
+        out.extend(rn.drag(&mut inter, &RnCtx { scene: &sc, root: &stack, keyboard: 0.0, clock_ms: 16.0 }, DragPhase::Move, 220.0, 300.0, 16.0));
+        assert!(inter.chrome().nav_back_x.is_some());
+        out.extend(rn.drag(&mut inter, &RnCtx { scene: &sc, root: &stack, keyboard: 0.0, clock_ms: 32.0 }, DragPhase::End, 260.0, 300.0, 32.0));
+        assert_eq!(sent(&out), vec![(HostMessage::NativeBack { tag: 2 }, Wait::Settle)]);
+    }
+
+    #[test]
+    fn double_click_and_long_press_touch_sequences() {
+        let (root, mut inter, mut rn) = (tree(), Interaction::default(), RnInput::default());
+        let sc = scene(&root, &inter);
+        let (x, y) = center(&sc, "4");
+        let (_, acted, dc_out) = rn.pointer(
+            &mut inter,
+            &RnCtx { scene: &sc, root: &root, keyboard: 0.0, clock_ms: 100.0 },
+            PointerEvent::new(PointerKind::DoubleClick, x, y),
+        );
+        assert!(acted);
+        let dc_seq: Vec<(TouchPhase, f64, bool)> = dc_out
+            .iter()
+            .filter_map(|o| match o {
+                Out::Send(HostMessage::Touch { phase, timestamp, .. }, w) => Some((*phase, *timestamp, *w == Wait::Settle)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            dc_seq,
+            vec![
+                (TouchPhase::Start, 100.0, false),
+                (TouchPhase::End, 148.0, false),
+                (TouchPhase::Start, 248.0, false),
+                (TouchPhase::End, 296.0, true),
+            ]
+        );
+
+        // LongPress with finite, zero, negative, and NaN duration never loops or emits NaN.
+        for (dur, expected_end) in [(Some(0.6), 700.0), (Some(0.0), 100.0), (Some(-2.0), 100.0), (Some(f64::NAN), 1100.0)] {
+            let mut ev = PointerEvent::new(PointerKind::LongPress, x, y);
+            ev.duration = dur;
+            let (_, _, lp_out) = rn.pointer(&mut inter, &RnCtx { scene: &sc, root: &root, keyboard: 0.0, clock_ms: 100.0 }, ev);
+            let ts: Vec<(TouchPhase, f64, bool)> = lp_out
+                .iter()
+                .filter_map(|o| match o {
+                    Out::Send(HostMessage::Touch { phase, timestamp, .. }, w) => Some((*phase, *timestamp, *w == Wait::Settle)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(ts.first().copied(), Some((TouchPhase::Start, 100.0, false)));
+            assert_eq!(ts.last().copied(), Some((TouchPhase::End, expected_end, true)));
+            assert!(ts.iter().all(|(_, t, _)| t.is_finite()));
+        }
     }
 }

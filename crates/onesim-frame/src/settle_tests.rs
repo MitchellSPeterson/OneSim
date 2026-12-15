@@ -67,11 +67,11 @@ fn scroller(rows: usize, with_reader: bool) -> String {
 }
 
 fn scroll_to_id(scroll: &str, target: &str) -> Input {
-    Input::Guest { message: GuestMessage::ScrollToId { scroll: scroll.into(), target: target.into(), anchor: None } }
+    Input::Guest { message: GuestMessage::ScrollToId { scroll: scroll.into(), target: target.into(), anchor: None, animated: false } }
 }
 
 fn offset(fl: &FrameLoop, scroll: &str) -> f64 {
-    fl.view().scene.unwrap().nodes.iter().find(|n| n.id == scroll).and_then(|n| n.scroll).map_or(f64::NAN, |s| s.offset.1)
+    fl.view().scene.unwrap().nodes.iter().find(|n| n.id == scroll).and_then(|n| n.scroll.as_ref()).map_or(f64::NAN, |s| s.offset.1)
 }
 
 // ---- SwiftUI ----

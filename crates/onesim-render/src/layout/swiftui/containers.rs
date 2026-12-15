@@ -11,6 +11,55 @@ fn scroll_refresh(v: &ViewNode) -> Option<onesim_protocol::ScrollRefresh> {
     })
 }
 
+fn scroll_props(v: &ViewNode, vertical: bool, is_list: bool, has_refresh: bool) -> (bool, ScrollInfo) {
+    scroll_props_axes(v, vertical, !vertical, is_list, has_refresh)
+}
+
+fn scroll_props_axes(v: &ViewNode, vertical: bool, horizontal: bool, is_list: bool, has_refresh: bool) -> (bool, ScrollInfo) {
+    let disabled = v.modifiers.iter().rev().find_map(|m| match m {
+        Modifier::ScrollDisabled(d) => Some(*d),
+        _ => None,
+    }).unwrap_or(false);
+    let clip_disabled = v.modifiers.iter().rev().find_map(|m| match m {
+        Modifier::ScrollClipDisabled(d) => Some(*d),
+        _ => None,
+    }).unwrap_or(false);
+    let behavior = v.modifiers.iter().rev().find_map(|m| match m {
+        Modifier::ScrollBounceBehavior(b) => Some(b.as_str()),
+        _ => None,
+    });
+    let (always_bounce_vertical, always_bounce_horizontal) = match behavior {
+        Some("always") => (vertical, horizontal),
+        Some("basedOnSize") => (false, false),
+        _ => (vertical && (is_list || has_refresh), false),
+    };
+    let mut shows_indicators = match &v.kind {
+        ViewKind::Scroll { indicators: Some(ind), .. } => ind != "hidden",
+        _ => true,
+    };
+    if let Some(ind) = v.modifiers.iter().rev().find_map(|m| match m {
+        Modifier::ScrollIndicators(ind) => Some(ind),
+        _ => None,
+    }) {
+        let axis_ind = if vertical { ind.vertical.as_deref() } else { ind.horizontal.as_deref() };
+        if let Some(s) = axis_ind {
+            shows_indicators = s != "hidden";
+        }
+    }
+    let info = ScrollInfo {
+        vertical,
+        bounces: true,
+        bounce_vertical: vertical,
+        bounce_horizontal: horizontal,
+        always_bounce_vertical,
+        always_bounce_horizontal,
+        shows_indicators,
+        clip_disabled,
+        ..ScrollInfo::default()
+    };
+    (disabled, info)
+}
+
 struct PinHit {
     path: Vec<usize>,
     natural: f64,
@@ -346,7 +395,10 @@ impl Ctx<'_> {
         Lay::new(size, Some(Node::new(&v.id, "viewThatFits")), vec![(0.0, 0.0, inner)])
     }
 
-    pub(super) fn scroll(&mut self, v: &ViewNode, vertical: bool, child: &ViewNode, p: Prop, env: Env) -> Lay {
+    pub(super) fn scroll(&mut self, v: &ViewNode, axis: onesim_protocol::ScrollAxis, child: &ViewNode, p: Prop, env: Env) -> Lay {
+        let vertical = axis != onesim_protocol::ScrollAxis::Horizontal;
+        let horizontal = axis != onesim_protocol::ScrollAxis::Vertical;
+        let both = horizontal && vertical;
         let (top, bottom) = (env.safe_top, env.bottom_inset);
         let refresh = vertical.then(|| scroll_refresh(v)).flatten();
         let band = if refresh.is_some_and(|r| r.refreshing) { REFRESH_HEIGHT } else { 0.0 };
@@ -355,7 +407,9 @@ impl Ctx<'_> {
         margins.leading += env.safe_leading;
         margins.trailing += env.safe_trailing;
         let child_env = Env { axis: None, safe_top: 0.0, bottom_inset: 0.0, safe_leading: 0.0, safe_trailing: 0.0, ..env };
-        let cp = if vertical {
+        let cp = if both {
+            Prop { w: None, h: None }
+        } else if vertical {
             Prop { w: p.w.map(|w| (w - margins.leading - margins.trailing).max(0.0)), h: None }
         } else {
             Prop { w: None, h: p.h.map(|h| (h - margins.top - margins.bottom).max(0.0)) }
@@ -364,7 +418,9 @@ impl Ctx<'_> {
         let mut c = self.view(child, cp, child_env);
         self.list_cache = cache;
         let fin = |x: Option<f64>| x.filter(|x| x.is_finite());
-        let (cw, ch) = if vertical {
+        let (cw, ch) = if both {
+            (c.size.w + margins.leading + margins.trailing, c.size.h + margins.top + margins.bottom + top + bottom + band)
+        } else if vertical {
             (c.size.w, c.size.h + margins.top + margins.bottom + top + bottom + band)
         } else {
             (c.size.w + margins.leading + margins.trailing, c.size.h)
@@ -374,7 +430,11 @@ impl Ctx<'_> {
         let h = if vertical { fin(p.h).unwrap_or(ch) } else { ch };
         let max = ((cw - w).max(0.0), (ch - h).max(0.0));
         let off = self.scroll.get(&v.id).copied().unwrap_or((0.0, 0.0));
-        let off = if vertical { (0.0, self.clamp_offset(off.1, max.1, h)) } else { (self.clamp_offset(off.0, max.0, w), 0.0) };
+        let off = match axis {
+            onesim_protocol::ScrollAxis::Vertical => (0.0, self.clamp_offset(off.1, max.1, h)),
+            onesim_protocol::ScrollAxis::Horizontal => (self.clamp_offset(off.0, max.0, w), 0.0),
+            onesim_protocol::ScrollAxis::Both => (self.clamp_offset(off.0, max.0, w), self.clamp_offset(off.1, max.1, h)),
+        };
         pin_headers(&mut c, if vertical { off.1 } else { off.0 }, vertical);
         let mut page = None;
         let mut aligned = false;
@@ -392,16 +452,20 @@ impl Ctx<'_> {
                 }
             }
         }
+        let (scroll_disabled, base_info) = scroll_props_axes(v, vertical, horizontal, false, refresh.is_some());
         let mut n = Node::new(&v.id, "scroll");
-        n.clip_radius = Some(0.0);
-        n.scroll = Some(ScrollInfo { vertical, offset: off, max, snap: None, content: None, page, aligned });
+        n.clip_radius = (!base_info.clip_disabled).then_some(0.0);
+        n.scroll_disabled = scroll_disabled;
+        n.scroll = Some(ScrollInfo { offset: off, max, page, aligned, ..base_info });
         n.scroll_refresh = refresh;
         if v.modifiers.iter().any(|m| matches!(m, Modifier::ScrollPosition)) {
             n.value = Some("position".to_string());
         }
         n.inspect = true;
         // No margins: keep the old cross-axis placement (centered when vertical).
-        let (x0, y0) = if vertical {
+        let (x0, y0) = if both {
+            (margins.leading, top + margins.top)
+        } else if vertical {
             let cx = if margins.leading == 0.0 && margins.trailing == 0.0 { (w - c.size.w) / 2.0 } else { margins.leading };
             (cx, top + margins.top)
         } else {
@@ -449,10 +513,12 @@ impl Ctx<'_> {
         let h = fin_h.unwrap_or(ch);
         let max = (0.0, (ch - h).max(0.0));
         let off = self.clamp_offset(self.scroll.get(&v.id).map_or(0.0, |o| o.1), max.1, h);
+        let (scroll_disabled, base_info) = scroll_props(v, true, true, refresh.is_some());
         let mut n = Node::new(&v.id, "list");
         n.fill = (!self.floating).then(|| self.semantic(if on_grouped_background(style) { Semantic::GroupedBackground } else { Semantic::Background }));
-        n.clip_radius = Some(0.0);
-        n.scroll = Some(ScrollInfo { vertical: true, offset: (0.0, off), max, snap: None, content: None, page: None, aligned: false });
+        n.clip_radius = (!base_info.clip_disabled).then_some(0.0);
+        n.scroll_disabled = scroll_disabled;
+        n.scroll = Some(ScrollInfo { offset: (0.0, off), max, ..base_info });
         n.scroll_refresh = refresh;
         let mut lay = Lay::new(Size { w, h }, Some(n), vec![]);
         lay.shared_kids = Some((band - off, content));

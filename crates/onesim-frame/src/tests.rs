@@ -776,14 +776,14 @@ fn react_native_hears_where_a_tick_moved_its_scrollers() {
         };
         let dy = -200.0 * f64::from(i.min(10)) / 10.0;
         let p = fl.parts();
-        let cx = onesim_render::rn_input::RnCtx { scene: p.scene.unwrap(), root: &p.tree.unwrap().root, keyboard: 0.0 };
+        let cx = onesim_render::rn_input::RnCtx { scene: p.scene.unwrap(), root: &p.tree.unwrap().root, keyboard: 0.0, clock_ms: t };
         let out = p.rn.drag(p.inter, &cx, phase, x, y + dy, t);
         let ask = out.iter().find_map(|o| match o {
             onesim_render::rn_input::Out::Send(HostMessage::TouchAsk { ask }, _) => Some(*ask),
             _ => None,
         });
         if let Some(ask) = ask {
-            let reply = vec![GuestMessage::JsResponder { tag: None }, GuestMessage::TouchAnswer { ask, captured: false }];
+            let reply = vec![GuestMessage::JsResponder { tag: None }, GuestMessage::TouchAnswer { ask, captured: false, simultaneous: false }];
             p.rn.apply_requests(p.inter, &cx, reply);
         }
         fl.invalidate(Dirty::Layout);

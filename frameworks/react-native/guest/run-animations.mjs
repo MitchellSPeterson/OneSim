@@ -68,35 +68,38 @@ run(async () => {
   assert.equal(a.frame, 300, 'useFrameCallback timestamp = session time');
   assert.equal(a.since, 300, 'useFrameCallback timeSinceFirstFrame');
   assert.equal(a.raf, '0/300', 'requestAnimationFrame timestamps');
-  // Each leg of a sequence (and a delay) starts on the frame that ends the one before: frames come every 16 ms, so the
-  // 200 ms leg ends on the frame at 208.
-  assert.equal(a.sequence, 54, 'withSequence: back leg 92 ms into 200 from 100 to 0');
-  assert.equal(a.delay, 46, 'withDelay(200): 92 ms into a 200 ms timing to 100');
+  // Each leg of a sequence (and a delay) starts on the frame that ends the one before: frames come at 60 Hz
+  // (1000/60 ms), so the 200 ms leg ends on frame 12 at exact 200.
+  assert.equal(a.sequence, 50, 'withSequence: back leg 100 ms into 200 from 100 to 0');
+  assert.equal(a.delay, 50, 'withDelay(200): 100 ms into a 200 ms timing to 100');
   assert.ok(a.spring > 0 && a.spring !== 100, `withSpring moving: ${a.spring}`);
   assert.ok(a.decay > 0, `withDecay moving: ${a.decay}`);
   assert.equal(a.phase, 'idle');
   ok(`--wait 300 = --wait 150 --wait 150: exact values ${JSON.stringify(a)}`);
 
   // An animation started from JS during the wait (withTiming's callback -> runOnJS -> effect -> withTiming) starts on
-  // the frame that ended the first one (608) and is exactly 100 ms in at 708.
-  await one.h.advance(408);
+  // the frame that ended the first one (600, frame 36) and is exactly 100 ms in at 700.
+  await one.h.advance(400);
   const c = one.read();
-  assert.equal(c.time, 708);
+  assert.equal(c.time, 700);
   assert.equal(c.timing, 300, 'withTiming ended');
   assert.equal(c.rn, 300, 'Animated.timing ended');
   assert.equal(c.width, 340, 'CSS transition ended');
   assert.equal(c.phase, 'second');
   assert.equal(c.chained, 50, 'animation started during the wait: 100 ms into 200 ms');
-  ok(`an animation started during a wait runs on the clock from its start: ${c.chained} at 708`);
+  ok(`an animation started during a wait runs on the clock from its start: ${c.chained} at 700`);
 
   // A wait far longer than every finite animation: an endless withRepeat keeps asking for frames, and the wait returns.
   const t0 = Date.now();
   await one.h.advance(5000);
   const d = one.read();
-  assert.equal(d.time, 5708);
+  assert.equal(d.time, 5700);
   assert.deepEqual([d.timing, d.rn, d.width, d.sequence, d.delay, d.chained, d.spring], [300, 300, 340, 0, 100, 100, 100], JSON.stringify(d));
-  assert.notEqual(d.repeat, c.repeat, 'withRepeat(-1) still turning');
-  assert.equal(d.frame, 5708);
+  assert.equal(d.repeat, c.repeat, 'withRepeat(-1) keeps exact 1000 ms period across 5 turns');
+  assert.ok(Math.abs(parseFloat(d.repeat) - 252) < 1e-9, `withRepeat(-1) at 5700: ${d.repeat}`);
+  assert.equal(d.frame, 5700);
+  await one.h.advance(100);
+  assert.equal(one.read().repeat, '288deg', 'withRepeat(-1) still turning after 5000 ms wait');
   ok(`--wait 5000 with an endless withRepeat returns (${Date.now() - t0} ms real); finite animations settled`);
   one.h.kill(); two.h.kill();
 
@@ -114,7 +117,10 @@ run(async () => {
       chained: chained.frame.x, frame: frame.frame.x, raf: raf.frame.x, rn: rn.frame.x, css: css.opacity, width: transition.frame.width };
   };
   const e = cli(300), f = cli(150, 150);
-  assert.deepEqual(e, { timing: 152, spring: a.spring + 2, decay: a.decay + 2, sequence: 56, delay: 48, chained: 2, frame: 302, raf: 302, rn: 152, css: 0.5, width: 190 }, JSON.stringify(e));
+  const { spring: es, decay: ed, ...re } = e;
+  assert.deepEqual(re, { timing: 152, sequence: 52, delay: 52, chained: 2, frame: 302, raf: 302, rn: 152, css: 0.5, width: 190 }, JSON.stringify(e));
+  assert.ok(Math.abs(es - (a.spring + 2)) < 1e-9, `cli spring ${es} vs ${a.spring + 2}`);
+  assert.ok(Math.abs(ed - (a.decay + 2)) < 1e-9, `cli decay ${ed} vs ${a.decay + 2}`);
   assert.deepEqual({ ...f, decay: undefined, spring: Math.round(f.spring * 1e6) }, { ...e, decay: undefined, spring: Math.round(e.spring * 1e6) }, JSON.stringify(f));
   ok(`onesim expo --click Start --wait 300 (and --wait 150 --wait 150): the same exact values through the host ${JSON.stringify(e)}`);
 }, 600000);

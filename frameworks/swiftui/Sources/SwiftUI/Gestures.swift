@@ -237,7 +237,7 @@ var _tapMemory: [String: (count: Int, time: Double, at: CGPoint)] = [:]
 
 final class _TapR<V>: _GestureRecognizer<V> {
     let id: String, count: Int, make: (_Touch, CGPoint) -> V
-    var start = CGPoint()
+    var start = CGPoint(), t0 = 0.0
     var waiting = false
     override var waitingForTap: Bool { waiting }
     override var tapCount: Int? { count }
@@ -255,11 +255,12 @@ final class _TapR<V>: _GestureRecognizer<V> {
         case .start:
             waiting = false
             start = p
+            t0 = t.time
             if t.points.count > 1 { failTap() }
         case .move:
             if t.points.count > 1 || _distance(p, start) >= _tapSlop { failTap() }
         case .end:
-            if t.points.count > 1 || _distance(p, start) >= _tapSlop { return failTap() }
+            if t.points.count > 1 || _distance(p, start) >= _tapSlop || t.time - t0 > 500 { return failTap() }
             let prev = _tapMemory[id]
             let n = prev.map { t.time - $0.time <= _multiTapInterval && _distance($0.at, p) < 45 ? $0.count + 1 : 1 } ?? 1
             if n >= count {
@@ -277,21 +278,41 @@ final class _TapR<V>: _GestureRecognizer<V> {
 
 final class _LongPressR: _GestureRecognizer<Bool> {
     let duration: Double, distance: CGFloat
-    var start = CGPoint(), t0 = 0.0
+    var start = CGPoint(), t0 = 0.0, startClock = 0.0
+    var completionID: UInt64?
     init(_ duration: Double, _ distance: CGFloat) { self.duration = duration; self.distance = distance }
+    private func clearSchedule() {
+        if let id = completionID {
+            completionID = nil
+            _Runtime.shared.cancelCompletion(id)
+        }
+    }
+    override func _cancel(_ q: _Queue) { clearSchedule() }
     override func _feed(_ t: _Touch, _ q: _Queue) {
-        guard let p = t.points.first else { return fail() }
+        guard let p = t.points.first else { clearSchedule(); return fail() }
         switch t.phase {
         case .start:
-            start = p; t0 = t.time
+            clearSchedule()
+            start = p; t0 = t.time; startClock = _Runtime.shared.clockMs
             value = true; changed = true
-            status = duration <= 0 ? .ended : .tentative
+            if duration <= 0 {
+                status = .ended
+            } else {
+                status = .tentative
+                let due = startClock + duration * 1000
+                completionID = _Runtime.shared.addCompletion(dueMs: due) { [weak self] in
+                    guard let self, self.status == .tentative, let s = _Runtime.shared.touch else { return }
+                    _handleTouch(.move, self.t0 + (_Runtime.shared.clockMs - self.startClock), s.lastPoints, s.lastTargets, submit: false)
+                }
+            }
         case .move:
-            if _distance(p, start) > distance { return fail() }
-            if t.time - t0 >= duration * 1000 { status = .ended }
+            if _distance(p, start) > distance { clearSchedule(); return fail() }
+            if t.time - t0 >= duration * 1000 { clearSchedule(); status = .ended }
         case .end:
+            clearSchedule()
             if _distance(p, start) <= distance && t.time - t0 >= duration * 1000 { status = .ended } else { fail() }
-        case .cancel: fail()
+        case .cancel:
+            clearSchedule(); fail()
         }
     }
 }
@@ -311,14 +332,20 @@ final class _DragR: _GestureRecognizer<DragGesture.Value> {
             samples = [(t.time, p)]
             if minimum <= 0 { status = .active; update(t.time, p) }
         case .move:
-            samples.append((t.time, p))
-            samples.removeAll { t.time - $0.0 > 100 }
+            if let last = samples.last, t.time > last.0 || _distance(p, last.1) >= 1e-6 {
+                samples.append((t.time, p))
+                while samples.count > 2, let first = samples.first, t.time - first.0 > 80 { samples.removeFirst() }
+            }
             if status == .possible && _distance(p, start) >= minimum { status = .active }
             if status == .active { update(t.time, p) }
         case .end:
             guard status == .active else { return fail() }
-            samples.append((t.time, p))
-            samples.removeAll { t.time - $0.0 > 100 }
+            if let prev = samples.last, t.time - prev.0 > 100 && _distance(p, prev.1) < 1e-6 {
+                samples = [(t.time, p)]
+            } else if let prev = samples.last, t.time > prev.0 || _distance(p, prev.1) >= 1e-6 {
+                samples.append((t.time, p))
+                while samples.count > 2, let first = samples.first, t.time - first.0 > 80 { samples.removeFirst() }
+            }
             update(t.time, p)
             changed = false
             status = .ended
@@ -1070,10 +1097,10 @@ func _handleTouch(_ phase: _Touch.Phase, _ time: Double, _ points: [CGPoint], _ 
         s.deadline = time + _multiTapInterval
         s.generation += 1
         let generation = s.generation
-        rt.completions.append((dueMs: rt.clockMs + _multiTapInterval, fn: { [weak s] in
+        rt.addCompletion(dueMs: rt.clockMs + _multiTapInterval) { [weak s] in
             guard let s = s, rt.touch === s, s.generation == generation else { return }
             _handleTouch(.cancel, time + _multiTapInterval, s.lastPoints, s.lastTargets, timeout: true, submit: false)
-        }))
+        }
     } else if phase == .end || phase == .cancel {
         // Anything still undecided lost with the touch.
         let tail = _Queue()

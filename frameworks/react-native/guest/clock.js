@@ -11,7 +11,7 @@
 // A frame requested outside any frame (an event, a JS timer, a commit) still runs soon, at the current time, as the
 // next vsync would on a device but without time passing: a gesture's mapper or an animation's first frame shows up
 // without waiting for a tick. These zero-time frames run only what was requested from outside a frame, at most once per
-// 16 ms of real time (at once after a tick). Frames requested by a frame wait for the next tick, so animations advance
+// 1000/60 ms (one frame) of real time (at once after a tick). Frames requested by a frame wait for the next tick, so animations advance
 // only with the clock and nothing spins.
 //
 // After a tick the guest answers with `schedule` (the next tick it needs, relative to the tick's time, or none).
@@ -19,9 +19,9 @@
 // later or no tick waits for the next answer, so few lines arrive unasked, where they could be taken for the answer
 // to a tick in flight.
 
-// Frames fall on multiples of 16 ms of session time (the host's frame slice), so how a span is split into waits
-// does not move them; a tick between them (the end of a wait, an input) is one more frame.
-const FRAME_MS = 16;
+// Frames fall on multiples of 1000/60 ms of session time (the host's 60 Hz display slice), so how a span is split
+// into waits does not move them; a tick between them (the end of a wait, an input) is one more frame.
+const FRAME_MS = 1000 / 60;
 // A session timer this short is the next frame (the CSS engine asks for 1000/60 ms): display-linked.
 const NEXT_FRAME_MS = 1000 / 60 + 1e-6;
 
@@ -37,7 +37,7 @@ function createClock({ start = 0, send, defer, later, wall, guard = (f) => f, on
 
   // The next tick this guest needs, in ms after `now` (undefined = none).
   function due() {
-    let at = frames.size || fresh.size ? (Math.floor(now / FRAME_MS + 1e-9) + 1) * FRAME_MS : Infinity;
+    let at = frames.size || fresh.size ? ((Math.floor(now / FRAME_MS + 1e-6) + 1) * 1000) / 60 : Infinity;
     for (const t of timers.values()) at = Math.min(at, t.at);
     return at === Infinity ? undefined : Math.max(0, at - now);
   }

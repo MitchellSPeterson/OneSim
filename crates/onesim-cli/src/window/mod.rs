@@ -462,7 +462,7 @@ impl App {
         match self.timed(|h, id| h.drag(id, phase, p.0, p.1, t)) {
             Ok(_) => {
                 self.sched.invalidate(Reason::Input);
-                if phase == DragPhase::End {
+                if phase == DragPhase::End || self.host.is_animating(&self.id) {
                     self.sched.set_animating(true);
                     self.last_tick = Instant::now();
                 }
@@ -530,9 +530,7 @@ impl App {
                 self.left_down = true;
                 self.drag_origin = None;
                 self.gesture.press(p);
-                if !self.cfg.rn {
-                    self.pointer(PointerEvent::new(PointerKind::Down, p.0, p.1));
-                }
+                self.pointer(PointerEvent::new(PointerKind::Down, p.0, p.1));
             }
             ElementState::Released => {
                 if !self.left_down {
@@ -542,13 +540,9 @@ impl App {
                 self.flush_input();
                 let clamped = (p.0.clamp(0.0, (self.vp.0 - 0.1).max(0.0)), p.1);
                 match self.gesture.release(clamped) {
-                    Out::Click(x, y) if !self.cfg.rn => {
-                        self.record_click_at(x, y);
-                        self.pointer(PointerEvent::new(PointerKind::Up, x, y));
-                    }
                     Out::Click(x, y) => {
                         self.record_click_at(x, y);
-                        self.pointer(PointerEvent::new(PointerKind::Click, x, y));
+                        self.pointer(PointerEvent::new(PointerKind::Up, x, y));
                     }
                     Out::DragEnd(x, y) => {
                         if let Some((sx, sy)) = self.drag_origin.take() {
@@ -828,6 +822,10 @@ impl App {
             }
         };
         self.selection_output();
+        if ok && self.host.is_animating(&self.id) {
+            self.sched.set_animating(true);
+            self.last_tick = Instant::now();
+        }
         ok
     }
 

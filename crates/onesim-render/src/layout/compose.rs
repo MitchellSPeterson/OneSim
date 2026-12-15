@@ -331,7 +331,7 @@ impl Cx<'_> {
             let offset = (want.0.clamp(0.0, mx), want.1.clamp(0.0, my));
             let mut node = Node::new(&n.id, "compose_scroll");
             node.clip_radius = Some(0.0);
-            node.scroll = Some(ScrollInfo { max: (mx, my), offset, vertical, snap: None, content: Some((inner.w, inner.h)), page: None, aligned: false });
+            node.scroll = Some(ScrollInfo { max: (mx, my), offset, vertical, content: Some((inner.w, inner.h)), bounces: false, bounce_horizontal: false, bounce_vertical: false, ..ScrollInfo::default() });
             return Laid { id: n.id.clone(), w, h, deco: Deco::Control(Box::new(node)), kids: vec![(-offset.0, -offset.1, inner)] };
         }
         // Size modifiers: target constraints coerced into the incoming ones (`enforceIncoming`).
@@ -892,7 +892,7 @@ impl Cx<'_> {
         let inner = Laid { id: format!("{}#tabs", n.id), w: content_w, h, deco: Deco::Core("row"), kids: row };
         let mut node = Node::new(sid.clone(), "compose_scroll");
         node.clip_radius = Some(0.0);
-        node.scroll = Some(ScrollInfo { max: (max, 0.0), offset: (offset, 0.0), vertical: false, snap: None, content: Some((content_w, h)), page: None, aligned: false });
+        node.scroll = Some(ScrollInfo { max: (max, 0.0), offset: (offset, 0.0), vertical: false, content: Some((content_w, h)), bounces: false, bounce_horizontal: false, bounce_vertical: false, ..ScrollInfo::default() });
         let scroller = Laid { id: sid, w: viewport, h, deco: Deco::Control(Box::new(node)), kids: vec![(-offset, 0.0, inner)] };
         let mut kids = vec![];
         if let Some(dv) = divider {
@@ -1344,7 +1344,7 @@ mod tests {
         let props = |sel: u32| json!({"scrollable":true,"selected":sel,"edgePadding":52.0,"minTabWidth":90.0,"scroll":{"seq":sel}});
         let l = lay(tab_row(props(2), json!({"index":2,"match":"tab"})), c);
         let (_, _, scroller) = l.kids.last().expect("scroller");
-        let info = match &scroller.deco { Deco::Control(n) => n.scroll.expect("scroll info"), _ => panic!("scroller") };
+        let info = match &scroller.deco { Deco::Control(n) => n.scroll.as_ref().expect("scroll info"), _ => panic!("scroller") };
         // Tabs 90 dp (minimum) from 52 dp: content 374 dp in 300, centring tab 2 (left 232) clamps at the end.
         assert_eq!((info.max.0, info.offset.0), (74.0, 74.0));
         assert_eq!(scroller.id, "tr@2", "each selection is a fresh scroll position");

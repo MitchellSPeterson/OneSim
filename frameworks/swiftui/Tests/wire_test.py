@@ -725,6 +725,23 @@ t, _ = recv_tree(p)
 transitions = dict(content_transitions(t["root"]))
 assert transitions.get("ct:destination:opacity:true") == "opacity", transitions
 assert transitions.get("ct:sibling:identity:false") == "identity", transitions
+# ContentTransition.numericText(value:) switches direction down on decrement, scroll axis="both" + scroll* mods, rotation3d, animation(_:body:) isolation.
+scroll_2d = next(n for n in walk(t["root"]) if n.get("kind") == "scroll")
+assert scroll_2d["axis"] == "both"
+assert {"scrollBounceBehavior": "basedOnSize"} in scroll_2d["modifiers"]
+assert {"scrollDisabled": True} in scroll_2d["modifiers"]
+assert {"scrollClipDisabled": True} in scroll_2d["modifiers"]
+rot_node = next(n for n in walk(t["root"]) if n.get("text") == "Rot3D")
+assert any("rotation3d" in m for m in rot_node.get("modifiers", []))
+scoped = next(n for n in walk(t["root"]) if n.get("text") == "Scoped")
+smods = scoped.get("modifiers", [])
+assert {"animation": None} in smods and any("animation" in m and m["animation"] is not None for m in smods), smods
+send(p, type="action", id=button(t, "Inc")["action"], version=t["version"])
+t, _ = recv_tree(p)
+assert {"contentTransition": "numericTextUp"} in next(n for n in walk(t["root"]) if n.get("text", "").startswith("Val:"))["modifiers"]
+send(p, type="action", id=button(t, "Dec")["action"], version=t["version"])
+t, _ = recv_tree(p)
+assert {"contentTransition": "numericTextDown"} in next(n for n in walk(t["root"]) if n.get("text", "").startswith("Val:"))["modifiers"]
 finish(p)
 
 # --- shapes & paths (section N)
@@ -861,6 +878,7 @@ def menu_touch(t, label, at, steps):
         send(p, type="gesture", phase=phase, time=at + elapsed, points=[[x, 10]],
              targets=[{"key": key, "frame": [0, 0, 100, 40]}])
         t = recv(p)
+        while t["type"] == "schedule": t = recv(p)
     return t
 
 tap = [(0, "start", 10), (80, "end", 10)]
@@ -1748,6 +1766,7 @@ def hold(t, label, at=0):
     for time, phase in ((at, "start"), (at + 600, "move"), (at + 650, "end")):
         send(p, type="gesture", phase=phase, time=time, points=[[10, 10]], targets=[{"key": k, "frame": [0, 0, 100, 40]} for k in keys])
         t = recv(p)
+        while t["type"] == "schedule": t = recv(p)
     return t
 
 # A popover is a sheet on iPhone by default; its dismiss clears the binding.
@@ -1811,6 +1830,7 @@ row1 = next(m for m in fwalk(tree(t)) if "Row 1" in ftexts(m) and any("gesture" 
 keys = [x["gesture"]["key"] for x in row1["modifiers"] if "gesture" in x]
 for time, phase in ((7000, "start"), (7050, "end")):
     send(p, type="gesture", phase=phase, time=time, points=[[10, 10]], targets=[{"key": k, "frame": [0, 0, 100, 40]} for k in keys]); t = recv(p)
+    while t["type"] == "schedule": t = recv(p)
 assert ptext(t, "log:").endswith("primary[1]"), ptext(t, "log:")
 
 # PasteButton: drawn enabled (as on iOS) on an empty pasteboard, but a tap pastes nothing.

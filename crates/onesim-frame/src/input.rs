@@ -375,7 +375,7 @@ impl FrameLoop {
     /// the focus of a field that went away. Their messages go out ahead of held input.
     pub(crate) fn rn_requests(&mut self, requests: Vec<onesim_protocol::GuestMessage>, fonts: &mut Fonts, step: &mut Step) {
         let Some((scene, root)) = self.scene_and_root() else { return };
-        let cx = RnCtx { scene: &scene, root: &root, keyboard: self.keyboard_height() };
+        let cx = RnCtx { scene: &scene, root: &root, keyboard: self.keyboard_height(), clock_ms: self.clock.clock_ms };
         let (changed, out) = self.rn.apply_requests(&mut self.inter, &cx, requests);
         if changed {
             self.invalidate(Dirty::Layout);
@@ -389,7 +389,7 @@ impl FrameLoop {
         let Some((scene, root)) = self.scene_and_root() else { return Ok(vec![]) };
         let rn = self.framework == Framework::ReactNative;
         // A double tap off gesture views is two clicks.
-        if ev.kind == PointerKind::DoubleClick && (rn || !scene.gesture_touch_at(ev.x, ev.y)) {
+        if ev.kind == PointerKind::DoubleClick && !rn && !scene.gesture_touch_at(ev.x, ev.y) {
             let click = PointerEvent { kind: PointerKind::Click, ..ev };
             return Ok(vec![Next::Then(Kind::Pointer(click)), Next::Then(Kind::Pointer(click))]);
         }
@@ -400,7 +400,7 @@ impl FrameLoop {
             if ev.kind == PointerKind::Hover {
                 return Ok(vec![]);
             }
-            let cx = RnCtx { scene: &scene, root: &root, keyboard: self.keyboard_height() };
+            let cx = RnCtx { scene: &scene, root: &root, keyboard: self.keyboard_height(), clock_ms: self.clock.clock_ms };
             let out = if ev.kind == PointerKind::Cancel {
                 self.rn.cancel(&mut self.inter, &cx, ev.x, ev.y, None)
             } else {
@@ -413,12 +413,15 @@ impl FrameLoop {
             return Ok(sends(self.rn_messages(out)));
         }
         let input = (self.framework == Framework::SwiftUi).then(|| swift_pointer(&scene, ev)).flatten();
+        let pressed_before = self.inter.pressed_id().map(str::to_owned);
         let effect = self.inter.pointer(&scene, ev);
         (r.hit, r.acted, r.changed) = (self.inter.hit.clone(), self.inter.acted, effect != Effect::None);
         // Lay out again only when the interaction says something changed: a hover per mouse move or a scroll that goes
         // nowhere presents no new frame.
         if r.changed {
             self.invalidate(Dirty::Layout);
+        } else if self.inter.pressed_id() != pressed_before.as_deref() {
+            self.invalidate(Dirty::Present);
         }
         let mut next = sends(self.effect_messages(effect));
         if let Some(event) = input {
@@ -463,7 +466,7 @@ impl FrameLoop {
                 DragPhase::Cancel => None,
             };
             if rn {
-                let cx = RnCtx { scene: &scene, root: &root, keyboard: self.keyboard_height() };
+                let cx = RnCtx { scene: &scene, root: &root, keyboard: self.keyboard_height(), clock_ms: self.clock.clock_ms };
                 let out = match render_phase {
                     Some(phase) => self.rn.drag(&mut self.inter, &cx, phase, s.x, s.y, s.t_ms),
                     None => self.rn.cancel(&mut self.inter, &cx, s.x, s.y, Some(s.t_ms)),
@@ -550,7 +553,7 @@ impl FrameLoop {
             event => event,
         };
         let messages = if self.framework == Framework::ReactNative {
-            let cx = RnCtx { scene: &scene, root: &root, keyboard: self.keyboard_height() };
+            let cx = RnCtx { scene: &scene, root: &root, keyboard: self.keyboard_height(), clock_ms: self.clock.clock_ms };
             let out = self.rn.keyboard(&mut self.inter, &cx, event).map_err(rejected)?;
             self.rn_messages(out)
         } else {

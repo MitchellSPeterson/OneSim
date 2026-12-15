@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import statusBar from './status-bar.js';
+import { createClock } from './clock.js';
 
 function session(profileHeight, edge = null) {
   let now = 0;
@@ -76,4 +77,19 @@ test('Duo keeps its vertical edge while disabled and only hides the horizontal b
   assert.equal(props.__simcoreStatusBarVerticalDisabled, false);
   assert.equal(height(), 0);
   assert.throws(() => bar.setVerticalBarBehavior('invalid'), TypeError);
+});
+
+test('status bar uses session clock frames deterministically when clock is supplied', () => {
+  const sent = [];
+  const clock = createClock({ start: 0, send: (m) => sent.push(m), defer: (f) => queueMicrotask(f), later: (f) => queueMicrotask(f), wall: () => 0 });
+  const events = [];
+  const rt = { rootProps: {}, window: { width: 402 }, scheduleEmit() {}, emit: (...event) => events.push(event) };
+  const node = { performance: { now: () => 99999 }, setTimeout() { throw new Error('wall timeout should not run with clock'); }, setImmediate: (fn) => queueMicrotask(fn) };
+  const bar = statusBar(rt, node, () => 62, null, () => {}, clock);
+  bar.setStyle('light-content', true);
+  assert.deepEqual(rt.rootProps.__simcoreStatusBarFrame, { opacity: 1, slide: 0, light: 0, automatic: 1 });
+  clock.tick(100);
+  assert.deepEqual(rt.rootProps.__simcoreStatusBarFrame, { opacity: 1, slide: 0, light: 0.5, automatic: 0.5 });
+  clock.tick(200);
+  assert.equal(rt.rootProps.__simcoreStatusBarFrame, undefined);
 });

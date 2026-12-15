@@ -164,6 +164,13 @@ struct _BehaviorMod<Content: View>: View, _Flattenable {
     }
 }
 
+public struct ScrollBounceBehavior: Equatable, Hashable, Sendable {
+    let name: String
+    public static let automatic = ScrollBounceBehavior(name: "automatic")
+    public static let always = ScrollBounceBehavior(name: "always")
+    public static let basedOnSize = ScrollBounceBehavior(name: "basedOnSize")
+}
+
 public enum ScrollIndicatorVisibility: Hashable { case automatic, visible, hidden }
 
 public enum ContentMarginPlacement: Hashable { case automatic, scrollContent, scrollIndicators }
@@ -206,6 +213,19 @@ extension View {
         if axes.contains(.horizontal) { box["horizontal"] = name }
         if axes.contains(.vertical) { box["vertical"] = name }
         return _modified { ["scrollIndicators": box] }
+    }
+
+    public func scrollBounceBehavior(_ behavior: ScrollBounceBehavior, axes: Axis.Set = [.vertical]) -> some View {
+        let _ = axes
+        return _modified { ["scrollBounceBehavior": behavior.name] }
+    }
+
+    public func scrollDisabled(_ disabled: Bool) -> some View {
+        _modified { ["scrollDisabled": disabled] }
+    }
+
+    public func scrollClipDisabled(_ disabled: Bool = true) -> some View {
+        _modified { ["scrollClipDisabled": disabled] }
     }
 
     /// `placement` is accepted and ignored: the length is applied to `edges` either way.
