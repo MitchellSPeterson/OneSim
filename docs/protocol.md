@@ -47,7 +47,7 @@ Mismatched major version → `protocol_version` error.
 | `send_pencil_event` | `{"session_id","x","y","phase","pose"?}` | `{"handled":bool}` (SwiftUI, section Z) |
 | `tick` | `{"session_id","dt_ms":f64}` | `{"clock_ms":f64,"animating":bool}` (advance deterministic clock by one step) |
 | `wait` | `{"session_id","ms":f64}` | `{"clock_ms":f64,"animating":bool}` (advance clock in 1000/60 ms 60 Hz frames) |
-| `capture_screenshot` | `{"session_id","path":"out.png"?}` | `{"width","height","path"}` or `{"width","height","png_base64"}` |
+| `capture_screenshot` | `{"session_id","path":"out.png"?,"scale"?:f64}` | `{"width","height","path"}` or `{"width","height","png_base64"}` |
 | `inspect_ui_tree` | `{"session_id"}` | `{"tree_version", "root": UiNode}` |
 | `get_errors` | `{"session_id"}` | `{"errors":[{"message","source"}]}` |
 | `shutdown` | – | `{}` then host stops all sessions and exits |
@@ -302,25 +302,34 @@ When a `text_field` is focused, the host draws the iOS keyboard for the device p
 
 ### Modifier
 
-`{"glass": {"variant": "regular"|"clear"|"identity", "tint"?: Color, "interactive"?: bool, "shape": GlassShape}}` comes from `.glassEffect(_ glass: Glass = .regular, in shape: some Shape = .capsule)`.
-- `GlassShape` is `{"shape": "capsule"|"circle"|"rect"|"roundedRectangle"|"ellipse", "cornerRadius"?: f64}`. The default is capsule. The Swift side emits `rect` for `.rect(cornerRadius:)` / `RoundedRectangle`; `circle`, `capsule` and `ellipse` all render as a full-radius pill (a non-square `circle`/`ellipse` is a capsule in v1).
+`{"glass": {"variant": "regular"|"clear"|"identity", "tint"?: Color, "interactive"?: bool, "shape": GlassShape}}` comes from `.glassEffect(_ glass: Glass = .regular, in shape: some Shape = .capsule, isEnabled: Bool = true)` (when `isEnabled` is `false`, `variant` is `"identity"`).
+- `GlassShape` is `{"shape": "capsule"|"circle"|"rect"|"roundedRectangle"|"ellipse", "cornerRadius"?: f64}`. The default is capsule. `.rect(cornerRadius:)` / `RoundedRectangle` emit `rect`; `capsule` renders as a full-radius pill; `ellipse` (and non-square `circle`) renders a smooth ellipse SDF; square `circle` renders a circular pill.
 - The glass is drawn behind the modified view's content and sized to it. `identity` draws nothing.
-- `GlassEffectContainer` children are emitted as normal nodes. Merging and morphing between glass shapes is out of scope in v1. `interactive` is carried but has no visual effect (the simulator's press state is not distinguishable in fixtures).
+- `interactive` enables iOS interactive Liquid Glass feedback: live spring bounce on press/release, damped drag follow, and a touch-point-centered radial specular shimmer.
+- `GlassEffectContainer(spacing:content:)` flattens its children and stamps `{"glassContainer": {"id": String, "spacing"?: f64}}` (default spacing 24 pt). Sibling glass views inside the same container and clip region whose gap is within `spacing` merge via polynomial smooth-minimum SDF (`smin`) into one continuous liquid surface with bridged refraction, blended tint, and unified Fresnel rim.
+- `.glassEffectID(_:in:)` emits `{"glassEffectID": {"id": String, "namespace": String}}` for cross-frame Liquid Glass morphing transitions (pairing disappeared and appeared glass shapes across transitions while keeping container metaball bridging active during flight).
+- `.glassEffectUnion(id:namespace:)` emits `{"glassEffectUnion": {"id": String, "namespace": String}}` to explicitly fuse glass views sharing `(id, namespace)` into a single continuous liquid shape.
+- `.glassEffectTransition(_:)` emits `{"glassEffectTransition": "matchedGeometry"|"materialize"|"identity"}` controlling whether `.glassEffectID` / conditional glass appearances morph geometry, materialize in place with an optical clarity ramp, or swap immediately.
 
 ### Button styles
 
 `button.style` adds `"glass"` and `"glassProminent"`.
-- glass: capsule-shaped regular glass (12/7 pt padding like bordered), label in primary.
-- glassProminent: capsule regular glass tinted with the accent color, label in white.
+- glass: capsule-shaped regular glass (12/7 pt padding like bordered), label in primary, interactive press physics enabled.
+- glassProminent: capsule regular glass tinted with the accent color, label in white, interactive press physics enabled.
 
 ### Rendering (host)
 
-Liquid Glass is a **backdrop effect**: a glass node samples the pixels already rendered beneath it (scene nodes are in paint order), inside its shape. In order, the host:
-1. blurs the backdrop (Gaussian, sigma 3pt; 1pt for `clear`) with edge replication;
-2. applies a lens in a ~3pt rim band: samples are pulled `30pt * (1 - d/3pt)^2` from further inside, where `d` is the depth from the outline; the interior is undistorted (fixtures show a flat interior);
-3. transforms color per variant (below);
-4. mixes in the tint (opaque: tint color shifted by -17/255 in light and +8/255 in dark, scaled by the tint alpha);
-5. adds a 1.2px specular rim (white mix up to 50%, favouring the top-left/bottom-right) and a soft outer shadow (black 0.13, sigma 12pt, dy +5pt, light only).
+Liquid Glass is a **backdrop effect**: a glass node (or `smin` metaball union leader) samples the pixels already rendered beneath it (scene nodes are in paint order), inside its shape. In order, the host:
+1. captures the unblurred sharp backdrop around the shape/union bounds, and computes a Kovesi 3-pass Gaussian blur (`sigma` 3pt `regular`, 1pt `clear`, edge replicated; skipped for flat/low-sigma clear lenses);
+2. computes a convex squircle bevel Snell refraction profile (blending the sharp unblurred rim into the blurred interior, adding subtle RGB chromatic dispersion in grazing bevel angles, and optional convex center magnification for active control droplet lenses);
+3. transforms color saturation/contrast/brightness per variant and iOS release look (`26.5` / `27.2`);
+4. mixes in the tint (premux-blended smoothly across merged members in a union);
+5. adds Fresnel specular rim highlights, optional inner TIR bevel contrast on droplet lenses, touch-point dynamic specular shimmer when interactive, and outer dark hairline (iOS 27 resting) or soft shadow (iOS 26 / floating droplets).
+
+System controls use the same optical lens during live interaction and animated transitions:
+- `TabView` / RN tab bars lift the selected pill into an elevated crystal-clear refractive `#tablens` above tab icons/labels during tap transitions and finger drag-scrubbing, with velocity-coupled squash/stretch, settling back to the resting pill.
+- `Toggle` / RN `Switch` knobs inflate into a clear refractive droplet bulging beyond the track during press, drag, and toggle springs, then solidify back to the resting white pill.
+- `Slider` thumbs and segmented picker indicators exhibit the same transient refractive lens lift and velocity stretch while dragging or switching.
 
 | variant | light | dark |
 |---|---|---|

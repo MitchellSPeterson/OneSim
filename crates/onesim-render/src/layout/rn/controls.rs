@@ -57,13 +57,11 @@ pub(super) fn blur_spec(tint: &str, intensity: f64, dark: bool) -> crate::glass:
     let ta = add.iter().fold(0.0f32, |m, a| m.max(*a)) / 255.0;
     let tint = (ta > 0.0).then(|| Color { r: add[0] / 255.0 / ta, g: add[1] / 255.0 / ta, b: add[2] / 255.0 / ta, a: ta });
     crate::glass::GlassSpec {
-        variant: crate::glass::GlassVariant::Clear,
         tint,
-        interactive: false,
         blur: Some(sigma * k),
         mix: Some((mul / (1.0 - ta).max(0.01), 0.0)),
-        shadow: None,
         flat: Some(sat),
+        ..crate::glass::GlassSpec::new(crate::glass::GlassVariant::Clear)
     }
 }
 

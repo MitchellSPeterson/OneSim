@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use tiny_skia::Pixmap;
 
-use crate::display::{DisplayList, Op, RRect, Resource, Sampling};
+use crate::display::{DisplayList, GlassMember, Op, RRect, Resource, Sampling};
 use crate::raster::composite::{
     aligned_origin, anchored_origin, composite_key, needs_whole_frame_blend, plan_composite,
     render_composite_sprite, subtree_bounds, transform_clip,
@@ -364,8 +364,30 @@ impl Builder {
         // Backdrop effects, in the CPU order: halo + glass (one op: the glass samples the backdrop before its halo
         // lands), the node's own shadow, the scroll edge.
         if backdrop {
-            if let Some(g) = n.glass.as_ref().filter(|g| g.variant != crate::glass::GlassVariant::Identity) {
-                dl.ops.push(Op::Glass { shape: rr(b.x, b.y, b.w, b.h, n.radius, s), spec: *g, opacity: op, halo_radius: shadow_radius });
+            if let Some(g) = n.glass.as_ref().filter(|g| !n.glass_merged && g.variant != crate::glass::GlassVariant::Identity) {
+                let (members, merge_k) = match &n.glass_union {
+                    Some(u) => (
+                        u.members
+                            .iter()
+                            .map(|&(mb, mr, mt, mop, mell)| GlassMember {
+                                shape: rr(mb.x, mb.y, mb.w, mb.h, mr, s),
+                                tint: mt,
+                                opacity: mop,
+                                ellipse: mell,
+                            })
+                            .collect(),
+                        u.spacing * s,
+                    ),
+                    None => (Vec::new(), 0.0),
+                };
+                dl.ops.push(Op::Glass {
+                    shape: rr(b.x, b.y, b.w, b.h, n.radius, s),
+                    spec: *g,
+                    opacity: op,
+                    halo_radius: shadow_radius,
+                    members,
+                    merge_k,
+                });
             }
         }
         if let Some(sh) = &n.shadow {
@@ -778,15 +800,7 @@ mod tests {
         let mut glass = Node::new("glass", "glass");
         glass.bounds = Rect { x: 20.0, y: 340.0, w: 362.0, h: 80.0 };
         glass.radius = 24.0;
-        glass.glass = Some(crate::glass::GlassSpec {
-            variant: crate::glass::GlassVariant::Regular,
-            tint: None,
-            interactive: false,
-            blur: None,
-            mix: None,
-            shadow: None,
-            flat: None,
-        });
+        glass.glass = Some(crate::glass::GlassSpec::new(crate::glass::GlassVariant::Regular));
 
         let mut label = Node::new("label", "text");
         label.bounds = Rect { x: 36.0, y: 140.0, w: 200.0, h: 24.0 };

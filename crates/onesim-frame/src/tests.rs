@@ -840,3 +840,883 @@ fn tick_inputs_round_trip_as_json() {
     assert_eq!(serde_json::to_value(tick(1.0)).unwrap(), serde_json::json!({"input": "tick", "dt_ms": 1.0}));
     assert_eq!(serde_json::to_value(Awaiting::TickSchedule).unwrap(), "tick_schedule");
 }
+
+#[test]
+fn visual_glass_spring_ticks_present_without_relayout() {
+    let mut fl = swiftui();
+    let mut f = fonts();
+    let root = r#"{"kind":"button","id":"gb","label":{"kind":"text","id":"gt","text":"Boost"},"action":1,"modifiers":[{"glass":{"variant":"regular","shape":{"shape":"capsule"},"interactive":true}},{"frame":{"width":120,"height":44}}]}"#;
+    fl.handle(tree(1, root), &mut f).unwrap();
+    let layouts_before = fl.view().layouts;
+    let b = node(fl.view().scene.unwrap(), "gb").bounds.center();
+
+    let step = fl.handle(Input::Pointer { event: onesim_protocol::PointerEvent::new(onesim_protocol::PointerKind::Down, b.0, b.1) }, &mut f).unwrap();
+    assert!(step.scene_changed && fl.view().layouts == layouts_before && fl.view().animating);
+    let mut changed_frames = 0;
+    for _ in 0..5 {
+        let s = fl.handle(tick(16.0), &mut f).unwrap();
+        if s.scene_changed {
+            changed_frames += 1;
+        }
+    }
+    assert!(changed_frames >= 3 && fl.view().layouts == layouts_before, "visual glass spring must present without relayout");
+    for _ in 0..120 {
+        fl.handle(tick(16.0), &mut f).unwrap();
+        if !fl.has_finite_animations() {
+            break;
+        }
+    }
+    assert!(!fl.has_finite_animations(), "held interactive glass press must converge for --settle");
+}
+
+#[test]
+fn toggle_drag_commit_continues_from_release_position() {
+    let mut fl = swiftui();
+    let mut f = fonts();
+    let toggle_json = |on: bool| {
+        format!(r#"{{"kind":"toggle","id":"tg","isOn":{on},"action":1,"label":{{"kind":"text","id":"tl","text":"G"}}}}"#)
+    };
+    fl.handle(tree(1, &toggle_json(false)), &mut f).unwrap();
+    let sw = fl.view().scene.unwrap().nodes.iter().find(|n| n.kind == "switch").unwrap().bounds;
+    let cy = sw.y + sw.h * 0.5;
+    let start_x = sw.x + 12.0;
+    let end_x = sw.x + 26.0; // +14pt past commit threshold (frac ~ 0.64)
+
+    let step = fl.handle(
+        Input::Drag {
+            samples: vec![
+                DragSample { phase: crate::DragPhase::Begin, x: start_x, y: cy, t_ms: 0.0 },
+                DragSample { phase: crate::DragPhase::Move, x: end_x, y: cy, t_ms: 32.0 },
+                DragSample { phase: crate::DragPhase::End, x: end_x, y: cy, t_ms: 64.0 },
+            ],
+        },
+        &mut f,
+    ).unwrap();
+    assert!(matches!(step.send.as_slice(), [HostMessage::Action { id: 1, .. }]));
+
+    // Guest flips the toggle ON.
+    fl.handle(tree(2, &toggle_json(true)), &mut f).unwrap();
+    let frame0 = fl.view().scene.unwrap();
+    let k0 = frame0.nodes.iter().find(|n| n.kind == "knob").unwrap();
+    let min_cx = sw.x + 2.0 + 37.0 * 0.5;
+    let max_cx = sw.x + sw.w - 2.0 - 37.0 * 0.5;
+    let frac0 = ((k0.bounds.x + k0.bounds.w * 0.5) - min_cx) / (max_cx - min_cx);
+    assert!(frac0 >= 0.55, "committed switch drag must continue from release position, not reset to 0: frac0={frac0}");
+    let sw0_fill = frame0.nodes.iter().find(|n| n.kind == "switch").unwrap().fill.unwrap();
+    assert!(
+        sw0_fill.a >= 0.85 && sw0_fill.g >= 0.65,
+        "committed OFF->ON drag must preserve blended green track color on frame 0: {sw0_fill:?}"
+    );
+
+    for _ in 0..40 {
+        fl.handle(tick(16.0), &mut f).unwrap();
+    }
+    let settled = fl.view().scene.unwrap().nodes.iter().find(|n| n.kind == "knob").unwrap();
+    let frac_end = ((settled.bounds.x + settled.bounds.w * 0.5) - min_cx) / (max_cx - min_cx);
+    assert!((frac_end - 1.0).abs() < 0.02, "drag-committed toggle must settle at 1.0: frac_end={frac_end}");
+
+    // Now test committed ON->OFF drag and verify live blended gray track color carries across End without flashing green.
+    let drag_start_on = sw.x + sw.w - 12.0;
+    let drag_move_off = sw.x + sw.w - 30.0;
+    deliver(
+        &mut fl,
+        Input::Drag {
+            samples: vec![
+                DragSample { phase: crate::DragPhase::Begin, x: drag_start_on, y: cy, t_ms: 700.0 },
+                DragSample { phase: crate::DragPhase::Move, x: drag_move_off, y: cy, t_ms: 732.0 },
+            ],
+        },
+        &mut f,
+    );
+    let live_move_fill = fl.view().scene.unwrap().nodes.iter().find(|n| n.kind == "switch").unwrap().fill.unwrap();
+    assert!(live_move_fill.a < 0.25, "mid-drag ON->OFF switch track should have blended toward off gray: {live_move_fill:?}");
+
+    let end_step = deliver(
+        &mut fl,
+        Input::Drag {
+            samples: vec![DragSample { phase: crate::DragPhase::End, x: drag_move_off, y: cy, t_ms: 764.0 }],
+        },
+        &mut f,
+    );
+    assert!(matches!(end_step.send.as_slice(), [HostMessage::Action { id: 1, .. }]));
+
+    fl.handle(tree(3, &toggle_json(false)), &mut f).unwrap();
+    let frame0_off = fl.view().scene.unwrap();
+    let sw0_off_fill = frame0_off.nodes.iter().find(|n| n.kind == "switch").unwrap().fill.unwrap();
+    assert!(
+        sw0_off_fill.a < 0.25
+            && (sw0_off_fill.r - live_move_fill.r).abs() <= 0.02
+            && (sw0_off_fill.g - live_move_fill.g).abs() <= 0.02
+            && (sw0_off_fill.b - live_move_fill.b).abs() <= 0.02
+            && (sw0_off_fill.a - live_move_fill.a).abs() <= 0.02,
+        "committed ON->OFF drag must continue from live blended gray fill instead of flashing green: live={live_move_fill:?}, frame0={sw0_off_fill:?}"
+    );
+
+    for _ in 0..40 {
+        fl.handle(tick(16.0), &mut f).unwrap();
+    }
+    let settled_off = fl.view().scene.unwrap().nodes.iter().find(|n| n.kind == "knob").unwrap();
+    let frac_end_off = ((settled_off.bounds.x + settled_off.bounds.w * 0.5) - min_cx) / (max_cx - min_cx);
+    assert!(frac_end_off.abs() < 0.02, "drag-committed ON->OFF toggle must settle at 0.0: frac_end_off={frac_end_off}");
+}
+
+fn toggle_with_sibling(on: bool, sib_w: f64) -> String {
+    format!(
+        r#"{{"kind":"vstack","id":"root","spacing":12,"children":[{{"kind":"toggle","id":"tg","isOn":{on},"action":1,"label":{{"kind":"text","id":"tl","text":"Badge"}}}},{{"kind":"rectangle","id":"sib","modifiers":[{{"frame":{{"width":{sib_w},"height":20}}}}]}}]}}"#
+    )
+}
+
+fn tabbar_with_sibling(selected: usize, sib_w: f64) -> String {
+    format!(
+        r#"{{"kind":"tabview","id":"tv","selected":{selected},"tabs":[{{"title":"Home","systemImage":"house","action":1}},{{"title":"Sparks","systemImage":"bolt.fill","action":2}},{{"title":"Lab","systemImage":"slider.horizontal.3","action":3}}],"content":{{"kind":"rectangle","id":"sib","modifiers":[{{"frame":{{"width":{sib_w},"height":40}}}}]}}}}"#
+    )
+}
+
+fn segmented_with_sibling(selected: usize, sib_w: f64) -> String {
+    format!(
+        r#"{{"kind":"vstack","id":"root","spacing":12,"children":[{{"kind":"picker","id":"seg","label":{{"kind":"text","id":"pl","text":"Mode"}},"style":"segmented","options":[{{"text":"Wave","action":1}},{{"text":"Orbit","action":2}},{{"text":"Pulse","action":3}}],"selected":{selected},"modifiers":[{{"frame":{{"width":300}}}}]}},{{"kind":"rectangle","id":"sib","modifiers":[{{"frame":{{"width":{sib_w},"height":20}}}}]}}]}}"#
+    )
+}
+
+fn slider_with_sibling(value: f64, sib_w: f64) -> String {
+    format!(
+        r#"{{"kind":"vstack","id":"root","spacing":12,"children":[{{"kind":"slider","id":"sl","value":{value},"min":0.0,"max":100.0,"field":1,"modifiers":[{{"frame":{{"width":260}}}}]}},{{"kind":"rectangle","id":"sib","modifiers":[{{"frame":{{"width":{sib_w},"height":20}}}}]}}]}}"#
+    )
+}
+
+fn glass_button_with_sibling(sib_w: f64) -> String {
+    format!(
+        r#"{{"kind":"vstack","id":"root","spacing":12,"children":[{{"kind":"button","id":"gb","label":{{"kind":"text","id":"gt","text":"Boost"}},"action":1,"modifiers":[{{"frame":{{"width":120,"height":44}}}},{{"glass":{{"variant":"regular","shape":{{"shape":"capsule"}},"interactive":true}}}}]}},{{"kind":"rectangle","id":"sib","modifiers":[{{"frame":{{"width":{sib_w},"height":20}}}}]}}]}}"#
+    )
+}
+
+fn deliver(fl: &mut FrameLoop, input: Input, f: &mut Fonts) -> Step {
+    let mut step = fl.handle(input, f).unwrap();
+    while step.awaiting == Some(Awaiting::TickSchedule) {
+        step = fl.handle(schedule(None), f).unwrap();
+    }
+    step
+}
+
+fn pointer_ev(kind: onesim_protocol::PointerKind, x: f64, y: f64) -> Input {
+    Input::Pointer { event: onesim_protocol::PointerEvent::new(kind, x, y) }
+}
+
+fn node_by_kind<'a>(scene: &'a Scene, kind: &str) -> &'a onesim_render::Node {
+    scene.nodes.iter().find(|n| n.kind == kind).unwrap_or_else(|| panic!("no node of kind {kind}"))
+}
+
+fn opt_node_by_kind<'a>(scene: &'a Scene, kind: &str) -> Option<&'a onesim_render::Node> {
+    scene.nodes.iter().find(|n| n.kind == kind)
+}
+
+fn settle_loop(fl: &mut FrameLoop, f: &mut Fonts, max_ticks: usize) -> usize {
+    for i in 0..max_ticks {
+        if !fl.view().animating {
+            return i;
+        }
+        fl.handle(tick(16.0), f).unwrap();
+    }
+    max_ticks
+}
+
+fn cold_scene(ios: IosVersion, appearance: Appearance, tree_json: &str, f: &mut Fonts) -> Scene {
+    let mut fl = FrameLoop::new(
+        Framework::SwiftUi,
+        Environment { appearance, ios, ..env() },
+    );
+    fl.handle(tree(1, tree_json), f).unwrap();
+    fl.view().scene.unwrap().as_ref().clone()
+}
+
+fn assert_single_peak_lift(lifts: &[f32], min_peak: f32, label: &str) {
+    let peak = lifts.iter().copied().fold(0.0_f32, f32::max);
+    assert!(peak >= min_peak, "{label}: expected peak >= {min_peak}, got {lifts:?}");
+    assert!(lifts.last().copied().unwrap_or(0.0) <= 0.01, "{label}: failed to return to rest: {lifts:?}");
+    let mut peaked = false;
+    let mut max_seen = 0.0_f32;
+    let mut valley = 1.0_f32;
+    for (i, &v) in lifts.iter().enumerate() {
+        max_seen = max_seen.max(v);
+        if !peaked && v < max_seen - 0.015 {
+            peaked = true;
+            valley = v;
+        } else if peaked {
+            valley = valley.min(v);
+            assert!(v <= valley + 0.015, "{label}: multi-peak lift flicker at frame {i} (valley={valley:.3}, cur={v:.3}): {lifts:?}");
+        }
+    }
+}
+
+fn assert_node_matches_cold(actual: &onesim_render::Node, cold: &onesim_render::Node, label: &str) {
+    let (a, b) = (actual.bounds, cold.bounds);
+    assert!(
+        (a.x - b.x).abs() < 0.1 && (a.y - b.y).abs() < 0.1 && (a.w - b.w).abs() < 0.1 && (a.h - b.h).abs() < 0.1,
+        "{label}: bounds mismatch actual={a:?} cold={b:?}"
+    );
+    assert!((actual.opacity - cold.opacity).abs() < 1e-3, "{label}: opacity mismatch {} vs {}", actual.opacity, cold.opacity);
+    match (actual.fill, cold.fill) {
+        (Some(af), Some(bf)) => assert!(
+            (af.r - bf.r).abs() < 5e-3 && (af.g - bf.g).abs() < 5e-3 && (af.b - bf.b).abs() < 5e-3 && (af.a - bf.a).abs() < 5e-3,
+            "{label}: fill mismatch {af:?} vs {bf:?}"
+        ),
+        (None, None) => {}
+        _ => panic!("{label}: fill presence mismatch {:?} vs {:?}", actual.fill, cold.fill),
+    }
+    match (actual.shadow, cold.shadow) {
+        (Some(ash), Some(bsh)) => assert!((ash.color.a - bsh.color.a).abs() < 5e-3, "{label}: shadow alpha mismatch {:?} vs {:?}", ash, bsh),
+        (None, None) => {}
+        _ => panic!("{label}: shadow presence mismatch {:?} vs {:?}", actual.shadow, cold.shadow),
+    }
+    assert_eq!(actual.glass, cold.glass, "{label}: glass state leaked vs cold rest");
+}
+
+fn render_crop_rgba(scene: &Scene, f: &mut Fonts, box_pt: onesim_render::Rect, pad_pt: f64, scale: f64) -> (u32, u32, Vec<u8>) {
+    let px = onesim_render::render(scene, f, scale);
+    let pw = px.width() as i32;
+    let ph = px.height() as i32;
+    let x0 = ((box_pt.x - pad_pt) * scale).floor().clamp(0.0, (pw - 1) as f64) as i32;
+    let y0 = ((box_pt.y - pad_pt) * scale).floor().clamp(0.0, (ph - 1) as f64) as i32;
+    let x1 = ((box_pt.x + box_pt.w + pad_pt) * scale).ceil().clamp((x0 + 1) as f64, pw as f64) as i32;
+    let y1 = ((box_pt.y + box_pt.h + pad_pt) * scale).ceil().clamp((y0 + 1) as f64, ph as f64) as i32;
+    let cw = (x1 - x0) as u32;
+    let ch = (y1 - y0) as u32;
+    let data = px.data();
+    let stride = (pw as usize) * 4;
+    let mut out = Vec::with_capacity((cw * ch * 4) as usize);
+    for y in y0..y1 {
+        let row = &data[(y as usize) * stride + (x0 as usize) * 4..(y as usize) * stride + (x1 as usize) * 4];
+        out.extend_from_slice(row);
+    }
+    (cw, ch, out)
+}
+
+fn crop_diff_stats(a: &[u8], b: &[u8], thr: u8) -> (f64, f64) {
+    assert_eq!(a.len(), b.len());
+    let mut over = 0usize;
+    let mut sum = 0u64;
+    let total = a.len() / 4;
+    for (pa, pb) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0) {
+        // Weighted luma diff matching Pillow ImageChops.difference(...).convert("L").
+        let dr = pa[0].abs_diff(pb[0]) as u32;
+        let dg = pa[1].abs_diff(pb[1]) as u32;
+        let db = pa[2].abs_diff(pb[2]) as u32;
+        let luma = (299 * dr + 587 * dg + 114 * db + 500) / 1000;
+        sum += u64::from(luma);
+        if luma >= u32::from(thr) {
+            over += 1;
+        }
+    }
+    (over as f64 / total as f64 * 100.0, sum as f64 / total as f64)
+}
+
+fn crop_dark_stats(rgba: &[u8]) -> (f64, f64, u8) {
+    let mut lt45 = 0usize;
+    let mut lt80 = 0usize;
+    let mut min_luma = 255u8;
+    let total = rgba.len() / 4;
+    for p in rgba.as_chunks::<4>().0 {
+        let luma = ((299 * u32::from(p[0]) + 587 * u32::from(p[1]) + 114 * u32::from(p[2]) + 500) / 1000).min(255) as u8;
+        min_luma = min_luma.min(luma);
+        if luma < 45 {
+            lt45 += 1;
+        }
+        if luma < 80 {
+            lt80 += 1;
+        }
+    }
+    (lt45 as f64 / total as f64 * 100.0, lt80 as f64 / total as f64 * 100.0, min_luma)
+}
+
+#[test]
+fn toggle_full_pointer_lifecycles_and_rest_parity() {
+    use crate::DragPhase;
+    use onesim_protocol::PointerKind;
+    let mut f = fonts();
+    let cold_off = cold_scene(IosVersion::Ios27, Appearance::Light, &toggle_with_sibling(false, 20.0), &mut f);
+    let cold_on = cold_scene(IosVersion::Ios27, Appearance::Light, &toggle_with_sibling(true, 20.0), &mut f);
+
+    let mut fl = swiftui();
+    fl.handle(tree(1, &toggle_with_sibling(false, 20.0)), &mut f).unwrap();
+    let mut ver = 1u64;
+    let mut cur_on = false;
+
+    // 1. Real Down -> hold 80ms -> Up (both OFF->ON and ON->OFF) + Down -> 3pt jitter -> Up.
+    for (hold_ticks, jitter) in [(5usize, 0.0_f64), (2usize, 3.0_f64), (5usize, 0.0_f64)] {
+        let sw = node_by_kind(fl.view().scene.unwrap(), "switch").bounds;
+        let (cx, cy) = sw.center();
+        deliver(&mut fl, pointer_ev(PointerKind::Down, cx, cy), &mut f);
+        let mut lifts = Vec::new();
+        for _ in 0..hold_ticks {
+            fl.handle(tick(16.0), &mut f).unwrap();
+            let k = node_by_kind(fl.view().scene.unwrap(), "knob");
+            lifts.push(k.glass.map_or(0.0, |g| g.lens));
+        }
+        if hold_ticks >= 4 {
+            assert!(*lifts.last().unwrap() > 0.5, "hold should inflate switch droplet: {lifts:?}");
+        }
+        let step = deliver(&mut fl, pointer_ev(PointerKind::Up, cx + jitter, cy + (jitter * 0.3).min(2.0)), &mut f);
+        assert!(matches!(step.send.as_slice(), [HostMessage::Action { id: 1, .. }]), "Up with jitter={jitter} must fire Action");
+        cur_on = !cur_on;
+        ver += 1;
+        fl.handle(tree(ver, &toggle_with_sibling(cur_on, 20.0)), &mut f).unwrap();
+        let mut post_lifts = vec![node_by_kind(fl.view().scene.unwrap(), "knob").glass.map_or(0.0, |g| g.lens)];
+        assert!(post_lifts[0] >= *lifts.last().unwrap() - 0.05, "Up bridged droplet lift backwards: hold={lifts:?}, post={}", post_lifts[0]);
+        for _ in 0..45 {
+            fl.handle(tick(16.0), &mut f).unwrap();
+            let k = node_by_kind(fl.view().scene.unwrap(), "knob");
+            assert!(k.bounds.w < 50.0, "switch knob double-inflated: {:?}", k.bounds);
+            post_lifts.push(k.glass.map_or(0.0, |g| g.lens));
+            if !fl.view().animating {
+                break;
+            }
+        }
+        assert!(!fl.view().animating, "toggle failed to settle");
+        assert_single_peak_lift(&post_lifts, 0.80, "toggle Down->hold->Up");
+        let cold = if cur_on { &cold_on } else { &cold_off };
+        assert_node_matches_cold(node_by_kind(fl.view().scene.unwrap(), "knob"), node_by_kind(cold, "knob"), "toggle knob settled");
+        assert_node_matches_cold(node_by_kind(fl.view().scene.unwrap(), "switch"), node_by_kind(cold, "switch"), "toggle switch settled");
+    }
+
+    // 2. Full drag commits (ON -> OFF and OFF -> ON) preceded by PointerKind::Down.
+    for dx in [-18.0_f64, 18.0_f64] {
+        let sw = node_by_kind(fl.view().scene.unwrap(), "switch").bounds;
+        let (cx, cy) = sw.center();
+        deliver(&mut fl, pointer_ev(PointerKind::Down, cx, cy), &mut f);
+        fl.handle(tick(16.0), &mut f).unwrap();
+        let step = deliver(
+            &mut fl,
+            Input::Drag {
+                samples: vec![
+                    DragSample { phase: DragPhase::Begin, x: cx, y: cy, t_ms: 100.0 },
+                    DragSample { phase: DragPhase::Move, x: cx + dx * 0.5, y: cy, t_ms: 116.0 },
+                    DragSample { phase: DragPhase::Move, x: cx + dx, y: cy, t_ms: 132.0 },
+                    DragSample { phase: DragPhase::End, x: cx + dx, y: cy, t_ms: 148.0 },
+                ],
+            },
+            &mut f,
+        );
+        assert!(matches!(step.send.as_slice(), [HostMessage::Action { id: 1, .. }]), "drag dx={dx} must commit");
+        cur_on = !cur_on;
+        ver += 1;
+        fl.handle(tree(ver, &toggle_with_sibling(cur_on, 20.0)), &mut f).unwrap();
+        settle_loop(&mut fl, &mut f, 60);
+        assert!(!fl.view().animating);
+        let cold = if cur_on { &cold_on } else { &cold_off };
+        assert_node_matches_cold(node_by_kind(fl.view().scene.unwrap(), "knob"), node_by_kind(cold, "knob"), "toggle drag commit settled");
+    }
+
+    // 3. Below-threshold drag -> End and DragPhase::Cancel both snap back without firing Action.
+    for cancel in [false, true] {
+        let sw = node_by_kind(fl.view().scene.unwrap(), "switch").bounds;
+        let (sx, cy) = (sw.x + 12.0, sw.y + sw.h * 0.5);
+        deliver(&mut fl, pointer_ev(PointerKind::Down, sx, cy), &mut f);
+        fl.handle(tick(16.0), &mut f).unwrap();
+        let end_phase = if cancel { DragPhase::Cancel } else { DragPhase::End };
+        let dx = if cancel { 16.0 } else { 4.0 };
+        let step = deliver(
+            &mut fl,
+            Input::Drag {
+                samples: vec![
+                    DragSample { phase: DragPhase::Begin, x: sx, y: cy, t_ms: 300.0 },
+                    DragSample { phase: DragPhase::Move, x: sx + dx, y: cy, t_ms: 316.0 },
+                    DragSample { phase: end_phase, x: sx + dx, y: cy, t_ms: 420.0 },
+                ],
+            },
+            &mut f,
+        );
+        assert!(step.send.is_empty(), "sub-threshold/cancelled toggle drag must not fire Action");
+        settle_loop(&mut fl, &mut f, 60);
+        assert!(!fl.view().animating);
+        let cold = if cur_on { &cold_on } else { &cold_off };
+        assert_node_matches_cold(node_by_kind(fl.view().scene.unwrap(), "knob"), node_by_kind(cold, "knob"), "toggle drag cancel settled");
+    }
+}
+
+#[test]
+fn tabbar_and_segmented_full_pointer_lifecycles_and_rest_parity() {
+    use crate::DragPhase;
+    use onesim_protocol::PointerKind;
+    let mut f = fonts();
+
+    // ---- TabBar ----
+    let cold_t0 = cold_scene(IosVersion::Ios27, Appearance::Light, &tabbar_with_sibling(0, 40.0), &mut f);
+    let cold_t1 = cold_scene(IosVersion::Ios27, Appearance::Light, &tabbar_with_sibling(1, 40.0), &mut f);
+    let cold_t2 = cold_scene(IosVersion::Ios27, Appearance::Light, &tabbar_with_sibling(2, 40.0), &mut f);
+
+    let mut fl = swiftui();
+    fl.handle(tree(1, &tabbar_with_sibling(0, 40.0)), &mut f).unwrap();
+    let tab_pt = |scene: &Scene, idx: usize| {
+        let id = format!("tv#tab-{idx}");
+        node(scene, &id).bounds.center()
+    };
+
+    // Hold 80ms -> Up (Tab 0 -> Tab 1), then Down -> 3pt jitter -> Up (Tab 1 -> Tab 2).
+    let mut ver = 1u64;
+    for (next_tab, hold_ticks, jitter) in [(1usize, 5usize, 0.0_f64), (2usize, 2usize, 3.0_f64)] {
+        let (x, y) = tab_pt(fl.view().scene.unwrap(), next_tab);
+        deliver(&mut fl, pointer_ev(PointerKind::Down, x, y), &mut f);
+        let mut hold_lifts = Vec::new();
+        for _ in 0..hold_ticks {
+            fl.handle(tick(16.0), &mut f).unwrap();
+            hold_lifts.push(opt_node_by_kind(fl.view().scene.unwrap(), "tablens").and_then(|n| n.glass).map_or(0.0, |g| g.lens));
+        }
+        let step = deliver(&mut fl, pointer_ev(PointerKind::Up, x + jitter, y), &mut f);
+        let want_action = (next_tab as u64) + 1;
+        assert!(matches!(step.send.as_slice(), [HostMessage::Action { id, .. }] if *id == want_action));
+        ver += 1;
+        fl.handle(tree(ver, &tabbar_with_sibling(next_tab, 40.0)), &mut f).unwrap();
+        let mut post_lifts = vec![opt_node_by_kind(fl.view().scene.unwrap(), "tablens").and_then(|n| n.glass).map_or(0.0, |g| g.lens)];
+        for _ in 0..45 {
+            fl.handle(tick(16.0), &mut f).unwrap();
+            post_lifts.push(opt_node_by_kind(fl.view().scene.unwrap(), "tablens").and_then(|n| n.glass).map_or(0.0, |g| g.lens));
+            if !fl.view().animating {
+                break;
+            }
+        }
+        assert!(!fl.view().animating);
+        assert_single_peak_lift(&post_lifts, 0.80, "tabbar Down->hold->Up");
+        assert!(opt_node_by_kind(fl.view().scene.unwrap(), "tablens").is_none());
+        let cold = if next_tab == 1 { &cold_t1 } else { &cold_t2 };
+        assert_node_matches_cold(node_by_kind(fl.view().scene.unwrap(), "tabpill"), node_by_kind(cold, "tabpill"), "tabpill settled");
+    }
+
+    // TabBar drag scrub Tab 2 -> Tab 0 (commit), then short drag -> End and DragPhase::Cancel.
+    let (p2x, p2y) = tab_pt(fl.view().scene.unwrap(), 2);
+    let (p0x, _) = tab_pt(fl.view().scene.unwrap(), 0);
+    deliver(&mut fl, pointer_ev(PointerKind::Down, p2x, p2y), &mut f);
+    fl.handle(tick(16.0), &mut f).unwrap();
+    let mid_x = (p2x + p0x) * 0.5;
+    let step = deliver(
+        &mut fl,
+        Input::Drag {
+            samples: vec![
+                DragSample { phase: DragPhase::Begin, x: p2x, y: p2y, t_ms: 400.0 },
+                DragSample { phase: DragPhase::Move, x: mid_x, y: p2y, t_ms: 416.0 },
+                DragSample { phase: DragPhase::Move, x: p0x, y: p2y, t_ms: 432.0 },
+                DragSample { phase: DragPhase::End, x: p0x, y: p2y, t_ms: 448.0 },
+            ],
+        },
+        &mut f,
+    );
+    assert!(matches!(step.send.as_slice(), [HostMessage::Action { id: 1, .. }]));
+    ver += 1;
+    fl.handle(tree(ver, &tabbar_with_sibling(0, 40.0)), &mut f).unwrap();
+    let release_pill_x = node_by_kind(fl.view().scene.unwrap(), "tabpill").bounds.x;
+    let target_pill_x = node_by_kind(&cold_t0, "tabpill").bounds.x;
+    assert!((release_pill_x - target_pill_x).abs() < 20.0, "drag-committed tabpill must continue near release x: {release_pill_x} vs {target_pill_x}");
+    settle_loop(&mut fl, &mut f, 60);
+    assert!(!fl.view().animating);
+    assert_node_matches_cold(node_by_kind(fl.view().scene.unwrap(), "tabpill"), node_by_kind(&cold_t0, "tabpill"), "tabbar drag settled");
+
+    for cancel in [false, true] {
+        let end_phase = if cancel { DragPhase::Cancel } else { DragPhase::End };
+        let to_x = if cancel { mid_x } else { p0x + 8.0 };
+        deliver(&mut fl, pointer_ev(PointerKind::Down, p0x, p2y), &mut f);
+        fl.handle(tick(16.0), &mut f).unwrap();
+        let step = deliver(
+            &mut fl,
+            Input::Drag {
+                samples: vec![
+                    DragSample { phase: DragPhase::Begin, x: p0x, y: p2y, t_ms: 700.0 },
+                    DragSample { phase: DragPhase::Move, x: to_x, y: p2y, t_ms: 716.0 },
+                    DragSample { phase: end_phase, x: to_x, y: p2y, t_ms: 760.0 },
+                ],
+            },
+            &mut f,
+        );
+        assert!(step.send.is_empty());
+        settle_loop(&mut fl, &mut f, 60);
+        assert!(!fl.view().animating && opt_node_by_kind(fl.view().scene.unwrap(), "tablens").is_none());
+        assert_node_matches_cold(node_by_kind(fl.view().scene.unwrap(), "tabpill"), node_by_kind(&cold_t0, "tabpill"), "tabbar snap-back settled");
+    }
+
+    // ---- Segmented Picker ----
+    let cold_s0 = cold_scene(IosVersion::Ios27, Appearance::Light, &segmented_with_sibling(0, 20.0), &mut f);
+    let cold_s1 = cold_scene(IosVersion::Ios27, Appearance::Light, &segmented_with_sibling(1, 20.0), &mut f);
+    let cold_s2 = cold_scene(IosVersion::Ios27, Appearance::Light, &segmented_with_sibling(2, 20.0), &mut f);
+
+    let mut fl = swiftui();
+    fl.handle(tree(1, &segmented_with_sibling(0, 20.0)), &mut f).unwrap();
+    let seg_pt = |scene: &Scene, idx: usize| {
+        let id = format!("seg#seg{idx}");
+        node(scene, &id).bounds.center()
+    };
+    let mut ver = 1u64;
+    for (next_idx, hold_ticks, jitter) in [(1usize, 5usize, 0.0_f64), (2usize, 2usize, 3.0_f64)] {
+        let (x, y) = seg_pt(fl.view().scene.unwrap(), next_idx);
+        deliver(&mut fl, pointer_ev(PointerKind::Down, x, y), &mut f);
+        for _ in 0..hold_ticks {
+            fl.handle(tick(16.0), &mut f).unwrap();
+        }
+        let step = deliver(&mut fl, pointer_ev(PointerKind::Up, x + jitter, y), &mut f);
+        let want_action = (next_idx as u64) + 1;
+        assert!(matches!(step.send.as_slice(), [HostMessage::Action { id, .. }] if *id == want_action));
+        ver += 1;
+        fl.handle(tree(ver, &segmented_with_sibling(next_idx, 20.0)), &mut f).unwrap();
+        let mut lifts = Vec::new();
+        for _ in 0..45 {
+            lifts.push(opt_node_by_kind(fl.view().scene.unwrap(), "segment-lens").and_then(|n| n.glass).map_or(0.0, |g| g.lens));
+            fl.handle(tick(16.0), &mut f).unwrap();
+            if !fl.view().animating {
+                lifts.push(opt_node_by_kind(fl.view().scene.unwrap(), "segment-lens").and_then(|n| n.glass).map_or(0.0, |g| g.lens));
+                break;
+            }
+        }
+        assert!(!fl.view().animating && opt_node_by_kind(fl.view().scene.unwrap(), "segment-lens").is_none());
+        assert_single_peak_lift(&lifts, 0.80, "segmented Down->hold->Up");
+        let cold = if next_idx == 1 { &cold_s1 } else { &cold_s2 };
+        assert_node_matches_cold(node_by_kind(fl.view().scene.unwrap(), "segment-thumb"), node_by_kind(cold, "segment-thumb"), "segment-thumb settled");
+    }
+    let (s2x, s2y) = seg_pt(fl.view().scene.unwrap(), 2);
+    let (s0x, _) = seg_pt(fl.view().scene.unwrap(), 0);
+    let step = deliver(
+        &mut fl,
+        Input::Drag {
+            samples: vec![
+                DragSample { phase: DragPhase::Begin, x: s2x, y: s2y, t_ms: 100.0 },
+                DragSample { phase: DragPhase::Move, x: s0x, y: s2y, t_ms: 132.0 },
+                DragSample { phase: DragPhase::End, x: s0x, y: s2y, t_ms: 148.0 },
+            ],
+        },
+        &mut f,
+    );
+    assert!(matches!(step.send.as_slice(), [HostMessage::Action { id: 1, .. }]));
+    ver += 1;
+    fl.handle(tree(ver, &segmented_with_sibling(0, 20.0)), &mut f).unwrap();
+    settle_loop(&mut fl, &mut f, 60);
+    assert!(!fl.view().animating && opt_node_by_kind(fl.view().scene.unwrap(), "segment-lens").is_none());
+    assert_node_matches_cold(node_by_kind(fl.view().scene.unwrap(), "segment-thumb"), node_by_kind(&cold_s0, "segment-thumb"), "segmented drag settled");
+}
+
+#[test]
+fn slider_and_interactive_glass_button_full_pointer_lifecycles() {
+    use crate::DragPhase;
+    use onesim_protocol::PointerKind;
+    let mut f = fonts();
+
+    // ---- Slider ----
+    let cold_sl = cold_scene(IosVersion::Ios27, Appearance::Light, &slider_with_sibling(50.0, 20.0), &mut f);
+    let mut fl = swiftui();
+    fl.handle(tree(1, &slider_with_sibling(50.0, 20.0)), &mut f).unwrap();
+    let sl = node_by_kind(fl.view().scene.unwrap(), "slider").bounds;
+    let cy = sl.y + sl.h * 0.5;
+    fl.handle(pointer_ev(PointerKind::Down, sl.x + sl.w * 0.5, cy), &mut f).unwrap();
+    for _ in 0..5 {
+        fl.handle(tick(16.0), &mut f).unwrap();
+    }
+    assert!(node_by_kind(fl.view().scene.unwrap(), "slider-thumb").glass.is_some_and(|g| g.lens > 0.5));
+    let step = deliver(&mut fl, pointer_ev(PointerKind::Up, sl.x + sl.w * 0.7, cy), &mut f);
+    assert!(matches!(step.send.as_slice(), [HostMessage::TextInput { field: 1, .. }]));
+    let cold_sl_70 = cold_scene(IosVersion::Ios27, Appearance::Light, &slider_with_sibling(70.0, 20.0), &mut f);
+    fl.handle(tree(2, &slider_with_sibling(70.0, 20.0)), &mut f).unwrap();
+    settle_loop(&mut fl, &mut f, 60);
+    assert!(!fl.view().animating);
+    assert_node_matches_cold(node_by_kind(fl.view().scene.unwrap(), "slider-thumb"), node_by_kind(&cold_sl_70, "slider-thumb"), "slider hold->up settled");
+
+    // Drag + Cancel returns thumb to exact cold rest without TextInput on cancel.
+    deliver(&mut fl, pointer_ev(PointerKind::Down, sl.x + sl.w * 0.7, cy), &mut f);
+    deliver(
+        &mut fl,
+        Input::Drag {
+            samples: vec![
+                DragSample { phase: DragPhase::Begin, x: sl.x + sl.w * 0.7, y: cy, t_ms: 200.0 },
+                DragSample { phase: DragPhase::Move, x: sl.x + sl.w * 0.5, y: cy, t_ms: 232.0 },
+                DragSample { phase: DragPhase::Cancel, x: sl.x + sl.w * 0.5, y: cy, t_ms: 264.0 },
+            ],
+        },
+        &mut f,
+    );
+    settle_loop(&mut fl, &mut f, 60);
+    assert!(!fl.view().animating);
+    assert_eq!(node_by_kind(fl.view().scene.unwrap(), "slider-thumb").glass, node_by_kind(&cold_sl, "slider-thumb").glass);
+
+    // ---- Interactive .glassEffect Button ----
+    let cold_btn = cold_scene(IosVersion::Ios27, Appearance::Light, &glass_button_with_sibling(20.0), &mut f);
+    let mut fl = swiftui();
+    fl.handle(tree(1, &glass_button_with_sibling(20.0)), &mut f).unwrap();
+    let (bx, by) = node(fl.view().scene.unwrap(), "gb").bounds.center();
+
+    // Hold 80ms -> 2pt jitter -> Up fires Action and settles back to cold rest.
+    deliver(&mut fl, pointer_ev(PointerKind::Down, bx, by), &mut f);
+    for _ in 0..5 {
+        fl.handle(tick(16.0), &mut f).unwrap();
+    }
+    assert!(node(fl.view().scene.unwrap(), "gb#glass1").bounds.w > node(&cold_btn, "gb#glass1").bounds.w + 2.0);
+    let step = deliver(&mut fl, pointer_ev(PointerKind::Up, bx + 2.0, by + 1.0), &mut f);
+    assert!(matches!(step.send.as_slice(), [HostMessage::Action { id: 1, .. }]));
+    settle_loop(&mut fl, &mut f, 80);
+    assert!(!fl.view().animating);
+    assert_node_matches_cold(node(fl.view().scene.unwrap(), "gb"), node(&cold_btn, "gb"), "glass button Up settled");
+    assert_node_matches_cold(node(fl.view().scene.unwrap(), "gb#glass1"), node(&cold_btn, "gb#glass1"), "glass button wrapper Up settled");
+
+    // Down -> drag away -> PointerKind::Cancel does not fire Action and settles cleanly.
+    deliver(&mut fl, pointer_ev(PointerKind::Down, bx, by), &mut f);
+    fl.handle(tick(32.0), &mut f).unwrap();
+    let cancel_step = deliver(&mut fl, pointer_ev(PointerKind::Cancel, bx, by), &mut f);
+    assert!(cancel_step.send.is_empty());
+    settle_loop(&mut fl, &mut f, 80);
+    assert!(!fl.view().animating);
+    assert_node_matches_cold(node(fl.view().scene.unwrap(), "gb"), node(&cold_btn, "gb"), "glass button Cancel settled");
+    assert_node_matches_cold(node(fl.view().scene.unwrap(), "gb#glass1"), node(&cold_btn, "gb#glass1"), "glass button wrapper Cancel settled");
+}
+
+#[test]
+fn concurrent_token_zero_sibling_updates_do_not_restart_control_springs() {
+    use onesim_protocol::PointerKind;
+    type TreeBuilder = fn(bool, f64) -> String;
+    let mut f = fonts();
+    let cases: [(&str, TreeBuilder, &str); 3] = [
+        ("toggle", |s, w| toggle_with_sibling(s, w), "knob"),
+        ("tabbar", |s, w| tabbar_with_sibling(usize::from(s), w), "tabpill"),
+        ("segmented", |s, w| segmented_with_sibling(usize::from(s), w), "segment-thumb"),
+    ];
+    for (name, build_fn, ctrl_kind) in cases {
+        let mut fl = swiftui();
+        fl.handle(tree(1, &build_fn(false, 20.0)), &mut f).unwrap();
+        fl.handle(tree(2, &build_fn(true, 20.0)), &mut f).unwrap();
+        let mut lifts = Vec::new();
+        let mut ver = 2u64;
+        for step_idx in 0..40 {
+            let lens_node = match name {
+                "tabbar" => opt_node_by_kind(fl.view().scene.unwrap(), "tablens"),
+                "segmented" => opt_node_by_kind(fl.view().scene.unwrap(), "segment-lens"),
+                _ => Some(node_by_kind(fl.view().scene.unwrap(), ctrl_kind)),
+            };
+            lifts.push(lens_node.and_then(|n| n.glass).map_or(0.0, |g| g.lens));
+            fl.handle(tick(16.0), &mut f).unwrap();
+            // Inject concurrent unrelated sibling update every frame (token == 0) simulating PhaseAnimator.
+            ver += 1;
+            fl.handle(tree(ver, &build_fn(true, 20.0 + ((step_idx % 8) as f64) * 3.0)), &mut f).unwrap();
+        }
+        assert_single_peak_lift(&lifts, 0.75, &format!("{name} with sibling ticks"));
+        assert!(!fl.view().animating, "{name} should finish within 40 ticks despite sibling updates");
+    }
+
+    // Slider & interactive glass button under concurrent sibling updates during hold->release.
+    for is_slider in [true, false] {
+        let mut fl = swiftui();
+        let json_for = |w: f64| if is_slider { slider_with_sibling(50.0, w) } else { glass_button_with_sibling(w) };
+        fl.handle(tree(1, &json_for(20.0)), &mut f).unwrap();
+        let pt = if is_slider {
+            node_by_kind(fl.view().scene.unwrap(), "slider").bounds.center()
+        } else {
+            node(fl.view().scene.unwrap(), "gb").bounds.center()
+        };
+        fl.handle(pointer_ev(PointerKind::Down, pt.0, pt.1), &mut f).unwrap();
+        let mut ver = 1u64;
+        for step_idx in 0..6 {
+            fl.handle(tick(16.0), &mut f).unwrap();
+            ver += 1;
+            fl.handle(tree(ver, &json_for(24.0 + f64::from(step_idx) * 2.0)), &mut f).unwrap();
+        }
+        deliver(&mut fl, pointer_ev(PointerKind::Up, pt.0, pt.1), &mut f);
+        for step_idx in 0..60 {
+            fl.handle(tick(16.0), &mut f).unwrap();
+            ver += 1;
+            fl.handle(tree(ver, &json_for(40.0 + f64::from(step_idx % 5) * 2.0)), &mut f).unwrap();
+            if !fl.view().animating {
+                break;
+            }
+        }
+        assert!(!fl.view().animating, "visual spring (slider={is_slider}) must settle despite sibling updates");
+    }
+}
+
+#[test]
+fn mid_flight_interruption_continuity_at_32_80_144ms() {
+    use crate::DragPhase;
+    use onesim_protocol::PointerKind;
+    let mut f = fonts();
+    let cold_off = cold_scene(IosVersion::Ios27, Appearance::Light, &toggle_with_sibling(false, 20.0), &mut f);
+    let cold_t1 = cold_scene(IosVersion::Ios27, Appearance::Light, &tabbar_with_sibling(1, 40.0), &mut f);
+    let cold_s1 = cold_scene(IosVersion::Ios27, Appearance::Light, &segmented_with_sibling(1, 20.0), &mut f);
+    let cold_sl = cold_scene(IosVersion::Ios27, Appearance::Light, &slider_with_sibling(80.0, 20.0), &mut f);
+    let cold_btn = cold_scene(IosVersion::Ios27, Appearance::Light, &glass_button_with_sibling(20.0), &mut f);
+
+    for &t_int_ms in &[32.0_f64, 80.0_f64, 144.0_f64] {
+        // 1. Toggle OFF -> ON -> OFF at t_int_ms.
+        let mut fl = swiftui();
+        fl.handle(tree(1, &toggle_with_sibling(false, 20.0)), &mut f).unwrap();
+        fl.handle(tree(2, &toggle_with_sibling(true, 20.0)), &mut f).unwrap();
+        fl.handle(tick(t_int_ms), &mut f).unwrap();
+        let before = node_by_kind(fl.view().scene.unwrap(), "knob").bounds;
+        let lift_before = node_by_kind(fl.view().scene.unwrap(), "knob").glass.map_or(0.0, |g| g.lens);
+        fl.handle(tree(3, &toggle_with_sibling(false, 20.0)), &mut f).unwrap();
+        let at_rev = node_by_kind(fl.view().scene.unwrap(), "knob").bounds;
+        let lift_after = node_by_kind(fl.view().scene.unwrap(), "knob").glass.map_or(0.0, |g| g.lens);
+        assert!((at_rev.center().0 - before.center().0).abs() < 6.0, "toggle t={t_int_ms}: cx jumped {:?} -> {:?}", before, at_rev);
+        assert!(at_rev.w < 50.0, "toggle t={t_int_ms}: double-inflated {:?}", at_rev);
+        assert!(lift_after >= lift_before - 0.05, "toggle t={t_int_ms}: lift dipped {lift_before} -> {lift_after}");
+        settle_loop(&mut fl, &mut f, 60);
+        assert_node_matches_cold(node_by_kind(fl.view().scene.unwrap(), "knob"), node_by_kind(&cold_off, "knob"), "toggle interrupted");
+
+        // 2. TabBar Tab 0 -> Tab 2 redirected at t_int_ms to Tab 1.
+        let mut fl = swiftui();
+        fl.handle(tree(1, &tabbar_with_sibling(0, 40.0)), &mut f).unwrap();
+        fl.handle(tree(2, &tabbar_with_sibling(2, 40.0)), &mut f).unwrap();
+        fl.handle(tick(t_int_ms), &mut f).unwrap();
+        let before = node_by_kind(fl.view().scene.unwrap(), "tabpill").bounds;
+        fl.handle(tree(3, &tabbar_with_sibling(1, 40.0)), &mut f).unwrap();
+        let after = node_by_kind(fl.view().scene.unwrap(), "tabpill").bounds;
+        assert!((after.center().0 - before.center().0).abs() < 12.0, "tabbar t={t_int_ms}: jumped");
+        if let Some(lens) = opt_node_by_kind(fl.view().scene.unwrap(), "tablens") {
+            let max_single_w = (before.w + 12.0) * 1.14 + 1.0;
+            assert!(lens.bounds.w < max_single_w, "tablens double-inflated ({} >= {max_single_w}): {:?}", lens.bounds.w, lens.bounds);
+        }
+        settle_loop(&mut fl, &mut f, 60);
+        assert_node_matches_cold(node_by_kind(fl.view().scene.unwrap(), "tabpill"), node_by_kind(&cold_t1, "tabpill"), "tabbar interrupted");
+
+        // 3. Segmented Wave -> Pulse redirected at t_int_ms to Orbit.
+        let mut fl = swiftui();
+        fl.handle(tree(1, &segmented_with_sibling(0, 20.0)), &mut f).unwrap();
+        fl.handle(tree(2, &segmented_with_sibling(2, 20.0)), &mut f).unwrap();
+        fl.handle(tick(t_int_ms), &mut f).unwrap();
+        let before = node_by_kind(fl.view().scene.unwrap(), "segment-thumb").bounds;
+        fl.handle(tree(3, &segmented_with_sibling(1, 20.0)), &mut f).unwrap();
+        let after = node_by_kind(fl.view().scene.unwrap(), "segment-thumb").bounds;
+        assert!((after.center().0 - before.center().0).abs() < 12.0, "segmented t={t_int_ms}: jumped");
+        settle_loop(&mut fl, &mut f, 60);
+        assert_node_matches_cold(node_by_kind(fl.view().scene.unwrap(), "segment-thumb"), node_by_kind(&cold_s1, "segment-thumb"), "segmented interrupted");
+
+        // 4. Interactive glass button double-tap mid-flight at t_int_ms.
+        let mut fl = swiftui();
+        fl.handle(tree(1, &glass_button_with_sibling(20.0)), &mut f).unwrap();
+        let (bx, by) = node(fl.view().scene.unwrap(), "gb").bounds.center();
+        fl.handle(pointer_ev(PointerKind::Click, bx, by), &mut f).unwrap();
+        fl.handle(tick(t_int_ms), &mut f).unwrap();
+        deliver(&mut fl, pointer_ev(PointerKind::Down, bx, by), &mut f);
+        fl.handle(tick(32.0), &mut f).unwrap();
+        let peak_w = node(fl.view().scene.unwrap(), "gb").bounds.w;
+        assert!(peak_w <= cold_btn.nodes.iter().find(|n| n.id == "gb").unwrap().bounds.w * 1.15, "glass btn compounded: {peak_w}");
+        deliver(&mut fl, pointer_ev(PointerKind::Up, bx, by), &mut f);
+        settle_loop(&mut fl, &mut f, 80);
+        assert_node_matches_cold(node(fl.view().scene.unwrap(), "gb"), node(&cold_btn, "gb"), "glass btn interrupted");
+
+        // 5. Slider rapid drag re-grab at t_int_ms after first release.
+        let mut fl = swiftui();
+        fl.handle(tree(1, &slider_with_sibling(20.0, 20.0)), &mut f).unwrap();
+        let sl = node_by_kind(fl.view().scene.unwrap(), "slider").bounds;
+        let cy = sl.y + sl.h * 0.5;
+        fl.handle(
+            Input::Drag {
+                samples: vec![
+                    DragSample { phase: DragPhase::Begin, x: sl.x + sl.w * 0.2, y: cy, t_ms: 0.0 },
+                    DragSample { phase: DragPhase::Move, x: sl.x + sl.w * 0.6, y: cy, t_ms: 16.0 },
+                    DragSample { phase: DragPhase::End, x: sl.x + sl.w * 0.6, y: cy, t_ms: 32.0 },
+                ],
+            },
+            &mut f,
+        ).unwrap();
+        fl.handle(tree(2, &slider_with_sibling(60.0, 20.0)), &mut f).unwrap();
+        fl.handle(tick(t_int_ms), &mut f).unwrap();
+        deliver(
+            &mut fl,
+            Input::Drag {
+                samples: vec![
+                    DragSample { phase: DragPhase::Begin, x: sl.x + sl.w * 0.6, y: cy, t_ms: 200.0 },
+                    DragSample { phase: DragPhase::Move, x: sl.x + sl.w * 0.8, y: cy, t_ms: 232.0 },
+                ],
+            },
+            &mut f,
+        );
+        fl.handle(tree(3, &slider_with_sibling(80.0, 20.0)), &mut f).unwrap();
+        fl.handle(tick(16.0), &mut f).unwrap();
+        let thumb_w = node_by_kind(fl.view().scene.unwrap(), "slider-thumb").bounds.w;
+        assert!(thumb_w < 56.0, "slider t={t_int_ms}: double-inflated {thumb_w}");
+        deliver(
+            &mut fl,
+            Input::Drag { samples: vec![DragSample { phase: DragPhase::End, x: sl.x + sl.w * 0.8, y: cy, t_ms: 264.0 }] },
+            &mut f,
+        );
+        fl.handle(tree(4, &slider_with_sibling(80.0, 20.0)), &mut f).unwrap();
+        settle_loop(&mut fl, &mut f, 60);
+        assert!(!fl.view().animating);
+        assert_node_matches_cold(node_by_kind(fl.view().scene.unwrap(), "slider-thumb"), node_by_kind(&cold_sl, "slider-thumb"), "slider re-grab settled");
+    }
+}
+
+#[test]
+fn rendered_control_transitions_have_no_dark_halo_or_pop_glitches() {
+    use onesim_protocol::PointerKind;
+    type TreeBuilder = fn(bool, f64) -> String;
+    let mut f = fonts();
+    let cases: [(&str, TreeBuilder, &str, bool); 4] = [
+        ("toggle-light-on", |s, w| toggle_with_sibling(s, w), "switch", false),
+        ("toggle-dark-off", |s, w| toggle_with_sibling(!s, w), "switch", true),
+        ("tabbar-light", |s, w| tabbar_with_sibling(usize::from(s), w), "tabbar", false),
+        ("segmented-light", |s, w| segmented_with_sibling(usize::from(s), w), "segmented", false),
+    ];
+
+    for (name, build_fn, box_kind, dark) in cases {
+        let app = if dark { Appearance::Dark } else { Appearance::Light };
+        let cold0 = cold_scene(IosVersion::Ios27, app, &build_fn(false, 20.0), &mut f);
+        let cold1 = cold_scene(IosVersion::Ios27, app, &build_fn(true, 20.0), &mut f);
+        let crop_box = node_by_kind(&cold0, box_kind).bounds;
+
+        let (_, _, ref0) = render_crop_rgba(&cold0, &mut f, crop_box, 12.0, 2.0);
+        let (_, _, ref1) = render_crop_rgba(&cold1, &mut f, crop_box, 12.0, 2.0);
+        let (r0_d45, _, r0_min) = crop_dark_stats(&ref0);
+        let (r1_d45, _, r1_min) = crop_dark_stats(&ref1);
+        let max_rest_d45 = r0_d45.max(r1_d45);
+        let min_rest_luma = r0_min.min(r1_min);
+
+        let mut fl = FrameLoop::new(Framework::SwiftUi, Environment { appearance: app, ios: IosVersion::Ios27, ..env() });
+        fl.handle(tree(1, &build_fn(false, 20.0)), &mut f).unwrap();
+        let target_pt = match box_kind {
+            "tabbar" => node(fl.view().scene.unwrap(), "tv#tab-1").bounds.center(),
+            "segmented" => node(fl.view().scene.unwrap(), "seg#seg1").bounds.center(),
+            _ => crop_box.center(),
+        };
+        fl.handle(pointer_ev(PointerKind::Down, target_pt.0, target_pt.1), &mut f).unwrap();
+        for _ in 0..3 {
+            fl.handle(tick(16.0), &mut f).unwrap();
+        }
+        deliver(&mut fl, pointer_ev(PointerKind::Up, target_pt.0, target_pt.1), &mut f);
+        fl.handle(tree(2, &build_fn(true, 20.0)), &mut f).unwrap();
+
+        let mut frames = Vec::with_capacity(26);
+        frames.push(render_crop_rgba(fl.view().scene.unwrap(), &mut f, crop_box, 12.0, 2.0).2);
+        for _ in 0..24 {
+            fl.handle(tick(16.0), &mut f).unwrap();
+            frames.push(render_crop_rgba(fl.view().scene.unwrap(), &mut f, crop_box, 12.0, 2.0).2);
+        }
+        settle_loop(&mut fl, &mut f, 40);
+        frames.push(render_crop_rgba(fl.view().scene.unwrap(), &mut f, crop_box, 12.0, 2.0).2);
+
+        // Dark halo invariant on Light mode controls.
+        if !dark {
+            for (fi, fr) in frames.iter().enumerate() {
+                let (d45, d80, min_l) = crop_dark_stats(fr);
+                assert!(
+                    d45 <= max_rest_d45 + 1.0,
+                    "{name} frame {fi}: dark<45% spiked to {d45:.2}% (rest max {max_rest_d45:.2}%)"
+                );
+                if min_rest_luma >= 100 {
+                    assert!(min_l >= min_rest_luma - 35, "{name} frame {fi}: min_luma dropped to {min_l} (rest {min_rest_luma})");
+                    assert!(d80 <= 1.5, "{name} frame {fi}: dark<80%={d80:.2}%");
+                }
+            }
+        }
+
+        // Late-tail single-frame pop invariant.
+        let diffs: Vec<(f64, f64)> = frames.windows(2).map(|w| crop_diff_stats(&w[0], &w[1], 16)).collect();
+        let peak_i = diffs.iter().enumerate().max_by(|a, b| a.1 .1.total_cmp(&b.1 .1)).unwrap().0;
+        let mut quiet_run = 0usize;
+        for i in (peak_i + 1)..diffs.len() {
+            if diffs[i - 1].0 < 1.2 {
+                quiet_run += 1;
+            } else {
+                quiet_run = 0;
+            }
+            if quiet_run >= 2 {
+                let ceiling = 1.8_f64.max(3.0 * diffs[i - 1].0.max(diffs[i - 2].0).max(0.2));
+                assert!(diffs[i].0 <= ceiling, "{name}: late-tail pop at diff[{i}]={:.2}% > {ceiling:.2}%: {diffs:?}", diffs[i].0);
+            }
+        }
+
+        // Cold rest pixel parity.
+        let (rest_pct, _) = crop_diff_stats(frames.last().unwrap(), &ref1, 8);
+        assert!(rest_pct <= 0.1, "{name}: settled crop diverges from cold rest by {rest_pct:.3}%");
+    }
+}

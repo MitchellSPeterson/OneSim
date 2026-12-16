@@ -437,7 +437,7 @@ impl Ctx<'_> {
         let bar_w = 8.0 + 94.0 + (n - 1.0) * 86.0;
         let mut bar = Node::new(format!("{host}#tabbar"), "tabbar");
         bar.radius = PILL;
-        bar.glass = Some(crate::glass::GlassSpec { variant: GlassVariant::Regular, tint: None, interactive: false, blur: None, mix: None, shadow: None, flat: None });
+        bar.glass = Some(crate::glass::GlassSpec::new(GlassVariant::Regular));
         let (label, accent) = if self.dark { (rgba(255, 255, 255, 1.0), rgba(10, 132, 255, 1.0)) } else { (rgba(0, 0, 0, 1.0), rgba(0, 136, 255, 1.0)) };
         let mut kids = vec![];
         if !t.items.is_empty() {
@@ -453,7 +453,7 @@ impl Ctx<'_> {
                 (false, false) => rgba(233, 233, 235, 1.0),
             });
             pill.anim = Some(Box::new(crate::scene::NodeAnim {
-                animation: Some(spring_spec(0.30, 0.15)),
+                animation: Some(spring_spec(0.34, 0.22)),
                 ..Default::default()
             }));
             kids.push((4.0 + sel_idx as f64 * 86.0, 4.0, Lay::new(Size { w: 94.0, h: 54.0 }, Some(pill), vec![])));

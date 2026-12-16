@@ -103,6 +103,7 @@ pub(crate) fn node_anim(root_props: &Value) -> Option<NodeAnim> {
         content_transition: ContentTransitionKind::Identity,
         layout: true,
         removal: delete.map(|a| spec(a, duration, token)),
+        ..Default::default()
     })
 }
 

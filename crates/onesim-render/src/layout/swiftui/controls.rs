@@ -407,7 +407,7 @@ impl Ctx<'_> {
                 thumb.shadow = (!self.dark).then_some(Shadow { color: Color::rgba(0.0, 0.0, 0.0, 0.12), radius: 4.0, dx: 0.0, dy: 2.0 });
                 thumb.inspect = false;
                 thumb.anim = Some(Box::new(crate::scene::NodeAnim {
-                    animation: Some(spring_spec(0.28, 0.0)),
+                    animation: Some(spring_spec(0.32, 0.20)),
                     ..Default::default()
                 }));
                 kids.push((i as f64 * sw + SEGMENTED_INSET, SEGMENTED_INSET, Lay::new(Size { w: sw - 2.0 * SEGMENTED_INSET, h: h - 2.0 * SEGMENTED_INSET }, Some(thumb), vec![])));
@@ -565,7 +565,7 @@ impl Ctx<'_> {
     /// with a separator. A tap outside closes it.
     pub(super) fn menu(&mut self, items: &[PickerOption], anchor: Option<Rect>, dismiss: Option<u64>, centered: bool, g: &Geo) -> Lay {
         let (w, h) = (g.w, g.h);
-        let cardl = self.menu_card(items, w);
+        let mut cardl = self.menu_card(items, w);
         let (cw, ch) = (cardl.size.w, cardl.size.h);
         let a = anchor.unwrap_or(Rect { x: w / 2.0, y: h / 2.0, w: 0.0, h: 0.0 });
         let (x, y) = if centered {
@@ -578,6 +578,9 @@ impl Ctx<'_> {
             let (top, bottom) = (a.center().1 - MENU_DY, a.center().1 + MENU_DY);
             (x, if bottom - ch >= g.safe_top { bottom - ch } else { top.min(h - g.dev_bottom - ch) })
         };
+        if let Some(cn) = cardl.node.as_mut() {
+            cn.anim = Some(Box::new(presentation::popover_anim_from(presentation::norm_anchor(a.center(), Rect { x, y, w: cw, h: ch }))));
+        }
         let scrim = Lay::new(Size { w, h }, Some(self.scrim("menu#scrim", (w, h), 0.0, dismiss)), vec![]);
         Lay::new(Size { w, h }, None, vec![(0.0, 0.0, scrim), (x, y, cardl)])
     }

@@ -76,7 +76,7 @@ pub(crate) fn keyboard_spec() -> onesim_protocol::AnimationSpec {
 /// Fill `sw` as an iOS switch track (role, value, fill, disabled dimming; `fill` overrides the state's default color) and return its knob node
 /// (no bounds yet). Shared by SwiftUI `Toggle` and React Native `Switch`.
 pub(crate) fn switch_style(sw: &mut Node, id: &str, dark: bool, on: bool, disabled: bool, fill: Option<Color>, thumb: Option<Color>) -> Node {
-    let switch_anim = Some(spring_spec(0.25, 0.15));
+    let switch_anim = Some(spring_spec(0.32, 0.22));
     sw.role = Role::Toggle;
     sw.value = Some(if on { "on" } else { "off" }.into());
     sw.disabled = disabled;

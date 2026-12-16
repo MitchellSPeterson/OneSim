@@ -66,8 +66,8 @@ pub struct Interaction {
     nav_back: Option<NavBackDrag>,
     nav_back_x: Option<(u64, f64)>,
     nav_back_motion: Option<(u64, f64, f64, f64)>,
-    /// Horizontal drag gesture on a toggle switch.
-    switch_drag: Option<SwitchDrag>,
+    /// Liquid Glass press, shimmer, toggle/tab/slider/segmented drag physics.
+    glass: crate::glass_interaction::GlassInteraction,
     /// Fingers on SwiftUI gesture views (section L).
     touch: Option<Touch>,
     /// A finger down on a control inside an axis-locked pan (a list row's swipe): the control keeps a tap, the pan
@@ -212,14 +212,6 @@ struct NavBackDrag {
     last_x: f64,
     width: f64,
     samples: Vec<(f64, f64)>,
-}
-
-#[derive(Debug, Clone)]
-struct SwitchDrag {
-    id: String,
-    action: u64,
-    on: bool,
-    start_x: f64,
 }
 
 /// A finger gesture on a sheet card.
@@ -528,24 +520,65 @@ impl Interaction {
         !self.motion.is_empty()
     }
 
-    /// Whether any physics animation, detent snap, nav swipe settle, or indicator fade is still running.
+    /// Whether any physics animation, detent snap, nav swipe settle, indicator fade, or glass spring is still running.
     pub fn has_active_motion(&self) -> bool {
         !self.motion.is_empty()
             || !self.sheet_motion.is_empty()
             || self.nav_back_motion.is_some()
             || !self.indicator.is_empty()
+            || self.glass.has_active_motion()
+    }
+
+    pub fn visual_gen(&self) -> u64 {
+        self.glass.visual_gen
+    }
+
+    pub fn take_drag_commit_rects(&mut self) -> Vec<(String, Rect)> {
+        self.glass.take_drag_commit_rects()
+    }
+
+    pub fn take_drag_commit_fills(&mut self) -> Vec<(String, Color)> {
+        self.glass.take_drag_commit_fills()
+    }
+
+    pub fn active_control_lifts(&self, scene: &Scene) -> Vec<(String, f32)> {
+        self.glass.active_control_lifts(scene)
+    }
+
+    pub(crate) fn note_glass_pointer(&mut self, scene: &Scene, ev: &PointerEvent) {
+        self.glass.note_pointer(scene, ev);
+    }
+
+    pub(crate) fn note_glass_drag(&mut self, scene: &Scene, phase: DragPhase, x: f64, y: f64) {
+        self.glass.note_press_drag(scene, phase, x, y);
+    }
+
+    pub(crate) fn cancel_glass(&mut self, scene: &Scene) {
+        self.glass.cancel_all(scene);
+    }
+
+    pub(crate) fn has_tab_drag(scene: &Scene, x: f64, y: f64) -> bool {
+        crate::glass_interaction::GlassInteraction::has_tab_bar_at(scene, x, y)
+    }
+
+    pub(crate) fn last_committed_tab(&self) -> Option<&str> {
+        self.glass.last_committed_tab()
     }
 
     pub fn pressed_id(&self) -> Option<&str> {
         self.pressed.as_deref()
     }
 
-    /// Dim pressed buttons/toggles during live pointer hold (does not alter `Effect::None` on `Down`).
+    /// Apply interactive glass press/drag lenses and dim non-glass pressed buttons/keys during live pointer hold.
     pub fn apply_pressed(&self, scene: &mut Scene) {
+        self.glass.apply(scene);
         let Some(id) = self.pressed.as_deref() else { return };
         let Some(root) = scene.nodes.iter().position(|n| n.id == id && matches!(n.role, Role::Button | Role::Key)) else {
             return;
         };
+        if self.glass.owns_pressed_node(&scene.nodes, root) {
+            return;
+        }
         let mut sub = vec![false; scene.nodes.len()];
         sub[root] = true;
         scene.nodes[root].opacity *= 0.65;
@@ -646,7 +679,7 @@ impl Interaction {
     }
 
     pub fn has_drag_target(&self) -> bool {
-        self.slider_drag.is_some() || self.drag.is_some() || self.nav_back.is_some() || self.switch_drag.is_some()
+        self.slider_drag.is_some() || self.drag.is_some() || self.nav_back.is_some() || self.glass.has_drag()
     }
     /// A finger is on a scroller or one is still moving: layout should show overscroll
     /// (`SceneParams::overscroll`).
@@ -744,6 +777,9 @@ impl Interaction {
                 return Effect::Back(out);
             }
         }
+        if !matches!(ev.kind, PointerKind::Scroll | PointerKind::Drag | PointerKind::Hover | PointerKind::Cancel) {
+            self.glass.note_pointer(scene, &ev);
+        }
         if let Some(e) = self.gesture_pointer(scene, &ev) {
             return e;
         }
@@ -800,6 +836,7 @@ impl Interaction {
         if ev.kind == PointerKind::Down {
             if let Some(n) = scene.scroll_target(ev.x, ev.y).map(|i| &scene.nodes[i]) {
                 if self.motion.remove(&n.id).is_some() {
+                    self.glass.cancel_held_presses();
                     self.catch(n, ev.x, ev.y);
                     return Effect::Redraw;
                 }
@@ -909,10 +946,11 @@ impl Interaction {
     /// screen pushed at the same depth reuses them; like the guest's `@State`, a popped screen's
     /// offsets must not carry over (iOS starts every pushed view at the top).
     fn forget_gone(&mut self, scene: &Scene) {
+        self.glass.forget_gone(scene);
         let has_scroll = !self.scroll.is_empty() || !self.motion.is_empty() || self.drag.is_some() || !self.indicator.is_empty();
         let has_sheet = !self.sheets.is_empty() || self.pending.is_some() || self.sheet_drag.is_some() || !self.sheet_motion.is_empty();
         let has_nav = self.pending_nav_back.is_some() || self.nav_back.is_some() || self.nav_back_x.is_some() || self.nav_back_motion.is_some();
-        if !has_scroll && !has_sheet && !has_nav && self.switch_drag.is_none() {
+        if !has_scroll && !has_sheet && !has_nav {
             return;
         }
         if has_scroll {
@@ -946,11 +984,6 @@ impl Interaction {
             }
             if self.nav_back_motion.is_some_and(|(a, ..)| !act_exists(a)) {
                 self.nav_back_motion = None;
-            }
-        }
-        if let Some(sd) = &self.switch_drag {
-            if !scene.nodes.iter().any(|n| n.id == sd.id && n.action.is_some()) {
-                self.switch_drag = None;
             }
         }
     }
@@ -1027,7 +1060,7 @@ impl Interaction {
                         }
                         self.drag = None;
                         self.pressed = None;
-                        self.switch_drag = None;
+                        self.glass.cancel_all(scene);
                         p.last_x = x;
                         p.samples.push((t, x));
                         self.nav_back_x = Some((p.action, dx.clamp(0.0, p.width)));
@@ -1065,54 +1098,26 @@ impl Interaction {
         }
     }
 
-    fn switch_gesture(&mut self, scene: &Scene, phase: DragPhase, x: f64, y: f64) -> Option<Effect> {
-        match phase {
-            DragPhase::Begin => {
-                let n = scene.hit_test(x, y).map(|i| &scene.nodes[i]).filter(|n| {
-                    n.role == Role::Toggle && !n.disabled && n.action.is_some() && matches!(n.value.as_deref(), Some("on" | "off"))
-                })?;
-                self.switch_drag = Some(SwitchDrag {
-                    id: n.id.clone(),
-                    action: n.action?,
-                    on: n.value.as_deref() == Some("on"),
-                    start_x: x,
-                });
-                None
-            }
-            DragPhase::Move => {
-                let sd = self.switch_drag.as_ref()?;
-                let triggered = (sd.on && x - sd.start_x <= -12.0) || (!sd.on && x - sd.start_x >= 12.0);
-                if triggered {
-                    let sd = self.switch_drag.take()?;
-                    self.pressed = None;
-                    self.acted = true;
-                    Some(Effect::Action { id: sd.action, version: self.version })
-                } else {
-                    None
-                }
-            }
-            DragPhase::End => {
-                let sd = self.switch_drag.take()?;
-                let triggered = (sd.on && x - sd.start_x <= -12.0) || (!sd.on && x - sd.start_x >= 12.0);
-                if triggered {
-                    self.pressed = None;
-                    self.acted = true;
-                    Some(Effect::Action { id: sd.action, version: self.version })
-                } else {
-                    None
-                }
-            }
-        }
-    }
-
     fn drag_inner(&mut self, scene: &Scene, phase: DragPhase, x: f64, y: f64, t: f64) -> Effect {
+        self.glass.note_press_drag(scene, phase, x, y);
         if let Some(e) = self.back_drag(scene, phase, x, y, t) {
             return e;
         }
         if let Some(e) = self.nav_back_drag(scene, phase, x, y, t) {
             return e;
         }
-        if let Some(e) = self.switch_gesture(scene, phase, x, y) {
+        if let Some(e) = self
+            .glass
+            .switch_gesture(scene, phase, (x, y), t, self.version)
+            .or_else(|| self.glass.tab_drag(scene, phase, (x, y), self.version))
+            .or_else(|| self.glass.segment_drag(scene, phase, (x, y), self.version))
+        {
+            if phase == DragPhase::End {
+                self.pressed = None;
+                if matches!(e, Effect::Action { .. }) {
+                    self.acted = true;
+                }
+            }
             return e;
         }
         if let Some(e) = self.touch_drag(scene, phase, x, y, t) {
@@ -1133,13 +1138,15 @@ impl Interaction {
                 .map(|i| &scene.nodes[i])
                 .filter(|n| n.role == Role::Slider && n.range.is_some() && n.field.is_some())
                 .map(|n| (n.id.clone(), false));
-            if self.slider_drag.is_some() {
+            if let Some((ref id, _)) = self.slider_drag {
+                self.glass.note_slider_drag(scene, DragPhase::Begin, id, x, y);
                 self.drag = None;
                 self.pending = None;
                 self.sheet_drag = None;
                 return Effect::None;
             }
         } else if let Some((id, moved)) = self.slider_drag.take() {
+            self.glass.note_slider_drag(scene, phase, &id, x, y);
             let target = scene.nodes.iter().find(|n| n.id == id && n.role == Role::Slider && n.field.is_some());
             if let Some(n) = target {
                 if n.slider_drag_only && !moved && phase == DragPhase::End {
@@ -1160,6 +1167,9 @@ impl Interaction {
         }
         if let Some(e) = self.sheet_gesture(scene, phase, x, y, t) {
             return e;
+        }
+        if phase == DragPhase::Move && self.drag.is_some() {
+            self.glass.cancel_held_presses();
         }
         match phase {
             DragPhase::Begin => self.scroll_begin(scene, x, y, t),
@@ -1435,7 +1445,7 @@ impl Interaction {
     pub fn cancel_touches(&mut self, scene: &Scene) -> Effect {
         self.armed = None;
         self.pressed = None;
-        self.switch_drag = None;
+        self.glass.cancel_all(scene);
         self.pending_nav_back = None;
         let slider = self.slider_drag.take();
         self.pending = None;
@@ -1792,8 +1802,14 @@ impl Interaction {
     /// Advance text selection, scroll momentum and bounces by `dt` seconds.
     /// Returns true when the scene needs to be laid out again.
     pub fn tick(&mut self, scene: &Scene, dt: f64) -> bool {
+        self.glass.tick(dt);
         let mut moving = self.text_selection.tick(scene, dt);
-        if !self.has_active_motion() && self.scroll.is_empty() {
+        if self.motion.is_empty()
+            && self.sheet_motion.is_empty()
+            && self.nav_back_motion.is_none()
+            && self.indicator.is_empty()
+            && self.scroll.is_empty()
+        {
             return moving;
         }
         self.forget_gone(scene);
@@ -2782,5 +2798,331 @@ mod tests {
         it2.drag(&scene, DragPhase::Move, 34.0, 400.0, 16.0);
         let commit = it2.drag(&scene, DragPhase::End, 64.0, 400.0, 32.0);
         assert!(matches!(commit, Effect::Action { id: 42, .. }), "fast flick must commit: {commit:?}");
+    }
+
+    #[test]
+    fn toggle_drag_scrub_cancel_commit_and_hold_droplet() {
+        use crate::scene::{Node, Rect};
+        let mut sw = Node::new("t#switch", "switch");
+        sw.role = Role::Toggle;
+        sw.action = Some(11);
+        sw.value = Some("off".into());
+        sw.fill = Some(Color::rgba(0.47, 0.47, 0.5, 0.16));
+        sw.bounds = Rect { x: 100.0, y: 200.0, w: 63.0, h: 28.0 };
+        let mut knob = Node::new("t#knob", "knob");
+        knob.parent = Some(0);
+        knob.bounds = Rect { x: 102.0, y: 202.0, w: 39.0, h: 24.0 };
+        knob.fill = Some(Color::rgba(1.0, 1.0, 1.0, 1.0));
+        let scene = Scene { size: (400.0, 800.0), appearance: onesim_protocol::Appearance::Light, ios: Default::default(), nodes: vec![sw, knob], unsupported_symbols: vec![], notes: vec![] };
+
+        // 1. Down hold inflates clear glass droplet and settles while held so --settle terminates.
+        let mut it = Interaction::default();
+        assert_eq!(it.pointer(&scene, PointerEvent::new(PointerKind::Down, 120.0, 214.0)), Effect::None);
+        for _ in 0..5 {
+            it.tick(&scene, 1.0 / 60.0);
+        }
+        let mut sc_hold = scene.clone();
+        it.apply_pressed(&mut sc_hold);
+        assert_eq!(sc_hold.nodes[1].glass.as_ref().map(|g| g.variant), Some(crate::glass::GlassVariant::Clear));
+        assert!(sc_hold.nodes[1].glass.unwrap().lens > 0.3 && sc_hold.nodes[1].bounds.h > 26.0);
+        for _ in 0..120 {
+            it.tick(&scene, 1.0 / 60.0);
+        }
+        assert!(!it.has_active_motion(), "held switch droplet must report settled to prevent infinite --settle loop");
+        assert_eq!(it.pointer(&scene, PointerEvent::new(PointerKind::Up, 120.0, 214.0)), Effect::Action { id: 11, version: 0 });
+
+        // 2. Short scrub (+7pt < midpoint & < 12pt) blends live position/color and cancels smoothly without firing.
+        let mut it2 = Interaction::default();
+        assert_eq!(it2.drag(&scene, DragPhase::Begin, 112.0, 214.0, 0.0), Effect::None);
+        assert!(it2.has_drag_target());
+        assert_eq!(it2.drag(&scene, DragPhase::Move, 119.0, 214.0, 32.0), Effect::None);
+        let mut sc_mid = scene.clone();
+        it2.apply_pressed(&mut sc_mid);
+        assert!(sc_mid.nodes[1].bounds.x > 103.0);
+        assert_eq!(it2.drag(&scene, DragPhase::End, 119.0, 214.0, 1000.0), Effect::None);
+        assert!(it2.has_active_motion());
+        for _ in 0..120 {
+            it2.tick(&scene, 1.0 / 60.0);
+        }
+        assert!(!it2.has_active_motion());
+
+        // 3. Past-midpoint / >= 12pt drag commits on End.
+        let mut it3 = Interaction::default();
+        it3.drag(&scene, DragPhase::Begin, 112.0, 214.0, 0.0);
+        it3.drag(&scene, DragPhase::Move, 128.0, 214.0, 16.0);
+        assert_eq!(it3.drag(&scene, DragPhase::End, 128.0, 214.0, 1000.0), Effect::Action { id: 11, version: 0 });
+
+        // 4. Fast flick (< 12pt distance over 8ms) commits via velocity.
+        let mut it4 = Interaction::default();
+        it4.drag(&scene, DragPhase::Begin, 112.0, 214.0, 0.0);
+        it4.drag(&scene, DragPhase::Move, 119.0, 214.0, 16.0);
+        assert_eq!(it4.drag(&scene, DragPhase::End, 119.0, 214.0, 24.0), Effect::Action { id: 11, version: 0 });
+    }
+
+    #[test]
+    fn tabbar_and_segmented_scrub_commit_and_cancel() {
+        use crate::scene::{Node, Rect};
+        let make_bar = |kind, thumb_kind, pfx| {
+            let mut bar = Node::new(format!("0#{kind}"), kind);
+            bar.bounds = Rect { x: 20.0, y: 740.0, w: 200.0, h: 61.0 };
+            let mut pill = Node::new(format!("0#{thumb_kind}"), thumb_kind);
+            pill.parent = Some(0);
+            pill.bounds = Rect { x: 24.0, y: 744.0, w: 94.0, h: 54.0 };
+            pill.fill = Some(Color::rgba(0.9, 0.9, 0.9, 1.0));
+            let mut b0 = Node::new(format!("0#{pfx}0"), "button");
+            b0.parent = Some(0);
+            b0.role = Role::Button;
+            b0.action = Some(1);
+            b0.bounds = Rect { x: 24.0, y: 744.0, w: 94.0, h: 54.0 };
+            let mut b1 = Node::new(format!("0#{pfx}1"), "button");
+            b1.parent = Some(0);
+            b1.role = Role::Button;
+            b1.action = Some(2);
+            b1.bounds = Rect { x: 118.0, y: 744.0, w: 94.0, h: 54.0 };
+            Scene { size: (400.0, 800.0), appearance: onesim_protocol::Appearance::Light, ios: Default::default(), nodes: vec![bar, pill, b0, b1], unsupported_symbols: vec![], notes: vec![] }
+        };
+
+        for (kind, thumb, pfx, lens_kind) in [
+            ("tabbar", "tabpill", "tab-", "tablens"),
+            ("segmented", "segment-thumb", "seg", "segment-lens"),
+        ] {
+            let scene = make_bar(kind, thumb, pfx);
+            let mut it = Interaction::default();
+            assert_eq!(it.drag(&scene, DragPhase::Begin, 70.0, 770.0, 0.0), Effect::None);
+            assert!(it.has_drag_target());
+            assert_eq!(it.drag(&scene, DragPhase::Move, 100.0, 770.0, 32.0), Effect::None);
+            it.tick(&scene, 0.08);
+            let mut sc_drag = scene.clone();
+            it.apply_pressed(&mut sc_drag);
+            let lens = sc_drag.nodes.iter().find(|n| n.kind == lens_kind).expect("lens active during scrub");
+            assert_eq!(lens.glass.as_ref().map(|g| g.variant), Some(crate::glass::GlassVariant::Clear));
+            // Drag to second item and commit.
+            it.drag(&scene, DragPhase::Move, 165.0, 770.0, 64.0);
+            assert_eq!(it.drag(&scene, DragPhase::End, 165.0, 770.0, 120.0), Effect::Action { id: 2, version: 0 });
+
+            // Drag partially and release over same first item -> cancels without firing.
+            let mut it_cancel = Interaction::default();
+            it_cancel.drag(&scene, DragPhase::Begin, 70.0, 770.0, 0.0);
+            it_cancel.drag(&scene, DragPhase::Move, 90.0, 770.0, 32.0);
+            assert_eq!(it_cancel.drag(&scene, DragPhase::End, 80.0, 770.0, 120.0), Effect::None);
+            assert!(it_cancel.has_active_motion());
+        }
+    }
+
+    #[test]
+    fn slider_ltr_and_rtl_clear_droplet_preserves_editing_contracts() {
+        use crate::scene::{Node, Rect};
+        for rtl in [false, true] {
+            let mut sl = Node::new("s", "slider");
+            sl.role = Role::Slider;
+            sl.range = Some((0.0, 100.0, 38.0));
+            sl.field = Some(5);
+            sl.slider_editing = true;
+            sl.slider_drag_only = true;
+            sl.slider_rtl = rtl;
+            sl.bounds = Rect { x: 20.0, y: 300.0, w: 238.0, h: 32.0 };
+            let mut th = Node::new("s#thumb", "slider-thumb");
+            th.parent = Some(0);
+            th.bounds = Rect { x: 120.0, y: 304.0, w: 38.0, h: 24.0 };
+            th.fill = Some(Color::rgba(1.0, 1.0, 1.0, 1.0));
+            let scene = Scene { size: (400.0, 800.0), appearance: onesim_protocol::Appearance::Light, ios: Default::default(), nodes: vec![sl, th], unsupported_symbols: vec![], notes: vec![] };
+
+            let mut it = Interaction::default();
+            assert_eq!(it.drag(&scene, DragPhase::Begin, 139.0, 316.0, 0.0), Effect::None);
+            let e = it.drag(&scene, DragPhase::Move, 239.0, 316.0, 32.0);
+            let expected = if rtl { "start:0" } else { "start:100" };
+            assert_eq!(e, Effect::TextInput { field: 5, version: 0, text: expected.into() });
+            for _ in 0..5 {
+                it.tick(&scene, 1.0 / 60.0);
+            }
+            let mut sc = scene.clone();
+            it.apply_pressed(&mut sc);
+            let dg = sc.nodes[1].glass.expect("slider thumb inflates into clear glass droplet");
+            assert_eq!(dg.variant, crate::glass::GlassVariant::Clear);
+            assert!(dg.shimmer.is_some() && sc.nodes[1].bounds.h > 26.0);
+            assert_eq!(it.drag(&scene, DragPhase::End, 239.0, 316.0, 64.0), Effect::TextInput { field: 5, version: 0, text: expected.replace("start:", "end:") });
+        }
+    }
+
+    #[test]
+    fn interactive_glass_press_bounces_shimmers_no_dim_and_settles_while_held() {
+        use crate::scene::{Node, Rect};
+        let mut gbtn = Node::new("gbtn", "button");
+        gbtn.role = Role::Button;
+        gbtn.action = Some(1);
+        gbtn.bounds = Rect { x: 50.0, y: 100.0, w: 120.0, h: 44.0 };
+        gbtn.glass = Some(crate::glass::GlassSpec { interactive: true, ..crate::glass::GlassSpec::new(crate::glass::GlassVariant::Regular) });
+
+        let mut pbtn = Node::new("pbtn", "button");
+        pbtn.role = Role::Button;
+        pbtn.action = Some(2);
+        pbtn.bounds = Rect { x: 50.0, y: 200.0, w: 120.0, h: 44.0 };
+        let scene = Scene { size: (400.0, 800.0), appearance: onesim_protocol::Appearance::Light, ios: Default::default(), nodes: vec![gbtn, pbtn], unsupported_symbols: vec![], notes: vec![] };
+
+        // Regular non-glass button still receives 0.65 opacity dim on Down.
+        let mut it_plain = Interaction::default();
+        it_plain.pointer(&scene, PointerEvent::new(PointerKind::Down, 100.0, 220.0));
+        let mut sc_plain = scene.clone();
+        it_plain.apply_pressed(&mut sc_plain);
+        assert!((sc_plain.nodes[1].opacity - 0.65).abs() < 1e-4);
+
+        // Interactive glass button keeps opacity == 1.0, scales up, carries touch shimmer, and settles while held.
+        let mut it = Interaction::default();
+        it.pointer(&scene, PointerEvent::new(PointerKind::Down, 80.0, 122.0));
+        assert!(it.has_active_motion());
+        for _ in 0..4 {
+            it.tick(&scene, 1.0 / 60.0);
+        }
+        let mut sc = scene.clone();
+        it.apply_pressed(&mut sc);
+        assert!((sc.nodes[0].opacity - 1.0).abs() < 1e-4, "interactive glass must not dim to 0.65");
+        assert!(sc.nodes[0].bounds.w > 121.0, "interactive glass bounces larger: {:?}", sc.nodes[0].bounds);
+        assert!(sc.nodes[0].glass.unwrap().shimmer.is_some(), "touch-point shimmer active");
+
+        for _ in 0..120 {
+            it.tick(&scene, 1.0 / 60.0);
+        }
+        assert!(!it.has_active_motion(), "stationary held glass press must converge so --settle stops");
+
+        assert_eq!(it.pointer(&scene, PointerEvent::new(PointerKind::Up, 80.0, 122.0)), Effect::Action { id: 1, version: 0 });
+        assert!(it.has_active_motion(), "release triggers spring rebound + expanding shimmer");
+        for _ in 0..120 {
+            it.tick(&scene, 1.0 / 60.0);
+        }
+        assert!(!it.has_active_motion());
+    }
+
+    #[test]
+    fn toggle_down_up_turn_on_and_off_never_teleports_knob() {
+        use crate::scene::{Node, NodeAnim, Rect, Shadow};
+        use crate::Animator;
+        let switch_anim = crate::layout::common::spring_spec(0.32, 0.22);
+        let make = |on: bool| {
+            let mut sw = Node::new("t#switch", "switch");
+            sw.role = Role::Toggle;
+            sw.action = Some(11);
+            sw.value = Some(if on { "on" } else { "off" }.into());
+            sw.fill = Some(if on { Color::rgba(0.2, 0.8, 0.35, 1.0) } else { Color::rgba(0.47, 0.47, 0.5, 0.16) });
+            sw.bounds = Rect { x: 100.0, y: 200.0, w: 63.0, h: 28.0 };
+            sw.anim = Some(Box::new(NodeAnim { animation: Some(switch_anim.clone()), ..Default::default() }));
+            let mut knob = Node::new("t#knob", "knob");
+            knob.parent = Some(0);
+            knob.bounds = Rect { x: 100.0 + if on { 24.0 } else { 2.0 }, y: 202.0, w: 37.0, h: 24.0 };
+            knob.fill = Some(Color::rgba(1.0, 1.0, 1.0, 1.0));
+            knob.shadow = Some(Shadow { color: Color::rgba(0.0, 0.0, 0.0, 0.18), radius: 1.0, dx: 0.0, dy: 1.0 });
+            knob.anim = Some(Box::new(NodeAnim { animation: Some(switch_anim.clone()), ..Default::default() }));
+            Scene { size: (400.0, 800.0), appearance: onesim_protocol::Appearance::Light, ios: Default::default(), nodes: vec![sw, knob], unsupported_symbols: vec![], notes: vec![] }
+        };
+
+        let mut it = Interaction::default();
+        let mut anim = Animator::new();
+        let off_sc = make(false);
+        let on_sc = make(true);
+        anim.update(&off_sc);
+
+        // 1. Browser-style Down -> 83ms hold -> Up turning OFF -> ON.
+        assert_eq!(it.pointer(&off_sc, PointerEvent::new(PointerKind::Down, 120.0, 214.0)), Effect::None);
+        for _ in 0..5 {
+            it.tick(&off_sc, 1.0 / 60.0);
+        }
+        assert_eq!(it.pointer(&off_sc, PointerEvent::new(PointerKind::Up, 120.0, 214.0)), Effect::Action { id: 11, version: 0 });
+        anim.update(&on_sc);
+
+        let mut centers = Vec::new();
+        let mut lifts = Vec::new();
+        for f in 0..45 {
+            let mut frame = anim.render_scene(&on_sc);
+            it.apply_pressed(&mut frame);
+            let k = &frame.nodes[1];
+            let cx = k.bounds.x + k.bounds.w * 0.5;
+            centers.push(cx);
+            lifts.push(k.glass.map_or(0.0, |g| g.lens));
+            if f > 8 {
+                assert!(cx > 128.0, "frame {f}: OFF->ON knob teleported back toward OFF! cx={cx} centers={centers:?}");
+            }
+            if let Some(sh) = k.shadow {
+                let lift = k.glass.map_or(0.0, |g| g.lens);
+                assert!(sh.color.a <= 0.18 * (1.0 - lift) + 0.01, "frame {f}: muddy knob shadow inside droplet: {sh:?} lift={lift}");
+            }
+            anim.tick(1.0 / 60.0);
+            it.tick(&frame, 1.0 / 60.0);
+        }
+        assert!(*lifts.first().unwrap() > 0.5, "Up frame preserves held droplet lift: {lifts:?}");
+
+        // 2. Now Down -> 83ms hold -> Up turning ON -> OFF.
+        assert_eq!(it.pointer(&on_sc, PointerEvent::new(PointerKind::Down, 140.0, 214.0)), Effect::None);
+        for _ in 0..5 {
+            it.tick(&on_sc, 1.0 / 60.0);
+        }
+        assert_eq!(it.pointer(&on_sc, PointerEvent::new(PointerKind::Up, 140.0, 214.0)), Effect::Action { id: 11, version: 0 });
+        anim.update(&off_sc);
+        for f in 0..45 {
+            let mut frame = anim.render_scene(&off_sc);
+            it.apply_pressed(&mut frame);
+            let cx = frame.nodes[1].bounds.x + frame.nodes[1].bounds.w * 0.5;
+            if f > 8 {
+                assert!(cx < 134.0, "frame {f}: ON->OFF knob teleported back toward ON! cx={cx}");
+            }
+            anim.tick(1.0 / 60.0);
+            it.tick(&frame, 1.0 / 60.0);
+        }
+    }
+
+    #[test]
+    fn tabbar_and_segmented_down_up_never_teleport_lens_back_to_old_item() {
+        use crate::scene::{Node, NodeAnim, Rect};
+        use crate::Animator;
+        for (kind, thumb_kind, lens_kind, pfx) in [
+            ("tabbar", "tabpill", "tablens", "tab-"),
+            ("segmented", "segment-thumb", "segment-lens", "seg"),
+        ] {
+            let anim_spec = crate::layout::common::spring_spec(0.32, 0.22);
+            let make = |sel: usize| {
+                let mut bar = Node::new(format!("0#{kind}"), kind);
+                bar.bounds = Rect { x: 20.0, y: 740.0, w: 200.0, h: 61.0 };
+                let mut pill = Node::new(format!("0#{thumb_kind}"), thumb_kind);
+                pill.parent = Some(0);
+                pill.bounds = Rect { x: 24.0 + sel as f64 * 94.0, y: 744.0, w: 94.0, h: 54.0 };
+                pill.fill = Some(Color::rgba(0.9, 0.9, 0.9, 1.0));
+                pill.anim = Some(Box::new(NodeAnim { animation: Some(anim_spec.clone()), ..Default::default() }));
+                let mut b0 = Node::new(format!("0#{pfx}0"), "button");
+                b0.parent = Some(0);
+                b0.role = Role::Button;
+                b0.action = Some(1);
+                b0.bounds = Rect { x: 24.0, y: 744.0, w: 94.0, h: 54.0 };
+                let mut b1 = Node::new(format!("0#{pfx}1"), "button");
+                b1.parent = Some(0);
+                b1.role = Role::Button;
+                b1.action = Some(2);
+                b1.bounds = Rect { x: 118.0, y: 744.0, w: 94.0, h: 54.0 };
+                Scene { size: (400.0, 800.0), appearance: onesim_protocol::Appearance::Light, ios: Default::default(), nodes: vec![bar, pill, b0, b1], unsupported_symbols: vec![], notes: vec![] }
+            };
+
+            let s0 = make(0);
+            let s1 = make(1);
+            let mut it = Interaction::default();
+            let mut anim = Animator::new();
+            anim.update(&s0);
+
+            it.pointer(&s0, PointerEvent::new(PointerKind::Down, 165.0, 770.0));
+            for _ in 0..5 {
+                it.tick(&s0, 1.0 / 60.0);
+            }
+            assert_eq!(it.pointer(&s0, PointerEvent::new(PointerKind::Up, 165.0, 770.0)), Effect::Action { id: 2, version: 0 });
+            anim.update(&s1);
+
+            for f in 0..35 {
+                let mut frame = anim.render_scene(&s1);
+                it.apply_pressed(&mut frame);
+                if let Some(lens) = frame.nodes.iter().find(|n| n.kind == lens_kind) {
+                    let cx = lens.bounds.x + lens.bounds.w * 0.5;
+                    if f > 8 {
+                        assert!(cx > 120.0, "{kind} frame {f}: lens teleported back to old item! cx={cx}");
+                    }
+                }
+                anim.tick(1.0 / 60.0);
+                it.tick(&frame, 1.0 / 60.0);
+            }
+        }
     }
 }

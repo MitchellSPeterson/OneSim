@@ -481,7 +481,8 @@ impl Ctx<'_> {
         let w = p.w.filter(|w| w.is_finite()).unwrap_or(402.0);
         let fin_h = p.h.filter(|h| h.is_finite());
         let key = (self.list_cache.is_some() && !env.in_row && w > 0.0 && fin_h.is_some()
-            && env.anim.is_none() && env.content_transition == ContentTransitionKind::Identity).then(|| ListLayoutKey {
+            && env.anim.is_none() && env.content_transition == ContentTransitionKind::Identity
+            && env.glass_container.is_none() && env.glass_id.is_none() && env.glass_union.is_none()).then(|| ListLayoutKey {
             node: v as *const ViewNode as usize,
             width: w,
             env,

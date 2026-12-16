@@ -147,6 +147,38 @@ pub struct GlassMod {
     pub shape: GlassShape,
 }
 
+/// Enclosing `GlassEffectContainer(spacing:)` stamped on flattened container children (section F).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GlassContainerMod {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<f64>,
+}
+
+/// `.glassEffectID(_:in:)` identity & namespace for Liquid Glass morph transitions (section F).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GlassIdMod {
+    pub id: String,
+    pub namespace: String,
+}
+
+/// `.glassEffectUnion(id:namespace:)` explicit metaball group key (section F).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GlassUnionMod {
+    pub id: String,
+    pub namespace: String,
+}
+
+/// `.glassEffectTransition(_:)` transition behavior (section F).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GlassTransitionKind {
+    #[default]
+    MatchedGeometry,
+    Materialize,
+    Identity,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ImageScale {
@@ -463,6 +495,15 @@ pub enum Modifier {
     NavigationTitle(String),
     ImageScale(ImageScale),
     Glass(Box<GlassMod>),
+    /// Enclosing `GlassEffectContainer(spacing:)` (section F).
+    GlassContainer(GlassContainerMod),
+    /// `.glassEffectID(_:in:)` (section F).
+    #[serde(rename = "glassEffectID")]
+    GlassEffectId(GlassIdMod),
+    /// `.glassEffectUnion(id:namespace:)` (section F).
+    GlassEffectUnion(GlassUnionMod),
+    /// `.glassEffectTransition(_:)` (section F).
+    GlassEffectTransition(GlassTransitionKind),
     /// `.offset(x:y:)`: draws (and hit-tests) the view moved by (x, y) points without changing its layout.
     Offset(Offset),
     /// The view carries SwiftUI gestures (section L).

@@ -414,13 +414,14 @@ impl FrameLoop {
         }
         let input = (self.framework == Framework::SwiftUi).then(|| swift_pointer(&scene, ev)).flatten();
         let pressed_before = self.inter.pressed_id().map(str::to_owned);
+        let vis_before = self.inter.visual_gen();
         let effect = self.inter.pointer(&scene, ev);
         (r.hit, r.acted, r.changed) = (self.inter.hit.clone(), self.inter.acted, effect != Effect::None);
         // Lay out again only when the interaction says something changed: a hover per mouse move or a scroll that goes
         // nowhere presents no new frame.
         if r.changed {
             self.invalidate(Dirty::Layout);
-        } else if self.inter.pressed_id() != pressed_before.as_deref() {
+        } else if self.inter.pressed_id() != pressed_before.as_deref() || self.inter.visual_gen() != vis_before {
             self.invalidate(Dirty::Present);
         }
         let mut next = sends(self.effect_messages(effect));
@@ -457,6 +458,7 @@ impl FrameLoop {
     fn drag(&mut self, samples: Vec<DragSample>, r: &mut OpReport) -> Vec<Next> {
         let Some((scene, root)) = self.scene_and_root() else { return vec![] };
         let rn = self.framework == Framework::ReactNative;
+        let vis_before = self.inter.visual_gen();
         let mut messages = Messages::new();
         for s in samples {
             let render_phase = match s.phase {
@@ -485,6 +487,8 @@ impl FrameLoop {
         // React Native touches, scroll offsets and focus are host state the Scene shows.
         if r.changed || rn {
             self.invalidate(Dirty::Layout);
+        } else if self.inter.visual_gen() != vis_before {
+            self.invalidate(Dirty::Present);
         }
         let barrier = messages.iter().rev().find_map(|m| m.1);
         for m in &mut messages {

@@ -63,7 +63,7 @@ impl Ctx<'_> {
     }
 
     pub(super) fn glass_spec(&self, variant: GlassVariant, tint: Option<&onesim_protocol::Color>, interactive: bool) -> crate::glass::GlassSpec {
-        crate::glass::GlassSpec { variant, tint: tint.map(|c| self.color(c)), interactive, blur: None, mix: None, shadow: None, flat: None }
+        crate::glass::GlassSpec { tint: tint.map(|c| self.color(c)), interactive, ..crate::glass::GlassSpec::new(variant) }
     }
 
     /// System red: destructive menu items and tab badges.

@@ -77,16 +77,29 @@ pub(super) struct SheetStyle<'a> {
     pub scrolls_first: bool,
 }
 
-pub(super) fn popover_anim() -> crate::scene::NodeAnim {
+pub(super) fn norm_anchor(point: (f64, f64), rect: Rect) -> [f64; 2] {
+    [
+        ((point.0 - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0),
+        ((point.1 - rect.y) / rect.h.max(1.0)).clamp(0.0, 1.0),
+    ]
+}
+
+pub(super) fn popover_anim_from(anchor: [f64; 2]) -> crate::scene::NodeAnim {
     crate::scene::NodeAnim {
         transition: Some(TransitionSpec {
-            insertion: onesim_protocol::TransitionEffect { scale: Some(0.85), opacity: Some(0.0), ..Default::default() },
-            removal: onesim_protocol::TransitionEffect { scale: Some(0.90), opacity: Some(0.0), ..Default::default() },
-            animation: Some(spring_spec(0.28, 0.08)),
+            insertion: onesim_protocol::TransitionEffect { scale: Some(0.76), opacity: Some(0.0), ..Default::default() },
+            removal: onesim_protocol::TransitionEffect { scale: Some(0.84), opacity: Some(0.0), ..Default::default() },
+            animation: Some(spring_spec(0.32, 0.14)),
         }),
         removal: Some(ease_out_spec(0.20)),
+        anchor: Some(anchor),
+        glass_materialize: true,
         ..Default::default()
     }
+}
+
+pub(super) fn popover_anim() -> crate::scene::NodeAnim {
+    popover_anim_from([0.5, 0.5])
 }
 
 pub(super) fn alert_anim() -> crate::scene::NodeAnim {
@@ -94,9 +107,10 @@ pub(super) fn alert_anim() -> crate::scene::NodeAnim {
         transition: Some(TransitionSpec {
             insertion: onesim_protocol::TransitionEffect { scale: Some(0.85), opacity: Some(0.0), ..Default::default() },
             removal: onesim_protocol::TransitionEffect { scale: Some(0.90), opacity: Some(0.0), ..Default::default() },
-            animation: Some(spring_spec(0.32, 0.0)),
+            animation: Some(spring_spec(0.34, 0.10)),
         }),
         removal: Some(ease_out_spec(0.25)),
+        glass_materialize: true,
         ..Default::default()
     }
 }
@@ -130,7 +144,7 @@ impl Ctx<'_> {
         card.radius = CONTENT_POPOVER_RADIUS;
         card.clip_radius = Some(CONTENT_POPOVER_RADIUS);
         card.glass = Some(crate::glass::GlassSpec { blur: Some(PRESENT_BLUR), mix: Some(if self.dark { CONTENT_POPOVER_GLASS.1 } else { CONTENT_POPOVER_GLASS.0 }), shadow: Some(POPOVER_SHADOW), ..self.glass_spec(GlassVariant::Regular, None, false) });
-        card.anim = Some(Box::new(popover_anim()));
+        card.anim = Some(Box::new(popover_anim_from(norm_anchor(a.center(), Rect { x, y, w: cw, h: ch }))));
         let scrim = Lay::new(Size { w, h }, Some(self.scrim(&format!("{id}#scrim"), (w, h), 0.0, dismiss)), vec![]);
         Lay::new(Size { w, h }, None, vec![(0.0, 0.0, scrim), (x, y, Lay::new(Size { w: cw, h: ch }, Some(card), vec![(0.0, 0.0, inner)]))])
     }
@@ -193,7 +207,7 @@ impl Ctx<'_> {
         let mut card = Node::new(format!("{id}#card"), "popover");
         card.radius = BUBBLE_RADIUS;
         card.clip_radius = Some(BUBBLE_RADIUS);
-        card.anim = Some(Box::new(popover_anim()));
+        card.anim = Some(Box::new(popover_anim_from(norm_anchor((acx, acy), Rect { x, y, w: cw, h: ch }))));
         let mut kids = vec![];
         if let Some(bg) = background {
             let bl = self.view(bg, Prop { w: Some(cw), h: Some(ch) }, env);
@@ -205,7 +219,7 @@ impl Ctx<'_> {
         let mut arrow = Node::new(format!("{id}#arrow"), "arrow");
         arrow.glyph = Some((glyph, { let c = if self.dark { POPOVER_ARROW.1 } else { POPOVER_ARROW.0 }; rgba(c.0, c.1, c.2, 1.0) }));
         arrow.inspect = false;
-        arrow.anim = Some(Box::new(popover_anim()));
+        arrow.anim = Some(Box::new(popover_anim_from(norm_anchor((acx, acy), Rect { x: ax, y: ay, w: aw, h: ah }))));
         let scrim = Lay::new(Size { w, h }, Some(self.scrim(&format!("{id}#scrim"), (w, h), 0.0, dismiss)), vec![]);
         Lay::new(Size { w, h }, None, vec![
             (0.0, 0.0, scrim),
@@ -242,7 +256,7 @@ impl Ctx<'_> {
         let mut scrim = self.scrim(&format!("{id}#scrim"), (w, h), dim, dismiss);
         scrim.anim = Some(Box::new(scrim_fade_anim(spring_spec(0.28, 0.08), ease_out_spec(0.20))));
         if let Some(cn) = card.node.as_mut() {
-            cn.anim = Some(Box::new(popover_anim()));
+            cn.anim = Some(Box::new(popover_anim_from(norm_anchor(lifted.center(), Rect { x, y, w: cw, h: ch }))));
         }
         let mut under = vec![(0.0, 0.0, Lay::new(Size { w, h }, Some(scrim), vec![]))];
         if let Some((r, l)) = plat {
@@ -605,9 +619,6 @@ impl Ctx<'_> {
     pub(super) fn popover(&mut self, title: Option<&str>, message: Option<&ViewNode>, actions: &[ViewNode], anchor: Option<Rect>, dismiss: Option<u64>, g: &Geo) -> Lay {
         let (w, h) = (g.w, g.h);
         let mut cardl = self.alert_card("popover", title, message, actions, POPOVER_W);
-        if let Some(cn) = cardl.node.as_mut() {
-            cn.anim = Some(Box::new(popover_anim()));
-        }
         let ch = cardl.size.h;
         let a = anchor.unwrap_or(Rect { x: w / 2.0, y: h / 2.0, w: 0.0, h: 0.0 });
         let (acx, acy) = a.center();
@@ -638,10 +649,13 @@ impl Ctx<'_> {
                 }
             }
         };
+        if let Some(cn) = cardl.node.as_mut() {
+            cn.anim = Some(Box::new(popover_anim_from(norm_anchor((acx, acy), Rect { x, y, w: POPOVER_W, h: ch }))));
+        }
         let mut arrow = Node::new("dialog#arrow", "arrow");
         arrow.glyph = Some((glyph, { let c = if self.dark { POPOVER_ARROW.1 } else { POPOVER_ARROW.0 }; rgba(c.0, c.1, c.2, 1.0) }));
         arrow.inspect = false;
-        arrow.anim = Some(Box::new(popover_anim()));
+        arrow.anim = Some(Box::new(popover_anim_from(norm_anchor((acx, acy), Rect { x: ax, y: ay, w: aw, h: ah }))));
         let arrowl = Lay::new(Size { w: aw, h: ah }, Some(arrow), vec![]);
         let scrim = Lay::new(Size { w, h }, Some(self.scrim("dialog#scrim", (w, h), 0.0, dismiss)), vec![]);
         Lay::new(Size { w, h }, None, vec![(0.0, 0.0, scrim), (x, y, cardl), (ax, ay, arrowl)])

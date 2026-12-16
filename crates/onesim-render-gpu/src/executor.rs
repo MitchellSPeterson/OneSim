@@ -469,8 +469,8 @@ impl Executor {
         let mut bd = Backdrop { glass: None, opacity: 1.0, shadow: None, edge: None };
         for op in ops {
             match op {
-                Op::Glass { shape, spec, opacity, halo_radius } => {
-                    bd.glass = Some((spec, *shape, *halo_radius));
+                Op::Glass { shape, spec, opacity, halo_radius, members, merge_k } => {
+                    bd.glass = Some((spec, *shape, *halo_radius, members, *merge_k));
                     bd.opacity = *opacity;
                 }
                 Op::BackdropShadow { shape, color, sigma, dx, dy } => {

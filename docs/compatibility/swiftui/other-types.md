@@ -156,8 +156,8 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `GeometryProxy` | 13 | 🟠 | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) | `size` and `safeAreaInsets` from the host frame. `frame(in: .local)` origin is zero; `.global` is the host screen frame; a named space is relative to the nearest enclosing `.coordinateSpace` (`bounds(of:)` too) |
 | `GestureInputKinds` | 13 | ⬜ |  |  |
 | `GestureMask` | 13 | ✅ | [#34](https://github.com/MitchellSPeterson/OneSim/issues/34) |  |
-| `Glass` | 26 | 🟠 | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) | `interactive` has no visual effect |
-| `GlassEffectTransition` | 26 | ⬜ |  |  |
+| `Glass` | 26 | ✅ | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) | `.regular`, `.clear`, `.identity`, `.tint(_:)`, `.interactive(_:)` |
+| `GlassEffectTransition` | 26 | ✅ |  | `.matchedGeometry`, `.materialize`, `.identity` |
 | `GlobalCoordinateSpace` | 17 | ✅ | [#141](https://github.com/MitchellSPeterson/OneSim/issues/141) |  |
 | `Gradient` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Mutable stops, hashing and device/perceptual color space. Interpolation color spaces are approximated. |
 | `GraphicsContext` | 15 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Draw commands, context copying, clip layers and common filters. Resolved metrics, CG contexts, tiled images, shader, shadow and matrix filters, linear filter options and blur dithering are gaps. |

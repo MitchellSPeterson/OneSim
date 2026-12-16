@@ -154,7 +154,7 @@ fn unit_scenes_match_cpu() {
         let mut nodes = stripes();
         let mut n = node("glass", 15.0, 25.0, 90.0, 36.0);
         n.radius = 18.0;
-        n.glass = Some(GlassSpec { variant: GlassVariant::Regular, tint: None, interactive: false, blur: None, mix: None, shadow: None, flat: None });
+        n.glass = Some(GlassSpec::new(GlassVariant::Regular));
         n.fill = Some(Color::rgba(1.0, 1.0, 1.0, 0.05));
         let mut t = node("gt", 30.0, 33.0, 60.0, 20.0);
         t.parent = Some(9);
@@ -274,7 +274,7 @@ fn glass_scene(dark: bool) -> Scene {
     let mut nodes = stripes();
     let mut n = node("glass", 15.0, 25.0, 90.0, 36.0);
     n.radius = 18.0;
-    n.glass = Some(GlassSpec { variant: GlassVariant::Regular, tint: None, interactive: false, blur: None, mix: None, shadow: None, flat: None });
+    n.glass = Some(GlassSpec::new(GlassVariant::Regular));
     let mut t = node("gt", 30.0, 33.0, 60.0, 20.0);
     t.parent = Some(9);
     t.text = Some(text("Glass", false));
@@ -306,7 +306,7 @@ fn sprite_cache_survives_imageless_frames() {
 }
 
 fn spec(variant: GlassVariant) -> GlassSpec {
-    GlassSpec { variant, tint: None, interactive: false, blur: None, mix: None, shadow: None, flat: None }
+    GlassSpec::new(variant)
 }
 
 fn glass_node(id: &str, x: f64, y: f64, w: f64, h: f64, r: f64, gs: GlassSpec) -> Node {
@@ -382,6 +382,29 @@ fn glass_variants_match_cpu() {
         let mut halo = glass_node("halo", 20.0, 14.0, 80.0, 54.0, 2.0, material);
         halo.clip_radius = Some(27.0);
         cases.push((format!("halo-clip-radius{d}"), with(dark, vec![halo]), 1.0));
+
+        // Optical Liquid Glass extensions: active droplet lens, touch shimmer, true ellipse, and metaball union.
+        let droplet = GlassSpec { lens: 1.0, ..spec(GlassVariant::Clear) };
+        cases.push((format!("droplet-lens{d}"), with(dark, vec![glass_node("dl", 18.0, 22.0, 84.0, 42.0, 21.0, droplet)]), 0.5));
+
+        let shimmer = GlassSpec {
+            lens: 0.4,
+            interactive: true,
+            shimmer: Some([56.0, 42.0, 0.85, 32.0]),
+            ..spec(GlassVariant::Regular)
+        };
+        cases.push((format!("touch-shimmer{d}"), with(dark, vec![glass_node("sh", 15.0, 25.0, 90.0, 36.0, 18.0, shimmer)]), 0.5));
+
+        let ellipse = GlassSpec { ellipse: true, ..spec(GlassVariant::Regular) };
+        cases.push((format!("ellipse{d}"), with(dark, vec![glass_node("el", 15.0, 25.0, 90.0, 40.0, 20.0, ellipse)]), 0.5));
+
+        let mut u1 = glass_node("u1", 16.0, 25.0, 40.0, 40.0, 20.0, GlassSpec { tint: Some(red), ..spec(GlassVariant::Regular) });
+        let blue = Color::rgba(0.1, 0.4, 0.95, 0.45);
+        u1.glass_union = Some(Box::new(onesim_render::GlassUnion {
+            members: vec![(Rect { x: 64.0, y: 25.0, w: 40.0, h: 40.0 }, 20.0, Some(blue), 0.9, true)],
+            spacing: 24.0,
+        }));
+        cases.push((format!("metaball-union{d}"), with(dark, vec![u1]), 0.5));
     }
     for (name, mut sc, max) in cases {
         for ios in onesim_protocol::IosVersion::ALL {

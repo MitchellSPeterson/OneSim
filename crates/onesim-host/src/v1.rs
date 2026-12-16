@@ -169,7 +169,7 @@ impl Host {
             }
             "capture_screenshot" => {
                 let a: ScreenshotParams = p(params)?;
-                let (width, height, png) = self.screenshot(&a.session_id)?;
+                let (width, height, png, _) = self.screenshot_sized(&a.session_id, a.scale, None, None)?;
                 match a.path {
                     Some(path) => {
                         std::fs::write(&path, png).map_err(|e| err(ErrorCode::RuntimeError, format!("write {path}: {e}")))?;

@@ -34,7 +34,7 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `Form` | 13 | ✅ | [#42](https://github.com/MitchellSPeterson/OneSim/issues/42) |  |
 | `Gauge` | 16 | 🟠 | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) | No `markedValueLabels`; accessory styles draw in the primary color (no `tint`) |
 | `GeometryReader` | 13 | 🟠 | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) | One correction pass. `safeAreaInsets` are the device insets. `frame(in: .local)` origin is zero; `.global` and a named space are the host screen frame |
-| `GlassEffectContainer` | 26 | 🟠 | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) | Pass-through: no merge/morph |
+| `GlassEffectContainer` | 26 | ✅ | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) | Groups nearby glass shapes within `spacing` into unified `smin` metaball liquid surfaces |
 | `Grid` | 16 | ✅ | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) |  |
 | `GridRow` | 16 | ✅ | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) |  |
 | `Group` | 13 | ✅ |  |  |

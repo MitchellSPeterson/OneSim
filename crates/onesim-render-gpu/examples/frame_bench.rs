@@ -87,15 +87,7 @@ fn glass_stack(dev: &Device, progress: f64) -> Scene {
         let mut panel = rect(format!("glass{i}"), w * (0.05 + offset * 0.09) + (progress * std::f64::consts::TAU + offset).sin() * 10.0, h * (0.10 + offset * 0.12), w * 0.62, h * 0.32);
         panel.radius = 26.0;
         panel.opacity = 0.82;
-        panel.glass = Some(GlassSpec {
-            variant: GlassVariant::Regular,
-            tint: None,
-            interactive: false,
-            blur: Some(9.0),
-            mix: None,
-            shadow: None,
-            flat: None,
-        });
+        panel.glass = Some(GlassSpec { blur: Some(9.0), ..GlassSpec::new(GlassVariant::Regular) });
         scene.nodes.push(panel);
     }
     scene

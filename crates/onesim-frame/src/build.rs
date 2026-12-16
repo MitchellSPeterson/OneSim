@@ -63,6 +63,7 @@ impl FrameLoop {
         let mut scene = self.anim.render_scene(target);
         self.inter.apply_scroll_indicators(&mut scene);
         self.inter.apply_pressed(&mut scene);
+        onesim_render::glass::resolve_glass_groups(&mut scene.nodes);
         if live_applies(self.framework, &scene) {
             self.live_base = Some((scene.clone(), self.clock.clock_ms));
             self.live_moving = self.live.apply(&mut scene, self.clock.clock_ms);

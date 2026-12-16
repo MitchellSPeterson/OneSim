@@ -219,6 +219,8 @@ struct Cx<'a, 'f> {
     safe: Vec<NodeId>,
     /// Fonts the app loaded (expo-font), from the root's `__simcoreFonts`: alias -> font file paths.
     loaded_fonts: Vec<(String, Vec<String>)>,
+    /// Enclosing `ExpoGlassEffect_GlassContainer`: `(node_id, spacing_pt)`.
+    glass_container: Option<(String, f32)>,
 }
 
 impl<'a, 'f> Cx<'a, 'f> {
@@ -229,7 +231,7 @@ impl<'a, 'f> Cx<'a, 'f> {
             android: params.device.android, fonts, modals: vec![], embedded_modals: ModalLayers::default(),
             viewport_insets: viewport_insets(params), insets, inset_top: 0.0, rot: 0.0,
             nav_back_x: params.chrome.nav_back_x, in_under: false, pull_y: 0.0, stack: None,
-            parent_row: false, span_lh: 0.0, safe: vec![], loaded_fonts: vec![] }
+            parent_row: false, span_lh: 0.0, safe: vec![], loaded_fonts: vec![], glass_container: None }
     }
 
     /// The loaded font a `fontFamily` names, as iOS resolves it once expo-font registered the files: an alias (its
@@ -943,6 +945,7 @@ fn layout_in(root: &ViewNode, params: &SceneParams, fonts: &mut Fonts) -> Scene 
             n.anim = Some(a.clone());
         }
     }
+    crate::glass::resolve_glass_groups(&mut nodes);
     crate::layout::swiftui::rn_alerts(params, cx.fonts, layers, &mut nodes);
     if android {
         if let ViewKind::Rn { props, .. } = &root.kind {
@@ -1446,7 +1449,17 @@ fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opaci
         c if c.starts_with("ViewManagerAdapter_ExpoGlassEffect_GlassView") => {
             let variant = if p.get("glassEffectStyle").and_then(Value::as_str) == Some("clear") { onesim_protocol::GlassVariant::Clear } else { onesim_protocol::GlassVariant::Regular };
             let tint = p.get("tintColor").and_then(|t| t.as_str().and_then(css_color).or_else(|| cx.color(Some(t))));
-            n.glass = Some(crate::glass::GlassSpec { variant, tint, interactive: p.get("isInteractive").and_then(Value::as_bool) == Some(true), blur: None, mix: None, shadow: None, flat: None });
+            n.glass = Some(crate::glass::GlassSpec {
+                tint,
+                interactive: p.get("isInteractive").and_then(Value::as_bool) == Some(true),
+                ..crate::glass::GlassSpec::new(variant)
+            });
+            if cx.glass_container.is_some() {
+                n.glass_meta = Some(Box::new(crate::scene::GlassMeta {
+                    container: cx.glass_container.clone(),
+                    ..Default::default()
+                }));
+            }
             if n.radius == 0.0 {
                 n.radius = h.min(w) / 2.0;
             }
@@ -1680,7 +1693,11 @@ fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opaci
             out.push(c);
         }
     }
-    let (saved_inset, saved_rot, saved_pull) = (cx.inset_top, cx.rot, cx.pull_y);
+    let (saved_inset, saved_rot, saved_pull, saved_glass) = (cx.inset_top, cx.rot, cx.pull_y, cx.glass_container.clone());
+    if component.starts_with("ViewManagerAdapter_ExpoGlassEffect_GlassContainer") {
+        let sp = num(p, "spacing").filter(|s| s.is_finite()).map_or(24.0, |s| s.max(0.0) as f32);
+        cx.glass_container = Some((it.node.id.clone(), sp));
+    }
     cx.rot += spin;
     if scroll_view {
         cx.pull_y = next_pull_y;
@@ -1726,7 +1743,7 @@ fn paint(cx: &mut Cx, it: &Item, origin: (f64, f64), parent: usize, parent_opaci
         arc.glyph = Some((Glyph::AndroidSpinner, cx.color(p.get("colors").and_then(|colors| colors.get(0))).unwrap_or(ANDROID_ACCENT)));
         out.push(arc);
     }
-    (cx.inset_top, cx.rot, cx.pull_y) = (saved_inset, saved_rot, saved_pull);
+    (cx.inset_top, cx.rot, cx.pull_y, cx.glass_container) = (saved_inset, saved_rot, saved_pull, saved_glass);
     if let Some(hd) = &it.header {
         let back = hd.back.clone().map(|label| NavBack { action: hd.stack.parse().ok(), label, pill: true });
         let nav_start = out.len();

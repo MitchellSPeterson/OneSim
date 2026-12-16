@@ -27,6 +27,7 @@ impl FrameLoop {
         }
         let was_animating = self.anim.is_animating();
         let animating = self.anim.tick(dt);
+        let vis_before = self.inter.visual_gen();
         let scrolled = match self.presented.clone() {
             Some(scene) => {
                 let moved = self.inter.tick(&scene, dt);
@@ -40,6 +41,7 @@ impl FrameLoop {
             }
             None => false,
         };
+        let visual_moved = self.inter.visual_gen() != vis_before;
         let holding = self.inter.holding();
         if holding {
             // A finger resting on a gesture view is reported again (long presses fire while it is held).
@@ -48,10 +50,10 @@ impl FrameLoop {
                 self.queue_with(m, awaiting, step);
             }
         }
-        // Scrolling and a held touch move the layout; an animation moves only the presentation.
+        // Scrolling and a held touch move the layout; an animation or visual glass spring moves only the presentation.
         if scrolled || holding {
             self.invalidate(Dirty::Layout);
-        } else if was_animating || animating {
+        } else if was_animating || animating || visual_moved {
             self.invalidate(Dirty::Present);
         }
         step.scene_changed |= self.refresh(fonts);
