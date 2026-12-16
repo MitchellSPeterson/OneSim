@@ -266,11 +266,33 @@ pub struct NodeAnim {
     pub transition: Option<onesim_protocol::TransitionSpec>,
     pub matched: Option<onesim_protocol::MatchedGeometryMod>,
     pub content_transition: onesim_protocol::ContentTransitionKind,
+    /// Normalized pivot `[0..1, 0..1]` for presentation insertion/removal scale transforms (popovers/menus).
+    pub anchor: Option<[f64; 2]>,
+    /// Smoothly materialize/dematerialize glass optical blur & lens during transition.
+    pub glass_materialize: bool,
     /// React Native LayoutAnimation: `animation` animates this node's frame, `transition` is the commit's create /
     /// delete effect for every view it inserts or removes (not a per-view `.transition`); `transition.animation` is
     /// the create timing and `removal` the delete timing.
     pub layout: bool,
     pub removal: Option<onesim_protocol::AnimationSpec>,
+}
+
+/// Container / morphing metadata carried by a Liquid Glass node (protocol section F).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GlassMeta {
+    pub container: Option<(String, f32)>,
+    pub union_group: Option<(String, String)>,
+    pub effect_id: Option<(String, String)>,
+    pub transition: onesim_protocol::GlassTransitionKind,
+}
+
+/// Multi-shape metaball Liquid Glass group resolved onto the leader node in paint order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlassUnion {
+    /// Additional shapes merged into the leader (`(bounds_pt, radius_pt, tint, opacity, ellipse)`).
+    pub members: Vec<(Rect, f64, Option<Color>, f32, bool)>,
+    /// Smooth-minimum merge distance in scene points.
+    pub spacing: f32,
 }
 
 /// Fill configuration for a [`VectorShape`].
@@ -476,6 +498,12 @@ pub struct Node {
     pub shadow: Option<Shadow>,
     /// Liquid Glass backdrop effect painted before this node's own fill and content.
     pub glass: Option<crate::glass::GlassSpec>,
+    /// Container, union group, effect ID and transition metadata (protocol section F).
+    pub glass_meta: Option<Box<GlassMeta>>,
+    /// Extra glass shapes fused into this leader node's liquid surface via smooth minimum (`smin`).
+    pub glass_union: Option<Box<GlassUnion>>,
+    /// True when this node's glass backdrop is already drawn as part of an earlier `glass_union` leader.
+    pub glass_merged: bool,
     /// iOS 26 scroll-edge effect over `bounds` (progressive blur + fade of content scrolled under bars).
     pub edge: Option<crate::glass::ScrollEdge>,
     pub glyph: Option<(Glyph, Color)>,
@@ -577,6 +605,9 @@ impl Node {
             custom_shape: None,
             shadow: None,
             glass: None,
+            glass_meta: None,
+            glass_union: None,
+            glass_merged: false,
             edge: None,
             glyph: None,
             text: None,

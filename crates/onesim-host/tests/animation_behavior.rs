@@ -484,3 +484,41 @@ fn wait_boundary_inputs_and_exact_60hz_alignment() {
     host.shutdown();
     host2.shutdown();
 }
+
+#[test]
+fn v1_capture_screenshot_respects_optional_scale() {
+    let g = motion_guest();
+    let mut host = Host::new();
+    let g_val = Value::from(g.to_string_lossy().into_owned());
+    let input = format!(
+        r#"{{"id":1,"method":"hello","params":{{"protocol_version":1}}}}
+{{"id":2,"method":"create_session","params":{{"framework":"swiftui","app_path":{g_val}}}}}
+{{"id":3,"method":"start_session","params":{{"session_id":"s1"}}}}
+{{"id":4,"method":"capture_screenshot","params":{{"session_id":"s1"}}}}
+{{"id":5,"method":"capture_screenshot","params":{{"session_id":"s1","scale":1.0}}}}
+{{"id":6,"method":"capture_screenshot","params":{{"session_id":"s1","scale":0.0}}}}
+{{"id":7,"method":"capture_screenshot","params":{{"session_id":"s1","scale":-1.0}}}}
+{{"id":8,"method":"capture_screenshot","params":{{"session_id":"s1","scale":100.0}}}}
+{{"id":9,"method":"shutdown"}}
+"#
+    );
+    let mut out = Vec::new();
+    host.serve(input.as_bytes(), &mut out).unwrap();
+    let lines: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+
+    assert!(lines[3]["ok"].as_bool().unwrap());
+    let w3 = lines[3]["result"]["width"].as_u64().unwrap();
+    let h3 = lines[3]["result"]["height"].as_u64().unwrap();
+    assert_eq!((w3, h3), (402 * 3, 874 * 3));
+
+    assert!(lines[4]["ok"].as_bool().unwrap());
+    let w1 = lines[4]["result"]["width"].as_u64().unwrap();
+    let h1 = lines[4]["result"]["height"].as_u64().unwrap();
+    assert_eq!((w1, h1), (402, 874));
+    assert!(!lines[4]["result"]["png_base64"].as_str().unwrap().is_empty());
+
+    for bad_idx in [5, 6, 7] {
+        assert!(!lines[bad_idx]["ok"].as_bool().unwrap(), "line {bad_idx} should fail: {}", lines[bad_idx]);
+        assert_eq!(lines[bad_idx]["error"]["code"], "bad_request");
+    }
+}

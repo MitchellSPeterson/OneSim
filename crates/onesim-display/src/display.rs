@@ -15,7 +15,7 @@ use crate::Color;
 use onesim_protocol::IosVersion;
 
 /// Bumped on any incompatible change to the encoding.
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 const MAGIC: &[u8; 4] = b"SCDL";
 
 /// A rounded rectangle in device pixels (`r` = corner radius; 0 = sharp).
@@ -47,6 +47,15 @@ pub struct Resource {
     pub rgba: Vec<u8>,
 }
 
+    /// Extra member shape fused into an [`Op::Glass`] metaball union via polynomial `smin`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassMember {
+    pub shape: RRect,
+    pub tint: Option<Color>,
+    pub opacity: f32,
+    pub ellipse: bool,
+}
+
 /// One paint operation, executed in order onto the frame.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Op {
@@ -68,8 +77,8 @@ pub enum Op {
     /// Bitmap `id` drawn 1:1 with its top-left at whole device pixel `(x, y)`.
     Sprite { id: u64, x: i32, y: i32 },
     /// Liquid Glass over what is painted so far (see `glass.rs`): backdrop sample, its outer shadow, then
-    /// the glass, all inside the current clip.
-    Glass { shape: RRect, spec: GlassSpec, opacity: f32, halo_radius: f32 },
+    /// the glass, all inside the current clip. Optional `members` merge via `smin` with `merge_k` (device px).
+    Glass { shape: RRect, spec: GlassSpec, opacity: f32, halo_radius: f32, members: Vec<GlassMember>, merge_k: f32 },
     /// Scroll-edge progressive blur + veil under a bar (see `glass::draw_edge`).
     Edge(ScrollEdge),
     /// Like [`Op::Shadow`] but evaluated on the backdrop path: an exact gaussian that matches the CPU
@@ -222,11 +231,27 @@ fn encode_spec(w: &mut W<'_>, s: &GlassSpec) {
     });
     let tint = s.tint.map(|c| [c.r, c.g, c.b, c.a]);
     w.opt_f32s(tint.as_ref().map(|v| &v[..]));
-    w.u8(s.interactive as u8);
+    let mut flags = u8::from(s.interactive);
+    if s.ellipse {
+        flags |= 2;
+    }
+    if s.lens != 0.0 {
+        flags |= 4;
+    }
+    if s.shimmer.is_some() {
+        flags |= 8;
+    }
+    w.u8(flags);
     w.opt_f32s(s.blur.as_ref().map(std::slice::from_ref));
     w.opt_f32s(s.mix.map(|(a, b)| [a, b]).as_ref().map(|v| &v[..]));
     w.opt_f32s(s.shadow.map(|(a, b, c)| [a, b, c]).as_ref().map(|v| &v[..]));
     w.opt_f32s(s.flat.as_ref().map(std::slice::from_ref));
+    if s.lens != 0.0 {
+        w.f32(s.lens);
+    }
+    if let Some(sh) = s.shimmer {
+        sh.into_iter().for_each(|v| w.f32(v));
+    }
 }
 
 fn decode_spec(r: &mut R) -> Res<GlassSpec> {
@@ -236,14 +261,32 @@ fn decode_spec(r: &mut R) -> Res<GlassSpec> {
         2 => GlassVariant::Identity,
         v => return Err(format!("bad glass variant {v}")),
     };
+    let tint = r.opt_f32s::<4>()?.map(|[a, b, c, d]| Color::rgba(a, b, c, d));
+    let flags = r.u8()?;
+    if flags & !15 != 0 {
+        return Err(format!("bad glass flags {flags}"));
+    }
+    let interactive = flags & 1 != 0;
+    let ellipse = flags & 2 != 0;
+    let has_lens = flags & 4 != 0;
+    let has_shimmer = flags & 8 != 0;
+    let blur = r.opt_f32s::<1>()?.map(|[v]| v);
+    let mix = r.opt_f32s::<2>()?.map(|[a, b]| (a, b));
+    let shadow = r.opt_f32s::<3>()?.map(|[a, b, c]| (a, b, c));
+    let flat = r.opt_f32s::<1>()?.map(|[v]| v);
+    let lens = if has_lens { r.f32()? } else { 0.0 };
+    let shimmer = if has_shimmer { Some([r.f32()?, r.f32()?, r.f32()?, r.f32()?]) } else { None };
     Ok(GlassSpec {
         variant,
-        tint: r.opt_f32s::<4>()?.map(|[a, b, c, d]| Color::rgba(a, b, c, d)),
-        interactive: r.bool()?,
-        blur: r.opt_f32s::<1>()?.map(|[v]| v),
-        mix: r.opt_f32s::<2>()?.map(|[a, b]| (a, b)),
-        shadow: r.opt_f32s::<3>()?.map(|[a, b, c]| (a, b, c)),
-        flat: r.opt_f32s::<1>()?.map(|[v]| v),
+        tint,
+        interactive,
+        blur,
+        mix,
+        shadow,
+        flat,
+        lens,
+        shimmer,
+        ellipse,
     })
 }
 
@@ -331,12 +374,23 @@ impl DisplayList {
                     w.i32(*x);
                     w.i32(*y);
                 }
-                Op::Glass { shape, spec, opacity, halo_radius } => {
+                Op::Glass { shape, spec, opacity, halo_radius, members, merge_k } => {
                     w.u8(8);
                     w.rrect(*shape);
                     encode_spec(&mut w, spec);
                     w.f32(*opacity);
                     w.f32(*halo_radius);
+                    w.len(members.len());
+                    if !members.is_empty() {
+                        w.f32(*merge_k);
+                        for m in members {
+                            w.rrect(m.shape);
+                            let tint = m.tint.map(|c| [c.r, c.g, c.b, c.a]);
+                            w.opt_f32s(tint.as_ref().map(|v| &v[..]));
+                            w.f32(m.opacity);
+                            w.u8(u8::from(m.ellipse));
+                        }
+                    }
                 }
                 Op::Edge(e) => {
                     w.u8(9);
@@ -418,7 +472,28 @@ impl DisplayList {
                     Op::Image { id, transform, sampling, opacity, shape }
                 }
                 7 => Op::Sprite { id: r.u64()?, x: r.i32()?, y: r.i32()? },
-                8 => Op::Glass { shape: r.rrect()?, spec: decode_spec(&mut r)?, opacity: r.f32()?, halo_radius: r.f32()? },
+                8 => {
+                    let shape = r.rrect()?;
+                    let spec = decode_spec(&mut r)?;
+                    let opacity = r.f32()?;
+                    let halo_radius = r.f32()?;
+                    let count = r.len(26)?;
+                    let (members, merge_k) = if count == 0 {
+                        (Vec::new(), 0.0)
+                    } else {
+                        let merge_k = r.f32()?;
+                        let mut members = Vec::with_capacity(count);
+                        for _ in 0..count {
+                            let m_shape = r.rrect()?;
+                            let tint = r.opt_f32s::<4>()?.map(|[a, b, c, d]| Color::rgba(a, b, c, d));
+                            let m_opacity = r.f32()?;
+                            let ellipse = r.bool()?;
+                            members.push(GlassMember { shape: m_shape, tint, opacity: m_opacity, ellipse });
+                        }
+                        (members, merge_k)
+                    };
+                    Op::Glass { shape, spec, opacity, halo_radius, members, merge_k }
+                }
                 9 => Op::Edge(ScrollEdge { bar: r.f32()?, color: r.color()?, tint: r.f32()? }),
                 10 => Op::BackdropShadow { shape: r.rrect()?, color: r.color()?, sigma: r.f32()?, dx: r.f32()?, dy: r.f32()? },
                 t => return Err(format!("bad op tag {t}")),
@@ -438,7 +513,19 @@ mod tests {
     fn sample() -> DisplayList {
         let c = Color::rgba(0.1, 0.2, 0.3, 0.4);
         let rr = RRect { x: 1.0, y: 2.0, w: 30.0, h: 40.0, r: 5.0 };
-        let spec = GlassSpec { variant: GlassVariant::Clear, tint: Some(c), interactive: true, blur: Some(4.0), mix: None, shadow: Some((0.2, 8.0, 2.0)), flat: None };
+        let spec = GlassSpec {
+            variant: GlassVariant::Clear,
+            tint: Some(c),
+            interactive: true,
+            blur: Some(4.0),
+            mix: None,
+            shadow: Some((0.2, 8.0, 2.0)),
+            flat: None,
+            lens: 0.75,
+            shimmer: Some([15.0, 20.0, 0.6, 32.0]),
+            ellipse: true,
+        };
+        let member = GlassMember { shape: RRect { x: 35.0, y: 2.0, w: 20.0, h: 20.0, r: 10.0 }, tint: Some(c), opacity: 0.9, ellipse: false };
         DisplayList {
             width: 120,
             height: 80,
@@ -455,7 +542,7 @@ mod tests {
                 Op::Shadow { shape: rr, color: c, sigma: 6.0, dx: 0.0, dy: 2.0 },
                 Op::Image { id: 7, transform: [1.0, 0.0, 0.0, 1.0, 5.0, 6.0], sampling: Sampling::Bicubic, opacity: 0.5, shape: Some(rr) },
                 Op::Sprite { id: 7, x: -3, y: 9 },
-                Op::Glass { shape: rr, spec, opacity: 1.0, halo_radius: 6.0 },
+                Op::Glass { shape: rr, spec, opacity: 1.0, halo_radius: 6.0, members: vec![member], merge_k: 24.0 },
                 Op::Edge(ScrollEdge { bar: 100.0, color: c, tint: 0.5 }),
                 Op::BackdropShadow { shape: rr, color: c, sigma: 3.0, dx: 1.0, dy: 2.0 },
                 Op::PopClip,

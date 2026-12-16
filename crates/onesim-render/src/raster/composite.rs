@@ -248,10 +248,18 @@ fn node_own_bounds(
             acc = union_opt(acc, Some(shifted.outset((sh.radius as f32 * 3.0 + 2.0) * s)));
         }
     }
-    if let Some(g) = n.glass.as_ref().filter(|g| g.variant != GlassVariant::Identity) {
+    if let Some(g) = n.glass.as_ref().filter(|g| !n.glass_merged && g.variant != GlassVariant::Identity) {
         if let Some(r) = base {
             let p = spec_params(g, dark, ios);
             acc = union_opt(acc, Some(r.outset((p.sh_sigma * 3.0 + p.sh_dy.abs() + 8.0) * s)));
+        }
+        if let Some(u) = &n.glass_union {
+            let pad = (u.spacing * 0.35 + 8.0) * s;
+            for &(mb, _, _, _, _) in &u.members {
+                if let Some(mr) = rect_clip(mb, s) {
+                    acc = union_opt(acc, Some(mr.outset(pad)));
+                }
+            }
         }
     }
     if let Some(e) = &n.edge {
@@ -778,6 +786,33 @@ pub(crate) fn composite_key(
             g.mix.map(|(a, b)| (a.to_bits(), b.to_bits())).hash(&mut h);
             g.shadow.map(|(a, b, c)| (a.to_bits(), b.to_bits(), c.to_bits())).hash(&mut h);
             g.flat.map(f32::to_bits).hash(&mut h);
+            g.lens.to_bits().hash(&mut h);
+            g.ellipse.hash(&mut h);
+            if let Some(sh) = g.shimmer {
+                true.hash(&mut h);
+                sh.map(f32::to_bits).hash(&mut h);
+            } else {
+                false.hash(&mut h);
+            }
+        } else {
+            false.hash(&mut h);
+        }
+        n.glass_merged.hash(&mut h);
+        if let Some(u) = &n.glass_union {
+            true.hash(&mut h);
+            u.spacing.to_bits().hash(&mut h);
+            u.members.len().hash(&mut h);
+            for &(mb, mr, mt, mop, mell) in &u.members {
+                [mb.x, mb.y, mb.w, mb.h, mr].map(f64::to_bits).hash(&mut h);
+                mop.to_bits().hash(&mut h);
+                mell.hash(&mut h);
+                if let Some(c) = mt {
+                    true.hash(&mut h);
+                    hash_color(c, &mut h);
+                } else {
+                    false.hash(&mut h);
+                }
+            }
         } else {
             false.hash(&mut h);
         }

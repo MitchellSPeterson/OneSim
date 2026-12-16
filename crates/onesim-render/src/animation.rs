@@ -10,8 +10,8 @@ use crate::effects::Composite;
 use crate::paint::Gradient as PaintGradient;
 use crate::scene::{Color, Gradient, Node, Rect, Scene, Shadow};
 use onesim_protocol::{
-    AnimationCurve, AnimationSpec, ContentTransitionKind, MatchedProps, RepeatCount, TransitionEdge,
-    TransitionEffect, TransitionSpec, VisualOp,
+    AnimationCurve, AnimationSpec, ContentTransitionKind, GlassTransitionKind, GlassVariant,
+    MatchedProps, RepeatCount, TransitionEdge, TransitionEffect, TransitionSpec, VisualOp,
 };
 use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -604,7 +604,17 @@ fn edge_offset(edge: TransitionEdge, sub: Rect, container: Rect) -> (f64, f64) {
 }
 
 /// Apply `effect` at intensity `k` (`k = 0` is identity, `k = 1` is full active effect).
-fn apply_transition_effect(nodes: &mut [Node], indices: &[usize], root_bounds: Rect, container: Rect, effect: &TransitionEffect, k: f64) {
+#[allow(clippy::too_many_arguments)]
+fn apply_transition_effect(
+    nodes: &mut [Node],
+    indices: &[usize],
+    root_bounds: Rect,
+    container: Rect,
+    effect: &TransitionEffect,
+    anchor_override: Option<[f64; 2]>,
+    glass_materialize: bool,
+    k: f64,
+) {
     let k = k.clamp(-0.6, 1.8);
     if k.abs() < 1e-4 {
         return;
@@ -623,8 +633,23 @@ fn apply_transition_effect(nodes: &mut [Node], indices: &[usize], root_bounds: R
     } else if let Some(op) = effect.opacity {
         mul_opacity(nodes, indices, lerp(1.0, op, k_vis).clamp(0.0, 1.0) as f32);
     }
+    if glass_materialize {
+        let m = (1.0 - k_vis) as f32;
+        for &idx in indices {
+            if let Some(g) = nodes[idx].glass.as_mut() {
+                if g.variant != GlassVariant::Identity && g.flat.is_none() {
+                    let base_blur = g.blur.unwrap_or(12.0);
+                    g.blur = Some((base_blur * m).max(0.25));
+                    g.lens = g.lens.max(0.45 * (1.0 - m) * m.sqrt());
+                    if let Some(t) = g.tint.as_mut() {
+                        t.a *= m;
+                    }
+                }
+            }
+        }
+    }
     if effect.scale.is_some() || effect.scale_x.is_some() || effect.scale_y.is_some() {
-        let a = effect.anchor.unwrap_or([0.5, 0.5]);
+        let a = effect.anchor.or(anchor_override).unwrap_or([0.5, 0.5]);
         let ax = root_bounds.x + root_bounds.w * a[0];
         let ay = root_bounds.y + root_bounds.h * a[1];
         let s = effect.scale.unwrap_or(1.0);
@@ -650,6 +675,21 @@ fn apply_transition_effect(nodes: &mut [Node], indices: &[usize], root_bounds: R
 // Active animation tracks
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ControlGlassMotion {
+    TabPill,
+    SwitchKnob,
+    SegmentThumb,
+}
+
+fn inflate_rect(r: Rect, add_w: f64, add_h: f64, sx: f64, sy: f64) -> Rect {
+    let cx = r.x + r.w * 0.5;
+    let cy = r.y + r.h * 0.5;
+    let w = ((r.w + add_w) * sx).max(0.0);
+    let h = ((r.h + add_h) * sy).max(0.0);
+    Rect { x: cx - w * 0.5, y: cy - h * 0.5, w, h }
+}
+
 #[derive(Debug, Clone)]
 struct PropTrack {
     spec: AnimationSpec,
@@ -670,11 +710,43 @@ struct PropTrack {
     gradient: Option<(Gradient, Gradient)>,
     shadow: Option<(Shadow, Shadow)>,
     glass_tint: Option<(Color, Color)>,
+    control_glass: Option<ControlGlassMotion>,
+    control_glass_init_lift: f32,
 }
 
 impl PropTrack {
     fn progress(&self) -> (f64, f64, bool) {
         eval_curve(&self.spec, self.elapsed, self.init_vel)
+    }
+
+    /// Smooth, single-peak droplet/lens lift envelope for controls (`TabPill`, `SwitchKnob`, `SegmentThumb`).
+    /// For springs, uses the normalized phase-space amplitude `(1 - p, v / w0)` (Lyapunov energy, strictly
+    /// non-increasing for any damped spring) so underdamped overshoot turnaround (`v = 0` at peak) never
+    /// dips to 0 and re-triggers on rebound.
+    fn control_glass_lift(&self) -> f32 {
+        let (p, v, done) = self.progress();
+        if done {
+            return 0.0;
+        }
+        let init = f64::from(self.control_glass_init_lift.clamp(0.0, 1.0));
+        if let AnimationCurve::Spring { mass, stiffness, .. } = self.spec.curve {
+            let speed = self.spec.speed.max(1e-6);
+            let t_eff = (self.elapsed - self.spec.delay).max(0.0) * speed;
+            if t_eff <= 0.0 && init <= 0.0 {
+                return 0.0;
+            }
+            let w0 = (stiffness.clamp(1e-4, 1e8) / mass.clamp(1e-4, 1e6)).sqrt().max(1e-3);
+            let amp = (1.0 - p).hypot((v / speed) / w0);
+            let u = ((amp - 0.03) / 0.45).clamp(0.0, 1.0);
+            let decay_env = u * u * (3.0 - 2.0 * u);
+            let ramp_in = 1.0 - (-t_eff / 0.025).exp();
+            let rise = init + (1.0 - init) * ramp_in;
+            (rise * decay_env).clamp(0.0, 1.0) as f32
+        } else {
+            let p_c = p.clamp(0.0, 1.0);
+            let env = (p_c * std::f64::consts::PI).sin().powf(0.65);
+            env.max(init * (1.0 - p_c).sqrt()).clamp(0.0, 1.0) as f32
+        }
     }
     fn apply(&self, n: &mut Node) {
         let (p, _, _) = self.progress();
@@ -800,18 +872,22 @@ struct InsertTrack {
     spec: AnimationSpec,
     elapsed: f64,
     effect: TransitionEffect,
+    anchor: Option<[f64; 2]>,
+    glass_materialize: bool,
     container: Rect,
     nav_dim: f64,
     nav_shadow: bool,
 }
 
-/// Cross-frame `matchedGeometryEffect` entering morph: shifts/resizes subtree from `from` to `to`.
+/// Cross-frame `matchedGeometryEffect` / `glassEffectID` entering morph: shifts/resizes subtree from `from` to `to`.
 #[derive(Debug, Clone)]
 struct MatchInsertTrack {
     spec: AnimationSpec,
     elapsed: f64,
     from: Rect,
     from_opacity: f32,
+    from_radius: Option<f64>,
+    glass_morph: bool,
     props: MatchedProps,
     anchor: [f64; 2],
 }
@@ -821,6 +897,8 @@ struct RemovalGhost {
     spec: AnimationSpec,
     elapsed: f64,
     effect: TransitionEffect,
+    anchor: Option<[f64; 2]>,
+    glass_materialize: bool,
     /// Optional matchedGeometry target rect to morph towards while fading out.
     morph_to: Option<(Rect, MatchedProps, [f64; 2])>,
     container: Rect,
@@ -862,6 +940,7 @@ pub struct Animator {
     match_inserts: HashMap<NodeKey, MatchInsertTrack>,
     ghosts: Vec<RemovalGhost>,
     content_ghosts: Vec<ContentGhost>,
+    pending_control_lifts: HashMap<String, f32>,
 }
 
 impl Animator {
@@ -891,6 +970,7 @@ impl Animator {
     /// morphs, and contentTransitions.
     pub fn update(&mut self, target: &Scene) {
         let Some(prev) = self.displayed.take() else {
+            self.pending_control_lifts.clear();
             self.record_tokens(target);
             let arc = Arc::new(target.clone());
             self.last_target = Some(Arc::clone(&arc));
@@ -959,6 +1039,8 @@ impl Animator {
                     elapsed: 0.0,
                     from: old_rect,
                     from_opacity: prev.nodes[pi].opacity,
+                    from_radius: None,
+                    glass_morph: false,
                     props: m.properties,
                     anchor: m.anchor,
                 },
@@ -968,7 +1050,87 @@ impl Animator {
                 spec,
                 elapsed: 0.0,
                 effect: TransitionEffect { opacity: Some(0.0), ..TransitionEffect::default() },
+                anchor: None,
+                glass_materialize: false,
                 morph_to: Some((new_rect, m.properties, m.anchor)),
+                container: parent_bounds(&prev, pi),
+                replace_parent: None,
+                anchor_parent: nearest_target_ancestor(&prev, prev.nodes[pi].parent, &target_map),
+                after_node: None,
+                nav_dim: 0.0,
+                nav_shadow: false,
+                nodes: old_sub,
+            });
+            matched_handled_prev.extend(prev_indices);
+            matched_handled_new.extend(subtree_indices(&target.nodes, i));
+        }
+
+        // 1b. Cross-frame `.glassEffectID(_:in:)` morph pairing inside containers.
+        let mut prev_glass_id: HashMap<(&str, &str), usize> = HashMap::new();
+        for (i, n) in prev.nodes.iter().enumerate() {
+            if matched_handled_prev.contains(&i) {
+                continue;
+            }
+            if let Some((ref ns, ref id)) = n.glass_meta.as_ref().and_then(|gm| gm.effect_id.as_ref()) {
+                if (prev_target.is_none() || prev_target_map.contains_key(&key_ref(n)))
+                    && !target_map.contains_key(&key_ref(n))
+                {
+                    prev_glass_id.entry((ns.as_str(), id.as_str())).or_insert(i);
+                }
+            }
+        }
+        for (i, n) in target.nodes.iter().enumerate() {
+            if matched_handled_new.contains(&i) {
+                continue;
+            }
+            let Some(gm) = n.glass_meta.as_ref() else { continue };
+            let Some((ref ns, ref id)) = gm.effect_id else { continue };
+            let kref = key_ref(n);
+            let existed = if prev_target.is_some() {
+                prev_target_map.contains_key(&kref)
+            } else {
+                prev_map.contains_key(&kref)
+            };
+            if existed {
+                continue;
+            }
+            let Some(&pi) = prev_glass_id.get(&(ns.as_str(), id.as_str())) else { continue };
+            let old_trans = prev.nodes[pi].glass_meta.as_ref().map_or(GlassTransitionKind::MatchedGeometry, |m| m.transition);
+            let trans = if gm.transition != GlassTransitionKind::MatchedGeometry { gm.transition } else { old_trans };
+            match trans {
+                GlassTransitionKind::Identity => {
+                    matched_handled_prev.extend(subtree_indices(&prev.nodes, pi));
+                    matched_handled_new.extend(subtree_indices(&target.nodes, i));
+                    continue;
+                }
+                GlassTransitionKind::Materialize => continue,
+                GlassTransitionKind::MatchedGeometry => {}
+            }
+            let anim = n.anim.as_ref().and_then(|a| a.animation.clone()).or_else(|| root_anim.clone());
+            let Some(spec) = anim else { continue };
+            let old_rect = prev.nodes[pi].bounds;
+            let new_rect = n.bounds;
+            self.match_inserts.insert(
+                node_key(n),
+                MatchInsertTrack {
+                    spec: spec.clone(),
+                    elapsed: 0.0,
+                    from: old_rect,
+                    from_opacity: prev.nodes[pi].opacity,
+                    from_radius: Some(prev.nodes[pi].radius),
+                    glass_morph: true,
+                    props: MatchedProps::Frame,
+                    anchor: [0.5, 0.5],
+                },
+            );
+            let (old_sub, prev_indices) = extract_ghost_subtree(&prev.nodes, pi);
+            self.ghosts.push(RemovalGhost {
+                spec,
+                elapsed: 0.0,
+                effect: TransitionEffect { opacity: Some(0.0), ..TransitionEffect::default() },
+                anchor: None,
+                glass_materialize: true,
+                morph_to: Some((new_rect, MatchedProps::Frame, [0.5, 0.5])),
                 container: parent_bounds(&prev, pi),
                 replace_parent: None,
                 anchor_parent: nearest_target_ancestor(&prev, prev.nodes[pi].parent, &target_map),
@@ -1060,7 +1222,19 @@ impl Animator {
                 || sh_pair.is_some()
                 || gt_pair.is_some();
 
-            if should_animate && any_prop_chg {
+            // Keep any already-running track when the target itself did not snap to a new value
+            // (e.g. an unrelated `PhaseAnimator` or `TimelineView` tick arrived while a `token == 0`
+            // switch/tab/segment spring is in flight).
+            let target_unchanged = prev_target
+                .and_then(|pt| prev_target_map.get(&kref).map(|&ti| &pt.nodes[ti]))
+                .is_some_and(|old_t| !props_differ(old_t, n));
+            if let Some((existing_key, mut existing)) = target_unchanged
+                .then(|| self.props.remove_entry(&kref as &dyn KeyLike))
+                .flatten()
+            {
+                existing.bounds = existing.bounds.map(|(a, _)| (a, n.bounds));
+                next_props.insert(existing_key, existing);
+            } else if should_animate && any_prop_chg {
                 // `prev` already holds the displayed frame; let the new PropTrack take over smoothly.
                 self.match_inserts.remove(&kref as &dyn KeyLike);
                 let spec = anim.unwrap().clone();
@@ -1077,10 +1251,28 @@ impl Animator {
                     op_chg.then_some((pn.opacity, n.opacity))
                 };
                 let new_radius = rad_chg.then_some((pn.radius, n.radius));
-                let init_vel = self
-                    .props
-                    .get(&kref as &dyn KeyLike)
-                    .map_or(0.0, |old| retarget_init_vel(old, new_bounds, new_opacity, new_radius));
+                let old_tr = self.props.get(&kref as &dyn KeyLike);
+                let old_ctrl = old_tr.and_then(|old| old.control_glass);
+                let seeded_lift = self.pending_control_lifts.remove(&n.id).unwrap_or(0.0);
+                let control_glass_init_lift = old_tr
+                    .filter(|old| old.control_glass.is_some())
+                    .map_or(0.0, PropTrack::control_glass_lift)
+                    .max(seeded_lift);
+                let init_vel = old_tr.map_or(0.0, |old| retarget_init_vel(old, new_bounds, new_opacity, new_radius));
+                let kind = match n.kind {
+                    "tabpill" => Some(ControlGlassMotion::TabPill),
+                    "knob" => Some(ControlGlassMotion::SwitchKnob),
+                    "segment-thumb" => Some(ControlGlassMotion::SegmentThumb),
+                    _ => None,
+                };
+                let (pn_px, pn_pw) = pn.parent.map_or((0.0, prev.size.0), |p| (prev.nodes[p].bounds.x, prev.nodes[p].bounds.w));
+                let (n_px, n_pw) = n.parent.map_or((0.0, target.size.0), |p| (target.nodes[p].bounds.x, target.nodes[p].bounds.w));
+                let rel_dx = ((n.bounds.x - n_px) - (pn.bounds.x - pn_px)).abs();
+                let control_glass = kind.filter(|_| {
+                    bounds_chg
+                        && ((pn_pw - n_pw).abs() < 2.0 || old_ctrl.is_some())
+                        && (rel_dx >= 4.0 || (old_ctrl.is_some() && rel_dx >= 0.5))
+                });
                 next_props.insert(
                     node_key(n),
                     PropTrack {
@@ -1102,18 +1294,10 @@ impl Animator {
                         gradient: grad_pair,
                         shadow: sh_pair,
                         glass_tint: gt_pair,
+                        control_glass,
+                        control_glass_init_lift: if control_glass.is_some() { control_glass_init_lift } else { 0.0 },
                     },
                 );
-            } else if let Some((existing_key, mut existing)) = self.props.remove_entry(&kref as &dyn KeyLike) {
-                // Keep running existing track when the target itself did not snap to a new value
-                // (e.g. an unrelated TimelineView tick arrived while this track is in flight).
-                let target_unchanged = prev_target
-                    .and_then(|pt| prev_target_map.get(&kref).map(|&ti| &pt.nodes[ti]))
-                    .is_some_and(|old_t| !props_differ(old_t, n));
-                if target_unchanged {
-                    existing.bounds = existing.bounds.map(|(a, _)| (a, n.bounds));
-                    next_props.insert(existing_key, existing);
-                }
             }
 
             // Content transition for text / symbol content changes.
@@ -1204,6 +1388,8 @@ impl Animator {
                         spec: spec.clone(),
                         elapsed: 0.0,
                         effect: TransitionEffect { offset: Some([w, 0.0]), ..TransitionEffect::default() },
+                        anchor: None,
+                        glass_materialize: false,
                         container: cbounds,
                         nav_dim: 0.0,
                         nav_shadow: true,
@@ -1214,6 +1400,8 @@ impl Animator {
                     spec,
                     elapsed: 0.0,
                     effect: TransitionEffect { offset: Some([-0.30 * w, 0.0]), ..TransitionEffect::default() },
+                    anchor: None,
+                    glass_materialize: false,
                     morph_to: None,
                     container: parent_bounds(&prev, pi),
                     replace_parent: Some(node_key(&target.nodes[tp])),
@@ -1232,6 +1420,8 @@ impl Animator {
                         spec: spec.clone(),
                         elapsed: 0.0,
                         effect: TransitionEffect { offset: Some([-0.30 * rem, 0.0]), ..TransitionEffect::default() },
+                        anchor: None,
+                        glass_materialize: false,
                         container: cbounds,
                         nav_dim: 0.10 * (rem / w),
                         nav_shadow: false,
@@ -1242,6 +1432,8 @@ impl Animator {
                     spec,
                     elapsed: 0.0,
                     effect: TransitionEffect { offset: Some([rem, 0.0]), ..TransitionEffect::default() },
+                    anchor: None,
+                    glass_materialize: false,
                     morph_to: None,
                     container: parent_bounds(&prev, pi),
                     replace_parent: None,
@@ -1275,6 +1467,10 @@ impl Animator {
                 .and_then(|t| t.animation.clone())
                 .or_else(|| n.anim.as_ref().and_then(|a| a.animation.clone()));
             let Some(spec) = anim else { continue };
+            let gtrans = n.glass_meta.as_ref().map(|gm| gm.transition);
+            let mut glass_materialize = n.anim.as_ref().is_some_and(|a| a.glass_materialize)
+                || gtrans == Some(GlassTransitionKind::Materialize);
+            let anchor = n.anim.as_ref().and_then(|a| a.anchor);
             let effect = if let Some(t) = explicit {
                 t.insertion.clone()
             } else {
@@ -1282,20 +1478,29 @@ impl Animator {
                 if spec.token == 0 {
                     continue;
                 }
+                if gtrans == Some(GlassTransitionKind::Identity) {
+                    insert_covered.extend(subtree_indices(&target.nodes, i));
+                    continue;
+                }
                 // Only apply default transition at the root of a newly inserted branch (parent existed).
                 let parent_existed = n.parent.is_some_and(|p| prev_map.contains_key(&key_ref(&target.nodes[p])));
                 if !parent_existed {
                     continue;
                 }
-                TransitionEffect { opacity: Some(0.0), ..TransitionEffect::default() }
+                if n.glass.is_some() && gtrans == Some(GlassTransitionKind::Materialize) {
+                    glass_materialize = true;
+                    TransitionEffect { opacity: Some(0.0), scale: Some(0.84), ..TransitionEffect::default() }
+                } else {
+                    TransitionEffect { opacity: Some(0.0), ..TransitionEffect::default() }
+                }
             };
-            if is_identity_effect(&effect) {
+            if is_identity_effect(&effect) && !glass_materialize {
                 insert_covered.extend(subtree_indices(&target.nodes, i));
                 continue;
             }
             self.inserts.insert(
                 node_key(n),
-                InsertTrack { spec, elapsed: 0.0, effect, container: parent_bounds(target, i), nav_dim: 0.0, nav_shadow: false },
+                InsertTrack { spec, elapsed: 0.0, effect, anchor, glass_materialize, container: parent_bounds(target, i), nav_dim: 0.0, nav_shadow: false },
             );
             insert_covered.extend(subtree_indices(&target.nodes, i));
         }
@@ -1345,19 +1550,32 @@ impl Animator {
                 .or(parent_anim)
                 .or_else(|| root_anim.clone());
             let Some(spec) = anim else { continue };
+            let gtrans = n.glass_meta.as_ref().map(|gm| gm.transition);
+            let mut glass_materialize = n.anim.as_ref().is_some_and(|a| a.glass_materialize)
+                || gtrans == Some(GlassTransitionKind::Materialize);
+            let anchor = n.anim.as_ref().and_then(|a| a.anchor);
             let effect = if let Some(t) = explicit {
                 t.removal.clone()
             } else {
                 if spec.token == 0 {
                     continue;
                 }
+                if gtrans == Some(GlassTransitionKind::Identity) {
+                    remove_covered.extend(subtree_indices(&prev.nodes, i));
+                    continue;
+                }
                 let parent_exists = n.parent.is_some_and(|p| target_map.contains_key(&key_ref(&prev.nodes[p])));
                 if !parent_exists {
                     continue;
                 }
-                TransitionEffect { opacity: Some(0.0), ..TransitionEffect::default() }
+                if n.glass.is_some() && gtrans == Some(GlassTransitionKind::Materialize) {
+                    glass_materialize = true;
+                    TransitionEffect { opacity: Some(0.0), scale: Some(0.84), ..TransitionEffect::default() }
+                } else {
+                    TransitionEffect { opacity: Some(0.0), ..TransitionEffect::default() }
+                }
             };
-            if is_identity_effect(&effect) {
+            if is_identity_effect(&effect) && !glass_materialize {
                 remove_covered.extend(subtree_indices(&prev.nodes, i));
                 continue;
             }
@@ -1368,6 +1586,8 @@ impl Animator {
                 spec,
                 elapsed: 0.0,
                 effect,
+                anchor,
+                glass_materialize,
                 morph_to: None,
                 container: parent_bounds(&prev, i),
                 replace_parent,
@@ -1383,11 +1603,45 @@ impl Animator {
         self.record_tokens(target);
         let target_arc = Arc::new(target.clone());
         self.displayed = Some(if self.is_animating() {
-            Arc::new(self.apply(target))
+            let mut base = self.apply_base(target);
+            crate::glass::resolve_glass_groups(&mut base.nodes);
+            Arc::new(base)
         } else {
             Arc::clone(&target_arc)
         });
+        self.pending_control_lifts.clear();
         self.last_target = Some(target_arc);
+    }
+
+    fn mutate_displayed_node(&mut self, id: &str, f: impl FnOnce(&mut Node)) {
+        if let Some(disp) = self.displayed.as_mut() {
+            let scene = Arc::make_mut(disp);
+            if let Some(node) = scene.nodes.iter_mut().find(|n| n.id == id) {
+                f(node);
+            }
+        }
+    }
+
+    /// Replace the stored displayed bounds of node `id` (e.g. from a committed live switch/tab drag)
+    /// so the upcoming [`Self::update`] starts interpolating from where the finger left it.
+    pub fn override_displayed_bounds(&mut self, id: &str, bounds: Rect) {
+        self.mutate_displayed_node(id, |node| node.bounds = bounds);
+    }
+
+    /// Replace the stored displayed fill of node `id` (e.g. from a committed live switch drag)
+    /// so the upcoming [`Self::update`] continues smoothly from the blended drag color.
+    pub fn override_displayed_fill(&mut self, id: &str, fill: Color) {
+        self.mutate_displayed_node(id, |node| node.fill = Some(fill));
+    }
+
+    /// Seed initial transient droplet lift for node `id` (e.g. from an active press hold/release)
+    /// so the upcoming [`Self::update`] continues rising smoothly without a handoff dip.
+    pub fn seed_control_glass_lift(&mut self, id: &str, lift: f32) {
+        let l = lift.clamp(0.0, 1.0);
+        if l > 0.01 {
+            let entry = self.pending_control_lifts.entry(id.to_owned()).or_insert(0.0);
+            *entry = entry.max(l);
+        }
     }
 
     /// Re-anchor active tracks and ghosts after a host-driven relayout (e.g. scroll or sheet drag)
@@ -1504,7 +1758,7 @@ impl Animator {
         self.is_animating()
     }
 
-    /// Snapshot the current interpolated frame for `target` and remember it as `displayed`.
+    /// Snapshot the current interpolated frame for `target` and remember its un-inflated base as `displayed`.
     pub fn render_scene(&mut self, target: &Scene) -> Scene {
         if !self.is_animating() {
             let arc = Arc::new(target.clone());
@@ -1512,8 +1766,11 @@ impl Animator {
             self.last_target = Some(arc);
             return target.clone();
         }
-        let out = self.apply(target);
+        let mut out = self.apply_base(target);
+        crate::glass::resolve_glass_groups(&mut out.nodes);
         self.displayed = Some(Arc::new(out.clone()));
+        self.apply_control_glass(&mut out);
+        crate::glass::resolve_glass_groups(&mut out.nodes);
         out
     }
 
@@ -1527,19 +1784,28 @@ impl Animator {
         }
     }
 
-    /// Apply all active tracks, transitions, matchedGeometry morphs, and ghosts to `target`.
+    /// Apply all active tracks, transitions, matchedGeometry morphs, ghosts, and control glass droplets to `target`.
     pub fn apply(&self, target: &Scene) -> Scene {
         if !self.is_animating() {
             return target.clone();
         }
+        let mut out = self.apply_base(target);
+        self.apply_control_glass(&mut out);
+        crate::glass::resolve_glass_groups(&mut out.nodes);
+        out
+    }
+
+    /// Apply interpolated properties, transitions, matchedGeometry morphs, content transitions, and ghosts
+    /// without transient control droplet inflation (kept out of `self.displayed` so retargeting never
+    /// starts from inflated bounds or dimmed fill alpha).
+    fn apply_base(&self, target: &Scene) -> Scene {
         let mut out = target.clone();
 
         // 1. Property interpolation tracks.
         if !self.props.is_empty() {
             for n in &mut out.nodes {
-                if let Some(tr) = self.props.get(&key_ref(n) as &dyn KeyLike) {
-                    tr.apply(n);
-                }
+                let Some(tr) = self.props.get(&key_ref(n) as &dyn KeyLike) else { continue };
+                tr.apply(n);
             }
         }
 
@@ -1557,7 +1823,7 @@ impl Animator {
                 let remaining = 1.0 - p;
                 let sub = subtree_indices(&out.nodes, i);
                 let rb = out.nodes[i].bounds;
-                apply_transition_effect(&mut out.nodes, &sub, rb, tr.container, &tr.effect, remaining);
+                apply_transition_effect(&mut out.nodes, &sub, rb, tr.container, &tr.effect, tr.anchor, tr.glass_materialize, remaining);
                 if tr.nav_shadow && out.nodes[i].shadow.is_none() && remaining > 1e-3 {
                     out.nodes[i].shadow = Some(Shadow { color: Color::rgba(0.0, 0.0, 0.0, 0.18), radius: 14.0, dx: -4.0, dy: 0.0 });
                 }
@@ -1570,7 +1836,7 @@ impl Animator {
             }
         }
 
-        // 3. Cross-frame matchedGeometryEffect entering morphs.
+        // 3. Cross-frame matchedGeometryEffect / glassEffectID entering morphs.
         if !self.match_inserts.is_empty() {
             let roots: Vec<(usize, MatchInsertTrack)> = out
                 .nodes
@@ -1583,6 +1849,20 @@ impl Animator {
                 let sub = subtree_indices(&out.nodes, i);
                 let live_to = out.nodes[i].bounds;
                 apply_matched_morph(&mut out.nodes, &sub, tr.from, live_to, tr.props, tr.anchor, p);
+                if let Some(fr) = tr.from_radius {
+                    let r_from = fr.min(0.5 * tr.from.w.min(tr.from.h));
+                    let r_to = out.nodes[i].radius.min(0.5 * live_to.w.min(live_to.h));
+                    out.nodes[i].radius = lerp(r_from, r_to, p).max(0.0);
+                    if let Some(cr) = out.nodes[i].clip_radius.as_mut() {
+                        *cr = lerp(r_from, (*cr).min(0.5 * live_to.w.min(live_to.h)), p).max(0.0);
+                    }
+                }
+                if tr.glass_morph {
+                    let mid = (p.clamp(0.0, 1.0) * std::f64::consts::PI).sin() as f32;
+                    if let Some(g) = out.nodes[i].glass.as_mut() {
+                        g.lens = g.lens.max(mid * 0.55);
+                    }
+                }
                 // Solve src-over compositing so `a_top + a_bot * (1 - a_top) == lerp(a_old, a_new, p)`:
                 // with outgoing ghost on top at `a_top = from_opacity * (1 - p)`, scaling the entering
                 // view by `p / (1 - a_top)` keeps opaque views at 1.0 (no 75% dip) and translucent
@@ -1655,9 +1935,18 @@ impl Animator {
             let rb = sub[0].bounds;
             if let Some((to, props, anchor)) = g.morph_to {
                 apply_matched_morph(&mut sub, &all, rb, to, props, anchor, p);
+                if g.glass_materialize {
+                    let r_from = rb.w.min(rb.h) * 0.5;
+                    let r_to = sub[0].radius.min(to.w.min(to.h) * 0.5);
+                    sub[0].radius = lerp(sub[0].radius.min(r_from), r_to, p).max(0.0);
+                    let mid = (p.clamp(0.0, 1.0) * std::f64::consts::PI).sin() as f32;
+                    if let Some(glass) = sub[0].glass.as_mut() {
+                        glass.lens = glass.lens.max(mid * 0.55);
+                    }
+                }
                 mul_opacity(&mut sub, &all, (1.0 - p).clamp(0.0, 1.0) as f32);
             } else {
-                apply_transition_effect(&mut sub, &all, rb, g.container, &g.effect, p);
+                apply_transition_effect(&mut sub, &all, rb, g.container, &g.effect, g.anchor, g.glass_materialize, p);
             }
             if g.nav_shadow && sub[0].shadow.is_none() {
                 sub[0].shadow = Some(Shadow { color: Color::rgba(0.0, 0.0, 0.0, 0.18), radius: 14.0, dx: -4.0, dy: 0.0 });
@@ -1686,24 +1975,95 @@ impl Animator {
         }
 
         if !queued.is_empty() {
-            let originals = std::mem::take(&mut out.nodes);
-            let mut remap = Vec::with_capacity(originals.len());
-            for (i, original) in originals.into_iter().map(Some).chain(std::iter::once(None)).enumerate() {
-                for (parent, mut subtree) in queued.remove(&i).into_iter().flatten() {
-                    let base = out.nodes.len();
-                    for (j, ghost) in subtree.iter_mut().enumerate() {
-                        ghost.parent = if j == 0 { remap.get(parent).copied() } else { ghost.parent.map(|p| base + p) };
-                    }
-                    out.nodes.append(&mut subtree);
-                }
-                let Some(mut node) = original else { break };
-                node.parent = node.parent.map(|p| remap[p]);
-                remap.push(out.nodes.len());
-                out.nodes.push(node);
-            }
+            splice_queued(&mut out.nodes, &mut queued);
         }
 
         out
+    }
+
+    /// Overlay transient Liquid Glass control droplets and lenses (`TabPill`, `SwitchKnob`, `SegmentThumb`)
+    /// onto an already-interpolated base `Scene`.
+    fn apply_control_glass(&self, out: &mut Scene) {
+        if self.props.is_empty() {
+            return;
+        }
+        let mut queued = BTreeMap::<usize, Vec<(usize, Vec<Node>)>>::new();
+        for idx in 0..out.nodes.len() {
+            let Some(tr) = self.props.get(&key_ref(&out.nodes[idx]) as &dyn KeyLike) else { continue };
+            let Some(ctrl) = tr.control_glass else { continue };
+            let lift = tr.control_glass_lift();
+            if lift <= 0.02 {
+                continue;
+            }
+            let (_, v, _) = tr.progress();
+            match ctrl {
+                ControlGlassMotion::TabPill | ControlGlassMotion::SegmentThumb => {
+                    let (kind, dim_k, add_w, add_h, blur) = match ctrl {
+                        ControlGlassMotion::TabPill => ("tablens", 0.88_f32, 12.0, 8.0, Some(0.45)),
+                        _ => ("segment-lens", 0.85_f32, 8.0, 6.0, Some(0.40)),
+                    };
+                    let n = &mut out.nodes[idx];
+                    if let Some(f) = n.fill.as_mut() {
+                        f.a *= 1.0 - dim_k * lift;
+                    }
+                    let (bounds, opacity) = (n.bounds, n.opacity);
+                    if let Some(p_idx) = n.parent {
+                        let stretch = (v.abs() * 0.025).clamp(0.0, 0.14);
+                        let end = subtree_indices(&out.nodes, p_idx).last().copied().map_or(p_idx + 1, |l| l + 1);
+                        let mut lens = Node::new(format!("{}#lens", out.nodes[p_idx].id), kind);
+                        lens.bounds = inflate_rect(bounds, add_w * f64::from(lift), add_h * f64::from(lift), 1.0 + stretch, 1.0 - stretch * 0.45);
+                        lens.radius = 1e6;
+                        lens.inspect = false;
+                        lens.opacity = opacity;
+                        lens.glass = Some(crate::glass::GlassSpec {
+                            variant: GlassVariant::Clear,
+                            lens: lift,
+                            blur,
+                            ..crate::glass::GlassSpec::new(GlassVariant::Clear)
+                        });
+                        queued.entry(end).or_default().push((p_idx, vec![lens]));
+                    }
+                }
+                ControlGlassMotion::SwitchKnob => {
+                    let n = &mut out.nodes[idx];
+                    let stretch = (v.abs() * 0.020).clamp(0.0, 0.10);
+                    n.bounds = inflate_rect(n.bounds, 8.5 * f64::from(lift), 9.5 * f64::from(lift), 1.0 + stretch, 1.0 - stretch * 0.45);
+                    if let Some(f) = n.fill.as_mut() {
+                        f.a *= 1.0 - 0.90 * lift;
+                    }
+                    n.glass = Some(crate::glass::GlassSpec {
+                        variant: GlassVariant::Clear,
+                        lens: lift,
+                        blur: Some(0.25),
+                        ..crate::glass::GlassSpec::new(GlassVariant::Clear)
+                    });
+                    if let Some(sh) = n.shadow.as_mut() {
+                        sh.color.a *= (1.0 - lift).clamp(0.0, 1.0);
+                    }
+                }
+            }
+        }
+        if !queued.is_empty() {
+            splice_queued(&mut out.nodes, &mut queued);
+        }
+    }
+}
+
+fn splice_queued(nodes: &mut Vec<Node>, queued: &mut BTreeMap<usize, Vec<(usize, Vec<Node>)>>) {
+    let originals = std::mem::take(nodes);
+    let mut remap = Vec::with_capacity(originals.len());
+    for (i, original) in originals.into_iter().map(Some).chain(std::iter::once(None)).enumerate() {
+        for (parent, mut subtree) in queued.remove(&i).into_iter().flatten() {
+            let base = nodes.len();
+            for (j, ghost) in subtree.iter_mut().enumerate() {
+                ghost.parent = if j == 0 { remap.get(parent).copied() } else { ghost.parent.map(|p| base + p) };
+            }
+            nodes.append(&mut subtree);
+        }
+        let Some(mut node) = original else { break };
+        node.parent = node.parent.map(|p| remap[p]);
+        remap.push(nodes.len());
+        nodes.push(node);
     }
 }
 
@@ -2285,13 +2645,8 @@ mod tests {
             })));
             n.shadow = Some(Shadow { color: Color::rgba(r, 0.0, b, 0.4), radius: sh_r, dx: 0.0, dy: 8.0 });
             n.glass = Some(GlassSpec {
-                variant: GlassVariant::Regular,
                 tint: Some(Color::rgba(r, 0.0, b, 0.35)),
-                interactive: false,
-                blur: None,
-                mix: None,
-                shadow: None,
-                flat: None,
+                ..GlassSpec::new(GlassVariant::Regular)
             });
             n.anim = (tok > 0).then(|| Box::new(NodeAnim { animation: Some(linear(0.4, tok)), ..Default::default() }));
             make_scene(vec![n])
@@ -2752,5 +3107,307 @@ mod tests {
             rendered.hit_test(back_box.x + back_box.w * 0.5, back_box.y + back_box.h * 0.5).map(|i| rendered.nodes[i].action),
             Some(Some(7))
         );
+    }
+
+    fn spring_test(dur: f64, bounce: f64, tok: u64) -> AnimationSpec {
+        let zeta = (1.0 - bounce).clamp(0.05, 1.0);
+        let stiffness = 4.0 * std::f64::consts::PI * std::f64::consts::PI / (dur * dur);
+        let damping = 2.0 * zeta * stiffness.sqrt();
+        AnimationSpec {
+            curve: AnimationCurve::Spring { mass: 1.0, stiffness, damping, initial_velocity: 0.0, settling: dur },
+            duration: dur,
+            delay: 0.0,
+            speed: 1.0,
+            repeat: None,
+            autoreverses: false,
+            token: tok,
+        }
+    }
+
+    #[test]
+    fn liquid_glass_tab_pill_spawns_tablens_above_items_and_handles_rapid_reversal() {
+        let mut a = Animator::new();
+        let make = |sel: usize, tok: u64| {
+            let mut bar = Node::new("0#tabbar", "tabbar");
+            bar.bounds = Rect { x: 20.0, y: 740.0, w: 360.0, h: 61.0 };
+
+            let mut pill = Node::new("0#tabpill", "tabpill");
+            pill.parent = Some(1);
+            pill.bounds = Rect { x: 24.0 + sel as f64 * 86.0, y: 744.0, w: 94.0, h: 54.0 };
+            pill.fill = Some(Color::rgba(0.9, 0.9, 0.92, 1.0));
+            pill.radius = 1e6;
+            pill.anim = Some(Box::new(NodeAnim { animation: Some(spring_test(0.34, 0.22, tok)), ..Default::default() }));
+
+            let mut t0 = Node::new("0#tab-0", "button");
+            t0.parent = Some(1);
+            t0.bounds = Rect { x: 24.0, y: 744.0, w: 94.0, h: 54.0 };
+
+            let mut t1 = Node::new("0#tab-1", "button");
+            t1.parent = Some(1);
+            t1.bounds = Rect { x: 110.0, y: 744.0, w: 94.0, h: 54.0 };
+
+            make_scene(vec![bar, pill, t0, t1])
+        };
+
+        a.update(&make(0, 0));
+        let s1 = make(1, 1);
+        a.update(&s1);
+        assert!(a.tick(0.08));
+        let mid = a.render_scene(&s1);
+        let tab1_idx = mid.nodes.iter().position(|n| n.id == "0#tab-1").unwrap();
+        let lens_idx = mid.nodes.iter().position(|n| n.kind == "tablens").expect("#tablens spawned mid-flight");
+        assert!(lens_idx > tab1_idx, "#tablens ({lens_idx}) must paint above tab items ({tab1_idx})");
+        let lens = &mid.nodes[lens_idx];
+        let pill = mid.nodes.iter().find(|n| n.kind == "tabpill").unwrap();
+        assert_eq!(lens.glass.as_ref().map(|g| g.variant), Some(GlassVariant::Clear));
+        assert!(lens.glass.as_ref().is_some_and(|g| g.lens > 0.3));
+        assert!(lens.bounds.w > pill.bounds.w + 2.0, "lens should inflate beyond resting pill: {:?}", lens.bounds);
+        assert!(pill.fill.unwrap().a < 0.8, "resting pill alpha dims during lift");
+
+        // Rapid mid-flight reversal back to tab 0 keeps continuous motion and settles without #tablens.
+        let s2 = make(0, 2);
+        let x_before = pill.bounds.x;
+        a.update(&s2);
+        let join_x = a.render_scene(&s2).nodes.iter().find(|n| n.kind == "tabpill").unwrap().bounds.x;
+        assert!((join_x - x_before).abs() < 1e-3, "mid-flight tab reversal jumped: {x_before} -> {join_x}");
+        while a.tick(1.0 / 60.0) {}
+        let settled = a.render_scene(&s2);
+        assert!(!settled.nodes.iter().any(|n| n.kind == "tablens"), "#tablens must disappear at rest");
+        assert!((settled.nodes.iter().find(|n| n.kind == "tabpill").unwrap().bounds.x - 24.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn liquid_glass_switch_knob_inflates_only_on_relative_toggle_not_vertical_scroll() {
+        let mut a = Animator::new();
+        let make = |sw_y: f64, on: bool, tok: u64| {
+            let mut sw = Node::new("tg#switch", "switch");
+            sw.bounds = Rect { x: 300.0, y: sw_y, w: 63.0, h: 28.0 };
+            let mut knob = Node::new("tg#knob", "knob");
+            knob.parent = Some(1);
+            knob.bounds = Rect { x: 300.0 + if on { 22.0 } else { 2.0 }, y: sw_y + 2.0, w: 39.0, h: 24.0 };
+            knob.fill = Some(Color::rgba(1.0, 1.0, 1.0, 1.0));
+            knob.anim = Some(Box::new(NodeAnim { animation: Some(spring_test(0.32, 0.22, tok)), ..Default::default() }));
+            make_scene(vec![sw, knob])
+        };
+
+        // 1. Vertical scroll translates both parent switch and child knob together -> NO droplet inflation.
+        a.update(&make(200.0, false, 0));
+        let scrolled = make(280.0, false, 1);
+        a.update(&scrolled);
+        assert!(a.tick(0.06));
+        let mid_scroll = a.render_scene(&scrolled);
+        assert!(mid_scroll.nodes.iter().find(|n| n.kind == "knob").unwrap().glass.is_none());
+
+        // Settled, then toggle flip moves knob horizontally relative to parent -> clear droplet inflation!
+        while a.tick(1.0 / 60.0) {}
+        let flipped = make(280.0, true, 2);
+        a.update(&flipped);
+        assert!(a.tick(0.06));
+        let mid_flip = a.render_scene(&flipped);
+        let knob = mid_flip.nodes.iter().find(|n| n.kind == "knob").unwrap();
+        let g = knob.glass.expect("toggle flip must inflate clear Liquid Glass droplet on knob");
+        assert_eq!(g.variant, GlassVariant::Clear);
+        assert!(g.lens > 0.3 && knob.bounds.h > 26.0 && knob.fill.unwrap().a < 0.7);
+        while a.tick(1.0 / 60.0) {}
+        let settled = a.render_scene(&flipped);
+        let knob_end = settled.nodes.iter().find(|n| n.kind == "knob").unwrap();
+        assert!(knob_end.glass.is_none() && (knob_end.fill.unwrap().a - 1.0).abs() < 1e-4 && (knob_end.bounds.h - 24.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn liquid_glass_segmented_spawns_segment_lens_above_labels() {
+        let mut a = Animator::new();
+        let make = |sel: usize, tok: u64| {
+            let mut seg = Node::new("p", "segmented");
+            seg.bounds = Rect { x: 20.0, y: 120.0, w: 240.0, h: 32.0 };
+            let mut thumb = Node::new("p#thumb", "segment-thumb");
+            thumb.parent = Some(1);
+            thumb.bounds = Rect { x: 22.0 + sel as f64 * 120.0, y: 122.0, w: 116.0, h: 28.0 };
+            thumb.fill = Some(Color::rgba(1.0, 1.0, 1.0, 1.0));
+            thumb.anim = Some(Box::new(NodeAnim { animation: Some(spring_test(0.32, 0.20, tok)), ..Default::default() }));
+            let mut s0 = Node::new("p#seg0", "button");
+            s0.parent = Some(1);
+            s0.bounds = Rect { x: 20.0, y: 120.0, w: 120.0, h: 32.0 };
+            let mut s1 = Node::new("p#seg1", "button");
+            s1.parent = Some(1);
+            s1.bounds = Rect { x: 140.0, y: 120.0, w: 120.0, h: 32.0 };
+            make_scene(vec![seg, thumb, s0, s1])
+        };
+
+        a.update(&make(0, 0));
+        let next = make(1, 1);
+        a.update(&next);
+        assert!(a.tick(0.06));
+        let mid = a.render_scene(&next);
+        let seg1_i = mid.nodes.iter().position(|n| n.id == "p#seg1").unwrap();
+        let lens_i = mid.nodes.iter().position(|n| n.kind == "segment-lens").expect("segment-lens present");
+        assert!(lens_i > seg1_i && mid.nodes[lens_i].glass.as_ref().is_some_and(|g| g.variant == GlassVariant::Clear && g.lens > 0.3));
+        while a.tick(1.0 / 60.0) {}
+        assert!(!a.render_scene(&next).nodes.iter().any(|n| n.kind == "segment-lens"));
+    }
+
+    #[test]
+    fn glass_effect_id_morph_materialize_and_identity_transitions() {
+        let mut a = Animator::new();
+        let chip = |id: &str, x: f64, radius: f64, trans: GlassTransitionKind, tok: u64| {
+            let mut n = Node::new(id, "shape");
+            n.bounds = Rect { x, y: 200.0, w: 60.0, h: 40.0 };
+            n.radius = radius;
+            n.glass = Some(crate::glass::GlassSpec::new(GlassVariant::Regular));
+            n.glass_meta = Some(Box::new(crate::scene::GlassMeta {
+                container: Some(("c".into(), 30.0)),
+                union_group: None,
+                effect_id: Some(("ns".into(), "chip".into())),
+                transition: trans,
+            }));
+            if tok > 0 {
+                n.anim = Some(Box::new(NodeAnim { animation: Some(linear(0.4, tok)), ..Default::default() }));
+            }
+            make_scene(vec![n])
+        };
+
+        // MatchedGeometry morphs position/radius and resolves dynamic metaball union when close within spacing=30.
+        a.update(&chip("a", 20.0, 8.0, GlassTransitionKind::MatchedGeometry, 0));
+        let close = chip("b", 70.0, 20.0, GlassTransitionKind::MatchedGeometry, 1);
+        a.update(&close);
+        assert!(a.tick(0.2));
+        let mid = a.render_scene(&close);
+        assert!(mid.nodes.iter().any(|n| n.glass_union.is_some()), "entering & leaving glass nodes within spacing=30 form metaball bridge");
+        let entering = mid.nodes.iter().find(|n| n.id == "b").unwrap();
+        assert!(entering.bounds.x > 30.0 && entering.bounds.x < 65.0 && entering.radius > 10.0 && entering.radius < 18.0);
+        while a.tick(1.0 / 60.0) {}
+
+        // Identity glass transition snaps immediately with no track queued.
+        a.update(&chip("c", 20.0, 8.0, GlassTransitionKind::Identity, 0));
+        a.update(&chip("d", 140.0, 20.0, GlassTransitionKind::Identity, 2));
+        assert!(!a.is_animating(), "Identity transition must not animate");
+
+        // Standalone Materialize transition scales & softens blur on entry.
+        let empty = make_scene(vec![]);
+        a.update(&empty);
+        let mut mat = Node::new("mat", "shape");
+        mat.bounds = Rect { x: 100.0, y: 300.0, w: 80.0, h: 50.0 };
+        mat.glass = Some(crate::glass::GlassSpec::new(GlassVariant::Regular));
+        mat.glass_meta = Some(Box::new(crate::scene::GlassMeta {
+            container: Some(("c".into(), 20.0)),
+            union_group: None,
+            effect_id: None,
+            transition: GlassTransitionKind::Materialize,
+        }));
+        mat.anim = Some(Box::new(NodeAnim { animation: Some(linear(0.4, 3)), ..Default::default() }));
+        let s_mat = make_scene(vec![mat]);
+        a.update(&s_mat);
+        assert!(a.tick(0.2));
+        let mid_mat = a.render_scene(&s_mat);
+        let mn = &mid_mat.nodes[1];
+        assert!(mn.bounds.w < 79.0 && mn.glass.unwrap().blur.unwrap() < 12.0, "Materialize softens blur & scales up");
+    }
+
+    #[test]
+    fn anchor_origin_glass_presentation_scales_about_pivot() {
+        let mut a = Animator::new();
+        a.update(&make_scene(vec![]));
+        let mut pop = Node::new("pop", "popover");
+        pop.bounds = Rect { x: 200.0, y: 300.0, w: 100.0, h: 80.0 };
+        pop.glass = Some(crate::glass::GlassSpec::new(GlassVariant::Regular));
+        pop.anim = Some(Box::new(NodeAnim {
+            anchor: Some([1.0, 0.0]),
+            glass_materialize: true,
+            transition: Some(TransitionSpec {
+                insertion: TransitionEffect { scale: Some(0.6), opacity: Some(0.0), ..Default::default() },
+                removal: TransitionEffect { scale: Some(0.6), opacity: Some(0.0), ..Default::default() },
+                animation: Some(linear(0.4, 1)),
+            }),
+            ..Default::default()
+        }));
+        let s = make_scene(vec![pop]);
+        a.update(&s);
+        assert!(a.tick(0.2)); // remaining = 0.5 -> scale = 0.8
+        let mid = a.render_scene(&s).nodes[1].clone();
+        // Top-right corner (200+100, 300) stays pinned at (300, 300).
+        assert!((mid.bounds.x + mid.bounds.w - 300.0).abs() < 0.2 && (mid.bounds.y - 300.0).abs() < 0.2, "anchor corner pinned: {:?}", mid.bounds);
+        assert!((mid.bounds.w - 80.0).abs() < 0.5 && mid.glass.unwrap().blur.unwrap() < 12.0);
+        assert!(!a.tick(0.2));
+        let end = a.render_scene(&s).nodes[1].clone();
+        assert_eq!(end.bounds, Rect { x: 200.0, y: 300.0, w: 100.0, h: 80.0 });
+    }
+
+    #[test]
+    fn switch_control_glass_lift_is_single_peak_monotonic_and_displayed_stays_uninflated() {
+        let mut a = Animator::new();
+        let make = |on: bool, phase_x: f64| {
+            let mut sw = Node::new("tg#switch", "switch");
+            sw.bounds = Rect { x: 300.0, y: 600.0, w: 63.0, h: 28.0 };
+            let mut knob = Node::new("tg#knob", "knob");
+            knob.parent = Some(1);
+            knob.bounds = Rect { x: 300.0 + if on { 24.0 } else { 2.0 }, y: 602.0, w: 37.0, h: 24.0 };
+            knob.fill = Some(Color::rgba(1.0, 1.0, 1.0, 1.0));
+            knob.shadow = Some(Shadow { color: Color::rgba(0.0, 0.0, 0.0, 0.18), radius: 1.0, dx: 0.0, dy: 1.0 });
+            // Real switch animations have token == 0.
+            knob.anim = Some(Box::new(NodeAnim { animation: Some(spring_test(0.32, 0.22, 0)), ..Default::default() }));
+            let mut sib = Node::new("phase#orb", "shape");
+            sib.bounds = Rect { x: phase_x, y: 100.0, w: 40.0, h: 40.0 };
+            make_scene(vec![sw, knob, sib])
+        };
+
+        a.update(&make(false, 10.0));
+        let on_scene = make(true, 10.0);
+        a.update(&on_scene);
+
+        let mut lifts = Vec::new();
+        for f in 0..36 {
+            let rendered = a.render_scene(&on_scene);
+            let k = rendered.nodes.iter().find(|n| n.kind == "knob").unwrap();
+            let lift = k.glass.map_or(0.0, |g| g.lens);
+            lifts.push(lift);
+            // `displayed` must never inherit transient droplet inflation or faded fill alpha.
+            let disp_k = a.displayed.as_ref().unwrap().nodes.iter().find(|n| n.kind == "knob").unwrap();
+            assert!((disp_k.bounds.w - 37.0).abs() < 1e-4 && (disp_k.bounds.h - 24.0).abs() < 1e-4, "frame {f}: disp inflated {:?}", disp_k.bounds);
+            assert!(disp_k.glass.is_none(), "frame {f}: disp leaked glass");
+            if lift > 0.3 {
+                assert!(k.shadow.unwrap().color.a < 0.18 * (1.0 - lift + 0.02));
+            }
+            if f == 5 {
+                // Unrelated tree update (PhaseAnimator sibling moved) with token == 0 must NOT restart the spring!
+                let elapsed_before = a.props.values().next().unwrap().elapsed;
+                let s_sib = make(true, 45.0);
+                a.update(&s_sib);
+                let elapsed_after = a.props.values().next().unwrap().elapsed;
+                assert!((elapsed_after - elapsed_before).abs() < 1e-9, "unrelated tree restarted token=0 switch track");
+            }
+            a.tick(1.0 / 60.0);
+        }
+
+        // Lift rises cleanly to 1 peak and decays monotonically with ZERO second rise during overshoot.
+        let mut peaked = false;
+        let mut prev = 0.0_f32;
+        for (f, &l) in lifts.iter().enumerate() {
+            if l < prev - 1e-4 {
+                peaked = true;
+            } else if peaked {
+                assert!(l <= prev + 1e-4, "overshoot caused lift flicker at frame {f}: {lifts:?}");
+            }
+            prev = l;
+        }
+        assert!(lifts.iter().copied().fold(0.0_f32, f32::max) > 0.85, "expected peak droplet lift: {lifts:?}");
+        assert_eq!(lifts.last().copied(), Some(0.0));
+
+        // Mid-flight reversal preserves continuous lift and never double-inflates bounds.
+        let off = make(false, 10.0);
+        a.update(&off);
+        while a.tick(1.0 / 60.0) {}
+        let _ = a.render_scene(&off);
+        let s1 = make(true, 10.0);
+        a.update(&s1);
+        a.tick(0.06);
+        let before_rev = a.render_scene(&s1);
+        let mid_lift = before_rev.nodes.iter().find(|n| n.kind == "knob").unwrap().glass.unwrap().lens;
+        assert!(mid_lift > 0.7);
+        let s2 = make(false, 10.0);
+        a.update(&s2);
+        let at_rev = a.render_scene(&s2);
+        let rev_k = at_rev.nodes.iter().find(|n| n.kind == "knob").unwrap();
+        assert!(rev_k.glass.is_some_and(|g| g.lens >= mid_lift - 0.02), "reversal dipped droplet lift");
+        assert!(rev_k.bounds.w < 50.0, "reversal double-inflated knob: {:?}", rev_k.bounds);
     }
 }

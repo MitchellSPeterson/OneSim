@@ -513,7 +513,16 @@ impl FrameLoop {
     pub(crate) fn lay_out_tree(&mut self, fonts: &mut Fonts) {
         self.unlaid = false;
         self.lay_out(fonts);
+        for (id, rect) in self.inter.take_drag_commit_rects() {
+            self.anim.override_displayed_bounds(&id, rect);
+        }
+        for (id, fill) in self.inter.take_drag_commit_fills() {
+            self.anim.override_displayed_fill(&id, fill);
+        }
         if let Some(target) = &self.target {
+            for (id, lift) in self.inter.active_control_lifts(target) {
+                self.anim.seed_control_glass_lift(&id, lift);
+            }
             self.anim.update(target);
         }
         self.present();

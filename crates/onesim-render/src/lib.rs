@@ -15,6 +15,7 @@ pub mod display;
 mod display_build;
 mod effects;
 pub mod glass;
+mod glass_interaction;
 pub mod image;
 pub use image::put as put_image;
 pub mod live;
@@ -46,7 +47,7 @@ pub use device::{device, Device, StatusBar, DEFAULT_ANDROID_DEVICE, DEFAULT_DEVI
 pub use interaction::{resolve_label, scroll_anchor_offset, DragPhase, Effect, Interaction};
 pub use text_selection::SelectionOutput;
 pub use layout::swiftui::{SceneParams, SwiftUiLayoutCache};
-pub use scene::{Color, Glyph, Gradient, ImageFrames, ImageRun, Node, NodeAnim, Rect, Role, Scene, ScrollInfo, SheetInfo, SheetPos, Shadow, SymbolRun, TextRun};
+pub use scene::{Color, GlassMeta, GlassUnion, Glyph, Gradient, ImageFrames, ImageRun, Node, NodeAnim, Rect, Role, Scene, ScrollInfo, SheetInfo, SheetPos, Shadow, SymbolRun, TextRun};
 pub use text::{fonts_capability, inter_tracking_em, put_font, tracking_em, CustomFace, FontSpec, Fonts, Span, TextAlign};
 
 use onesim_protocol::ViewNode;

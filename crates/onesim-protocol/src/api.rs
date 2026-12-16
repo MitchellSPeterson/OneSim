@@ -287,6 +287,8 @@ pub struct ScreenshotParams {
     pub session_id: String,
     #[serde(default)]
     pub path: Option<String>,
+    #[serde(default)]
+    pub scale: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -89,15 +89,28 @@ fn blur_v(@builtin(global_invocation_id) g: vec3<u32>) {
     textureStore(dst, vec2<i32>(g.xy), vec4<f32>(acc / f32(2 * r + 1), 1.0));
 }
 
-// Signed distance (negative inside) to a rounded rect.
-fn sdf(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, r0: f32) -> f32 {
-    let r = max(min(r0, min(w / 2.0, h / 2.0)), 0.0);
-    let d = vec2<f32>(px - (x + w / 2.0), py - (y + h / 2.0));
-    let q = abs(d) - vec2<f32>(w / 2.0 - r, h / 2.0 - r);
+// Signed distance (negative inside) to a rounded rect or ellipse.
+fn sdf(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, r0: f32, is_ellipse: f32) -> f32 {
+    if (w <= 0.0 || h <= 0.0) {
+        return length(vec2<f32>(px - (x + w * 0.5), py - (y + h * 0.5)));
+    }
+    let d = vec2<f32>(px - (x + w * 0.5), py - (y + h * 0.5));
+    if (is_ellipse != 0.0) {
+        let ab = max(vec2<f32>(w * 0.5, h * 0.5), vec2<f32>(1e-3));
+        let u = d / ab;
+        let g = u / ab;
+        let k1 = length(g);
+        if (k1 <= 1e-6) {
+            return -min(ab.x, ab.y);
+        }
+        return length(u) * (length(u) - 1.0) / k1;
+    }
+    let r = max(min(r0, min(w * 0.5, h * 0.5)), 0.0);
+    let q = abs(d) - vec2<f32>(w * 0.5 - r, h * 0.5 - r);
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
-// i[0] = (gw, gh, f, k); f[0] = (gx0, gy0, shape x, shape y); f[1] = (shape w, shape h, shape r, 0).
+// i[0] = (gw, gh, f, k); f[0] = (gx0, gy0, shape x, shape y); f[1] = (shape w, shape h, shape r, is_ellipse).
 // Coverage of the (offset) shape averaged over f x f cells of a coarse grid whose origin is page pixel (gx0, gy0).
 @compute @workgroup_size(8, 8)
 fn shadow_cov(@builtin(global_invocation_id) g: vec3<u32>) {
@@ -112,7 +125,7 @@ fn shadow_cov(@builtin(global_invocation_id) g: vec3<u32>) {
         for (var b = 0; b < k; b++) {
             let px = p.f[0].x + f32(g.x) * f + (f32(a) + 0.5) * step;
             let py = p.f[0].y + f32(g.y) * f + (f32(b) + 0.5) * step;
-            let sd = sdf(px, py, p.f[0].z, p.f[0].w, p.f[1].x, p.f[1].y, p.f[1].z);
+            let sd = sdf(px, py, p.f[0].z, p.f[0].w, p.f[1].x, p.f[1].y, p.f[1].z, p.f[1].w);
             acc += clamp(0.5 - sd, 0.0, 1.0);
         }
     }

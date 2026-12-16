@@ -86,7 +86,36 @@ impl Ctx<'_> {
         idx
     }
 
+    pub(super) fn intern_glass_str(&mut self, s: &str) -> u32 {
+        if let Some(i) = self.glass_strings.iter().position(|x| x == s) {
+            return i as u32;
+        }
+        let idx = self.glass_strings.len() as u32;
+        self.glass_strings.push(s.to_owned());
+        idx
+    }
+
+    pub(super) fn glass_meta(&self, env: Env) -> Option<Box<crate::scene::GlassMeta>> {
+        if env.glass_container.is_none()
+            && env.glass_union.is_none()
+            && env.glass_id.is_none()
+            && env.glass_transition == onesim_protocol::GlassTransitionKind::MatchedGeometry
+        {
+            return None;
+        }
+        let s = |i: u32| self.glass_strings.get(i as usize).cloned().unwrap_or_default();
+        Some(Box::new(crate::scene::GlassMeta {
+            container: env.glass_container.map(|(cid, sp)| (s(cid), sp)),
+            union_group: env.glass_union.map(|(id, ns)| (s(id), s(ns))),
+            effect_id: env.glass_id.map(|(id, ns)| (s(id), s(ns))),
+            transition: env.glass_transition,
+        }))
+    }
+
     pub(super) fn stamp_node(&self, n: &mut Node, env: Env) {
+        if n.glass.is_some() && n.glass_meta.is_none() {
+            n.glass_meta = self.glass_meta(env);
+        }
         let anim = env.anim.and_then(|i| self.anims.get(i as usize).cloned());
         if anim.is_none() && env.content_transition == ContentTransitionKind::Identity {
             return;
@@ -290,22 +319,66 @@ impl Ctx<'_> {
             Modifier::ImageScale(img) => self.mods(v, rest, p, Env { img: *img, ..env }),
             Modifier::NavigationTitle(_) => self.mods(v, rest, p, env),
             Modifier::Glass(g) => {
+                // Inherit any glass container/id/union/transition placed inside `.glassEffect(...)` too.
+                let mut g_env = env;
+                for m in rest.iter().rev() {
+                    match m {
+                        Modifier::Glass(_) => break,
+                        Modifier::GlassContainer(c) => {
+                            let cid = self.intern_glass_str(&c.id);
+                            let sp = c.spacing.filter(|s| s.is_finite()).map_or(24.0, |s| s.max(0.0) as f32);
+                            g_env.glass_container = Some((cid, sp));
+                        }
+                        Modifier::GlassEffectUnion(u) => {
+                            let uid = self.intern_glass_str(&u.id);
+                            let uns = self.intern_glass_str(&u.namespace);
+                            g_env.glass_union = Some((uid, uns));
+                        }
+                        Modifier::GlassEffectId(gi) => {
+                            let gid = self.intern_glass_str(&gi.id);
+                            let gns = self.intern_glass_str(&gi.namespace);
+                            g_env.glass_id = Some((gid, gns));
+                        }
+                        Modifier::GlassEffectTransition(t) => g_env.glass_transition = *t,
+                        _ => {}
+                    }
+                }
                 let inner = self.mods(v, rest, p, env);
                 let radius = match (g.shape.shape, g.shape.corner_radius) {
                     (GlassShapeKind::Rect, None) => 0.0,
                     (GlassShapeKind::Rect | GlassShapeKind::RoundedRectangle, r) => r.unwrap_or(0.0),
                     _ => PILL,
                 };
-                let spec = self.glass_spec(g.variant, g.tint.as_ref(), g.interactive);
+                let mut spec = self.glass_spec(g.variant, g.tint.as_ref(), g.interactive);
+                spec.ellipse = matches!(g.shape.shape, GlassShapeKind::Ellipse)
+                    || (matches!(g.shape.shape, GlassShapeKind::Circle) && (inner.size.w - inner.size.h).abs() > 0.5);
+                let meta = self.glass_meta(g_env);
                 let mut out = layer(format!("{}#glass{}", v.id, rest.len()), "glass", inner, |n| {
                     n.radius = radius;
                     n.glass = Some(spec);
+                    n.glass_meta = meta;
                 });
                 if let Some(n) = out.node.as_deref_mut() {
-                    self.stamp_node(n, env);
+                    self.stamp_node(n, g_env);
                 }
                 out
             }
+            Modifier::GlassContainer(c) => {
+                let cid = self.intern_glass_str(&c.id);
+                let sp = c.spacing.filter(|s| s.is_finite()).map_or(24.0, |s| s.max(0.0) as f32);
+                self.mods(v, rest, p, Env { glass_container: Some((cid, sp)), ..env })
+            }
+            Modifier::GlassEffectUnion(u) => {
+                let uid = self.intern_glass_str(&u.id);
+                let uns = self.intern_glass_str(&u.namespace);
+                self.mods(v, rest, p, Env { glass_union: Some((uid, uns)), ..env })
+            }
+            Modifier::GlassEffectId(gi) => {
+                let gid = self.intern_glass_str(&gi.id);
+                let gns = self.intern_glass_str(&gi.namespace);
+                self.mods(v, rest, p, Env { glass_id: Some((gid, gns)), ..env })
+            }
+            Modifier::GlassEffectTransition(t) => self.mods(v, rest, p, Env { glass_transition: *t, ..env }),
             // Layout keeps the original place; drawing and hit testing use the moved one.
             Modifier::Offset(o) => {
                 let inner = self.mods(v, rest, p, env);

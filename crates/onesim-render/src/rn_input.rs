@@ -171,8 +171,14 @@ impl RnInput {
     /// interaction state machine's, native chrome (stack back pill, tab bar items) sends its own message, and
     /// everything else is a touch (a tap on a text input focuses it). Returns `(hit node id, acted, messages)`.
     pub fn pointer(&mut self, inter: &mut Interaction, cx: &RnCtx, ev: PointerEvent) -> (Option<String>, bool, Vec<Out>) {
-        if matches!(ev.kind, PointerKind::Hover | PointerKind::Cancel) { return (None, false, vec![]); }
+        if matches!(ev.kind, PointerKind::Hover | PointerKind::Cancel) {
+            if ev.kind == PointerKind::Cancel {
+                inter.cancel_glass(cx.scene);
+            }
+            return (None, false, vec![]);
+        }
         let scene = cx.scene;
+        inter.note_glass_pointer(scene, &ev);
         if ev.kind == PointerKind::Scroll || (ev.kind == PointerKind::Drag && scene.scroll_target(ev.x, ev.y).is_some()) {
             // How far the content is pulled down: a wheel's negative dy, a finger moving down.
             let pull = if ev.kind == PointerKind::Drag { -ev.dy } else { ev.dy };
@@ -330,6 +336,7 @@ impl RnInput {
                 let hit = scene.hit_test(x, y);
                 self.drag = match scene.scroll_target(x, y) {
                     _ if Interaction::has_nav_back(scene, x, y) => DragOwner::Native,
+                    _ if Interaction::has_tab_drag(scene, x, y) => DragOwner::Native,
                     _ if hit.is_some_and(|i| scene.nodes[i].role == Role::Slider) => DragOwner::Native,
                     Some(i) if scene.nodes[i].tag.is_some() => DragOwner::Pending { x, y, last: (x, y, t_ms), asked: None },
                     Some(_) => DragOwner::Native,
@@ -345,6 +352,7 @@ impl RnInput {
                         self.touch = tag;
                         out.extend(touch(TouchPhase::Start, self.touch));
                     }
+                    inter.note_glass_drag(scene, DragPhase::Begin, x, y);
                 }
             }
             (DragPhase::Move, DragOwner::Pending { x: sx, y: sy, asked, .. }) => {
@@ -367,7 +375,10 @@ impl RnInput {
                     out.extend(self.decide(inter, scene, false, false));
                 }
             }
-            (DragPhase::Move, DragOwner::Js) => out.extend(touch(TouchPhase::Move, self.touch)),
+            (DragPhase::Move, DragOwner::Js) => {
+                inter.note_glass_drag(scene, DragPhase::Move, x, y);
+                out.extend(touch(TouchPhase::Move, self.touch));
+            }
             (DragPhase::Move, DragOwner::Native) => {
                 out.push(Out::Effect(inter.drag(scene, phase, x, y, t_ms)));
                 out.extend(self.scrolled(inter, scene));
@@ -382,7 +393,17 @@ impl RnInput {
             (DragPhase::End, DragOwner::Native) => {
                 let eff = inter.drag(scene, phase, x, y, t_ms);
                 if let Effect::Action { id, .. } = eff {
-                    if scene.nodes.iter().any(|n| n.nav_back == Some(id)) {
+                    if let Some((tag_str, k)) = inter.last_committed_tab().and_then(|s| s.split_once('#')) {
+                        if let (Ok(tag), Some(key)) = (tag_str.parse::<u64>(), k.strip_prefix("tab-")) {
+                            if tag == id && !key.contains('#') {
+                                out.push(Out::Send(HostMessage::SelectTab { tag, key: key.to_string() }, Wait::Settle));
+                            } else {
+                                out.push(Out::Effect(eff));
+                            }
+                        } else {
+                            out.push(Out::Effect(eff));
+                        }
+                    } else if scene.nodes.iter().any(|n| n.nav_back == Some(id)) {
                         out.push(Out::Send(HostMessage::NativeBack { tag: id }, Wait::Settle));
                     } else {
                         out.push(Out::Effect(eff));
@@ -408,7 +429,10 @@ impl RnInput {
                 }
             }
             // Lifted before the scroll was decided: the touch stays JS's (a tap, or a drag the scroll never took).
-            (DragPhase::End, DragOwner::Js | DragOwner::Pending { .. }) => out.extend(touch(TouchPhase::End, self.touch.take())),
+            (DragPhase::End, DragOwner::Js | DragOwner::Pending { .. }) => {
+                inter.note_glass_drag(scene, DragPhase::End, x, y);
+                out.extend(touch(TouchPhase::End, self.touch.take()));
+            }
             (_, DragOwner::None) => {}
         }
         if phase == DragPhase::End {
@@ -423,6 +447,7 @@ impl RnInput {
     /// owns settles as if lifted at rest.
     pub fn cancel(&mut self, inter: &mut Interaction, cx: &RnCtx, x: f64, y: f64, t_ms: Option<f64>) -> Vec<Out> {
         let scene = cx.scene;
+        inter.cancel_glass(scene);
         let t_ms = t_ms.unwrap_or(cx.clock_ms);
         let mut out = vec![];
         if matches!(self.drag, DragOwner::Native | DragOwner::Scroll { .. }) {
@@ -444,6 +469,7 @@ impl RnInput {
     /// The app resigned active: the guest cancels its own touches, so the host forgets the one in progress (a later
     /// lift must not end a touch JS already cancelled). A scroll the host owns settles at rest.
     pub fn forget_touches(&mut self, inter: &mut Interaction, scene: &Scene) -> Vec<Out> {
+        inter.cancel_glass(scene);
         let mut out = vec![];
         if matches!(self.drag, DragOwner::Native | DragOwner::Scroll { .. }) {
             out.push(Out::Effect(inter.cancel_touches(scene)));

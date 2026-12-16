@@ -163,10 +163,10 @@ Part of [SwiftUI API coverage](README.md): status legend, summary and how to add
 | `.gaugeStyle` | 16 | ✅ | [#39](https://github.com/MitchellSPeterson/OneSim/issues/39) |  |
 | `.geometryGroup` | 17 | ⬜ | [#140](https://github.com/MitchellSPeterson/OneSim/issues/140) |  |
 | `.gesture` | 13 | 🟠 | [#148](https://github.com/MitchellSPeterson/OneSim/issues/148) | Competing multi-taps use a fixed 350 ms interval |
-| `.glassEffect` | 26 | 🟠 | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) | `interactive` has no visual effect |
-| `.glassEffectID` | 26 | ⬜ | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) |  |
-| `.glassEffectTransition` | 26 | ⬜ |  |  |
-| `.glassEffectUnion` | 26 | ⬜ | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) |  |
+| `.glassEffect` | 26 | ✅ | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) | Optical bevel refraction, dispersion, Fresnel rim, ellipse SDF, `isEnabled:`, and interactive bounce/shimmer |
+| `.glassEffectID` | 26 | ✅ | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) |  |
+| `.glassEffectTransition` | 26 | ✅ |  |  |
+| `.glassEffectUnion` | 26 | ✅ | [#153](https://github.com/MitchellSPeterson/OneSim/issues/153) |  |
 | `.grayscale` | 13 | 🟠 | [#37](https://github.com/MitchellSPeterson/OneSim/issues/37) | Device-space luminance interpolation. |
 | `.gridCellAnchor` | 16 | ⬜ |  |  |
 | `.gridCellColumns` | 16 | ✅ | [#35](https://github.com/MitchellSPeterson/OneSim/issues/35) |  |

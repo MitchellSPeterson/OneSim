@@ -151,6 +151,8 @@ struct Ctx<'a> {
     in_nav_under: bool,
     /// Animation specs referenced by `Env::anim` (keeps `Env` `Copy` and small).
     anims: Vec<AnimationSpec>,
+    /// Interned strings for `Env::glass_*` fields (keeps `Env` `Copy` and small).
+    glass_strings: Vec<String>,
     has_container_shapes: bool,
     /// Some view ignores the safe area: `resolve_safe_area` runs after placement (section AA).
     has_safe_ignores: bool,
@@ -186,6 +188,7 @@ fn ctx<'a>(params: &'a SceneParams, fonts: &'a mut Fonts) -> Ctx<'a> {
         sheet_up: false,
         in_nav_under: false,
         anims: Vec::new(),
+        glass_strings: Vec::new(),
         has_container_shapes: false,
         has_safe_ignores: false,
         keep: Vec::new(),
@@ -451,6 +454,7 @@ fn layout_inner<'a>(root: &ViewNode, params: &'a SceneParams<'a>, fonts: &'a mut
     if cx.has_container_shapes {
         resolve_container_shapes(&mut nodes);
     }
+    crate::glass::resolve_glass_groups(&mut nodes);
     if params.status_bar {
         let lay = cx.status_bar(w, params.device, params.ios, None);
         flatten(lay, 0.0, 0.0, Some(0), 1.0, &mut nodes);

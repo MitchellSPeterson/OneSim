@@ -410,12 +410,42 @@ fn paint_backdrop(pm: &mut Pixmap, n: &crate::scene::Node, dark: bool, ios: IosV
     let b = n.bounds;
     let (bx, by, bw, bh) = (b.x as f32, b.y as f32, b.w as f32, b.h as f32);
     let sh = (bx, by, bw, bh);
-    // Liquid Glass: snapshot the backdrop before our own halo lands on it.
-    let glass = n.glass.as_ref().filter(|g| g.variant != crate::glass::GlassVariant::Identity).map(|g| {
+    // Liquid Glass: snapshot the backdrop before our own halo lands on it (merged followers skip).
+    let glass = n.glass.as_ref().filter(|g| !n.glass_merged && g.variant != crate::glass::GlassVariant::Identity).map(|g| {
         let p = crate::glass::spec_params(g, dark, ios);
         let r = (n.radius as f32).min(bw / 2.0).min(bh / 2.0) * s;
-        let shape = crate::glass::Shape { x: bx * s, y: by * s, w: bw * s, h: bh * s, r };
-        (g, p, shape, crate::glass::snapshot(pm, shape, s, &p))
+        let shape = crate::glass::Shape { x: bx * s, y: by * s, w: bw * s, h: bh * s, r, ellipse: g.ellipse };
+        let merge_k = n.glass_union.as_ref().map_or(0.0, |u| u.spacing * s);
+        let members: Vec<crate::glass::GroupShape> = n.glass_union.as_ref().map_or_else(Vec::new, |u| {
+            u.members
+                .iter()
+                .map(|&(mb, mr, mt, mop, mell)| {
+                    let (mw, mh) = (mb.w as f32 * s, mb.h as f32 * s);
+                    crate::glass::GroupShape {
+                        shape: crate::glass::Shape {
+                            x: mb.x as f32 * s,
+                            y: mb.y as f32 * s,
+                            w: mw,
+                            h: mh,
+                            r: (mr as f32 * s).min(mw * 0.5).min(mh * 0.5).max(0.0),
+                            ellipse: mell,
+                        },
+                        tint: mt,
+                        opacity: mop,
+                    }
+                })
+                .collect()
+        });
+        let (mut ux0, mut uy0, mut ux1, mut uy1) = (shape.x, shape.y, shape.x + shape.w, shape.y + shape.h);
+        for m in &members {
+            ux0 = ux0.min(m.shape.x);
+            uy0 = uy0.min(m.shape.y);
+            ux1 = ux1.max(m.shape.x + m.shape.w);
+            uy1 = uy1.max(m.shape.y + m.shape.h);
+        }
+        let bridge_pad = if members.is_empty() { 0.0 } else { (merge_k * 0.35).ceil() };
+        let snap = crate::glass::snapshot_region(pm, (ux0, uy0, ux1, uy1), bridge_pad, s, &p);
+        (g, p, shape, members, merge_k, snap)
     });
     if let Some((_, p, ..)) = &glass {
         let sd = Shadow { color: Color::rgba(0.0, 0.0, 0.0, p.sh_a), radius: p.sh_sigma as f64, dx: 0.0, dy: p.sh_dy as f64 };
@@ -423,8 +453,9 @@ fn paint_backdrop(pm: &mut Pixmap, n: &crate::scene::Node, dark: bool, ios: IosV
             draw_shadow(pm, n, &sd, sh, s, mask);
         }
     }
-    if let Some((g, _, shape, snap)) = glass {
-        crate::glass::draw(pm, snap, shape, g, s, dark, ios, n.opacity, mask);
+    if let Some((g, _, shape, members, merge_k, snap)) = glass {
+        let leader = crate::glass::GroupShape { shape, tint: g.tint, opacity: 1.0 };
+        crate::glass::draw_group(pm, snap, leader, &members, merge_k, g, s, dark, ios, n.opacity, mask);
     }
     if let Some(sd) = &n.shadow {
         draw_shadow(pm, n, sd, sh, s, mask);
@@ -488,7 +519,7 @@ pub fn clip_chain(scene: &Scene, idx: usize, scale: f64) -> Vec<[f32; 5]> {
 /// True when `n` paints by reading or blending against what is already in the frame (Liquid Glass, scroll edge),
 /// so a GPU backend must composite it on the CPU.
 pub fn needs_backdrop(n: &crate::scene::Node) -> bool {
-    n.glass.as_ref().is_some_and(|g| g.variant != crate::glass::GlassVariant::Identity) || n.edge.is_some()
+    (!n.glass_merged && n.glass.as_ref().is_some_and(|g| g.variant != crate::glass::GlassVariant::Identity)) || n.edge.is_some()
 }
 
 /// Paint the backdrop-dependent parts of node `idx` (see [`needs_backdrop`]: halo, glass, own shadow,
@@ -523,21 +554,41 @@ pub fn apply_backdrop_op(pm: &mut Pixmap, op: &crate::display::Op, clips: &[crat
     let mask = mask.as_ref();
     let rgba = |c: Color| [c.r, c.g, c.b, c.a].map(|v| (v * 255.0).round() as u8);
     match op {
-        Op::Glass { shape, spec, opacity, halo_radius } => {
+        Op::Glass { shape, spec, opacity, halo_radius, members, merge_k } => {
             if spec.variant == crate::glass::GlassVariant::Identity {
                 return;
             }
             let p = crate::glass::spec_params(spec, dark, ios);
             let r = shape.r.min(shape.w / 2.0).min(shape.h / 2.0).max(0.0);
-            let sh = crate::glass::Shape { x: shape.x, y: shape.y, w: shape.w, h: shape.h, r };
+            let sh = crate::glass::Shape { x: shape.x, y: shape.y, w: shape.w, h: shape.h, r, ellipse: spec.ellipse };
+            let group: Vec<crate::glass::GroupShape> = members
+                .iter()
+                .map(|m| {
+                    let mr = m.shape.r.min(m.shape.w / 2.0).min(m.shape.h / 2.0).max(0.0);
+                    crate::glass::GroupShape {
+                        shape: crate::glass::Shape { x: m.shape.x, y: m.shape.y, w: m.shape.w, h: m.shape.h, r: mr, ellipse: m.ellipse },
+                        tint: m.tint,
+                        opacity: m.opacity,
+                    }
+                })
+                .collect();
+            let (mut ux0, mut uy0, mut ux1, mut uy1) = (sh.x, sh.y, sh.x + sh.w, sh.y + sh.h);
+            for m in &group {
+                ux0 = ux0.min(m.shape.x);
+                uy0 = uy0.min(m.shape.y);
+                ux1 = ux1.max(m.shape.x + m.shape.w);
+                uy1 = uy1.max(m.shape.y + m.shape.h);
+            }
+            let bridge_pad = if group.is_empty() { 0.0 } else { (*merge_k * 0.35).ceil() };
             // Snapshot the backdrop before our own halo lands on it.
-            let snap = crate::glass::snapshot(pm, sh, scale, &p);
+            let snap = crate::glass::snapshot_region(pm, (ux0, uy0, ux1, uy1), bridge_pad, scale, &p);
             if p.sh_a > 0.0 {
                 let halo = Color::rgba(0.0, 0.0, 0.0, p.sh_a * opacity);
                 let dev = DevShadow { b: (sh.x, sh.y, sh.w, sh.h), radius: *halo_radius, sigma: (p.sh_sigma * scale).max(0.5), dx: 0.0, dy: p.sh_dy * scale, rgba: rgba(halo) };
                 draw_shadow_dev(pm, "", &dev, mask);
             }
-            crate::glass::draw(pm, snap, sh, spec, scale, dark, ios, *opacity, mask);
+            let leader = crate::glass::GroupShape { shape: sh, tint: spec.tint, opacity: 1.0 };
+            crate::glass::draw_group(pm, snap, leader, &group, *merge_k, spec, scale, dark, ios, *opacity, mask);
         }
         Op::BackdropShadow { shape, color, sigma, dx, dy } => {
             let dev = DevShadow { b: (shape.x, shape.y, shape.w, shape.h), radius: shape.r, sigma: sigma.max(0.5), dx: *dx, dy: *dy, rgba: rgba(*color) };

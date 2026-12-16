@@ -409,6 +409,14 @@ pub(super) struct Env {
     pub(super) anim: Option<u32>,
     /// Inherited `.contentTransition` (section P).
     pub(super) content_transition: ContentTransitionKind,
+    /// Enclosing `GlassEffectContainer`: `(interned_id, spacing_pt)`.
+    pub(super) glass_container: Option<(u32, f32)>,
+    /// `.glassEffectUnion(id:namespace:)`: interned `(id, namespace)`.
+    pub(super) glass_union: Option<(u32, u32)>,
+    /// `.glassEffectID(_:in:)`: interned `(id, namespace)`.
+    pub(super) glass_id: Option<(u32, u32)>,
+    /// `.glassEffectTransition(_:)`.
+    pub(super) glass_transition: onesim_protocol::GlassTransitionKind,
     /// Kerning + tracking, in points.
     pub(super) extra: f32,
     /// 0 default, 1 serif, 2 rounded, 3 monospaced.
@@ -616,9 +624,7 @@ pub(super) fn anim_layer(
         animation,
         transition,
         matched,
-        content_transition: ContentTransitionKind::Identity,
-        layout: false,
-        removal: None,
+        ..Default::default()
     }));
     n.inspect = false;
     Lay::new(inner.size, Some(n), vec![(0.0, 0.0, inner)])
@@ -858,6 +864,10 @@ impl Env {
             in_toolbar: false,
             anim: None,
             content_transition: ContentTransitionKind::Identity,
+            glass_container: None,
+            glass_union: None,
+            glass_id: None,
+            glass_transition: onesim_protocol::GlassTransitionKind::MatchedGeometry,
             extra: 0.0,
             design: 0,
             width: 0,

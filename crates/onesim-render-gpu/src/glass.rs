@@ -14,7 +14,7 @@
 //!
 //! Finally the touched region is copied from the target back into `acc`.
 
-use onesim_display::display::{DisplayList, RRect};
+use onesim_display::display::{DisplayList, GlassMember, RRect};
 use onesim_display::glass::{self as g, GlassSpec, GlassVariant, ScrollEdge};
 use onesim_display::Color;
 use std::num::NonZeroU64;
@@ -26,8 +26,8 @@ const COMPOSITE: &str = include_str!("shaders/glass_composite.wgsl");
 const SLOTS: u64 = 16;
 /// `P` in `glass_passes.wgsl`: four vec4<i32> + four vec4<f32>.
 const P_SIZE: u64 = 128;
-/// `C` in `glass_composite.wgsl`: 6 + 8 vec4.
-const C_SIZE: u64 = 14 * 16;
+/// `C` in `glass_composite.wgsl`: 7 vec4<i32> + 11 vec4<f32> = 18 vec4.
+const C_SIZE: u64 = 18 * 16;
 const SCRATCH: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 type Ints = [[i32; 4]; 4];
@@ -96,9 +96,9 @@ pub(crate) struct OwnShadow {
     pub dy: f32,
 }
 
-/// What one composite pass draws: any of glass (with its halo), a shadow and the scroll edge.
+/// What one composite pass draws: any of glass (with its halo and optional metaball members), a shadow and the scroll edge.
 pub(crate) struct Backdrop<'a> {
-    pub glass: Option<(&'a GlassSpec, RRect, f32)>,
+    pub glass: Option<(&'a GlassSpec, RRect, f32, &'a [GlassMember], f32)>,
     pub opacity: f32,
     pub shadow: Option<OwnShadow>,
     pub edge: Option<ScrollEdge>,
@@ -128,13 +128,14 @@ struct ShadowPlan {
     sigma_cells: f32,
     shape: [f32; 4],
     r: f32,
+    ellipse: bool,
     rgb: [f32; 3],
     alpha: f32,
 }
 
 impl ShadowPlan {
     /// A shadow of the device-pixel shape `b = (x, y, w, h)` with corner radius `r`, offset `(dx, dy)`.
-    fn new(b: (f32, f32, f32, f32), r: f32, sigma: f32, dx: f32, dy: f32, rgba: [u8; 4]) -> Self {
+    fn new(b: (f32, f32, f32, f32), r: f32, ellipse: bool, sigma: f32, dx: f32, dy: f32, rgba: [u8; 4]) -> Self {
         let sigma = sigma.max(0.5);
         let pad = (sigma * 3.0).ceil() + 2.0;
         let (px, py) = (b.0 + dx, b.1 + dy);
@@ -149,6 +150,7 @@ impl ShadowPlan {
             sigma_cells: sigma / f as f32,
             shape: [px, py, b.2, b.3],
             r,
+            ellipse,
             rgb: [rgba[0] as f32, rgba[1] as f32, rgba[2] as f32],
             alpha: rgba[3] as f32 / 255.0,
         }
@@ -482,43 +484,52 @@ impl GlassGpu {
         let (pw, ph) = fr.size;
         let opacity = bd.opacity;
 
-        // Glass: parameters, shape and the snapshot rectangle.
-        let glass = bd.glass.as_ref().filter(|(gs, ..)| gs.variant != GlassVariant::Identity).map(|(gs, sh, _)| {
+        // Glass: parameters, shape, union bounds and the snapshot rectangle.
+        let glass = bd.glass.as_ref().filter(|(gs, ..)| gs.variant != GlassVariant::Identity).map(|(gs, sh, halo_r, members, merge_k)| {
             let p = g::spec_params(gs, dark, ios);
             let r = sh.r.min(sh.w / 2.0).min(sh.h / 2.0).max(0.0);
-            let shape = g::Shape { x: sh.x, y: sh.y, w: sh.w, h: sh.h, r };
-            let snap = g::snapshot_rect(shape, s, &p, pw, ph);
-            (*gs, p, shape, snap)
+            let shape = g::Shape { x: sh.x, y: sh.y, w: sh.w, h: sh.h, r, ellipse: gs.ellipse };
+            let (mut bx0, mut by0, mut bx1, mut by1) = (shape.x, shape.y, shape.x + shape.w, shape.y + shape.h);
+            for m in *members {
+                bx0 = bx0.min(m.shape.x);
+                by0 = by0.min(m.shape.y);
+                bx1 = bx1.max(m.shape.x + m.shape.w);
+                by1 = by1.max(m.shape.y + m.shape.h);
+            }
+            let bridge_pad = if members.is_empty() { 0.0 } else { (*merge_k * 0.35).ceil() };
+            let skip_blur = !p.mirror && (p.sigma * s <= 0.35);
+            let snap = g::snapshot_rect_bounds(bx0, by0, bx1, by1, bridge_pad, s, &p, pw, ph);
+            (*gs, p, shape, *halo_r, *members, *merge_k, (bx0, by0, bx1, by1), bridge_pad, skip_blur, snap)
         });
-        let halo = glass.as_ref().filter(|(_, p, ..)| p.sh_a > 0.0).map(|(_, p, shape, _)| {
+        let halo = glass.as_ref().filter(|(_, p, ..)| p.sh_a > 0.0).map(|(gs, p, shape, halo_r, ..)| {
             let rgba = [0, 0, 0, u8c(p.sh_a * opacity)];
-            let radius = bd.glass.map_or(shape.r, |(_, _, r)| r);
-            ShadowPlan::new((shape.x, shape.y, shape.w, shape.h), radius, p.sh_sigma * s, 0.0, p.sh_dy * s, rgba)
+            ShadowPlan::new((shape.x, shape.y, shape.w, shape.h), *halo_r, gs.ellipse, p.sh_sigma * s, 0.0, p.sh_dy * s, rgba)
         });
         let own = bd.shadow.as_ref().map(|sd| {
             let c = sd.color;
             let rgba = [u8c(c.r), u8c(c.g), u8c(c.b), u8c(c.a)];
-            ShadowPlan::new((sd.shape.x, sd.shape.y, sd.shape.w, sd.shape.h), sd.shape.r, sd.sigma, sd.dx, sd.dy, rgba)
+            ShadowPlan::new((sd.shape.x, sd.shape.y, sd.shape.w, sd.shape.h), sd.shape.r, false, sd.sigma, sd.dx, sd.dy, rgba)
         });
         let edge = bd.edge;
         let edge_f = (s.round() as u32).max(1);
         let edge_rows = edge.map_or(0, |e| g::edge_rows(&e, s, ph as usize) as u32);
         let (ebw, ebh) = (pw.div_ceil(edge_f), edge_rows.div_ceil(edge_f));
 
+        let glass_members = glass.as_ref().map_or(&[][..], |g| g.4);
         let a_need = match (&glass, edge) {
-            (Some((_, _, _, snap)), _) => (snap.2 as u32, snap.3 as u32),
-            (None, Some(_)) => (ebw, ebh),
+            (Some((_, _, _, _, _, _, _, _, false, snap)), _) => (snap.2 as u32, snap.3 as u32),
+            (_, Some(_)) => (ebw, ebh),
             _ => (0, 0),
         };
-        let params_need = (clips.len() as u64 * 2 + u64::from(edge_rows)).max(1) * 16;
+        let params_need = (clips.len() as u64 * 2 + glass_members.len() as u64 * 3 + u64::from(edge_rows)).max(1) * 16;
         self.ensure(fr, [a_need, halo.as_ref().map_or((0, 0), |h| (h.gw, h.gh)), own.as_ref().map_or((0, 0), |h| (h.gw, h.gh))], params_need)?;
 
         // Dispatch region (page px), clipped to the frame.
         let mut rect = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
         let mut grow = |r: (i32, i32, i32, i32)| rect = (rect.0.min(r.0), rect.1.min(r.1), rect.2.max(r.2), rect.3.max(r.3));
-        if let Some((_, p, sh, _)) = &glass {
-            let pad = 1 + (p.outline_w * s).ceil() as i32;
-            grow((sh.x.floor() as i32 - pad, sh.y.floor() as i32 - pad, (sh.x + sh.w).ceil() as i32 + pad, (sh.y + sh.h).ceil() as i32 + pad));
+        if let Some((_, p, _, _, _, _, (bx0, by0, bx1, by1), bridge_pad, _, _)) = &glass {
+            let pad = 1 + (p.outline_w * s).ceil() as i32 + *bridge_pad as i32;
+            grow((bx0.floor() as i32 - pad, by0.floor() as i32 - pad, bx1.ceil() as i32 + pad, by1.ceil() as i32 + pad));
         }
         if let Some(h) = &halo {
             grow(h.rect());
@@ -555,13 +566,12 @@ impl GlassGpu {
             }
         };
 
-        // Glass snapshot + blur, or the edge band.
-        if let Some((gs, p, shape, snap)) = &glass {
-            let _ = gs;
+        // Glass snapshot + blur (skipped when blur sigma <= 0.35px and not mirrored), or the edge band.
+        if let Some((_, p, _, _, _, _, bounds, _, false, snap)) = &glass {
             let (x0, y0, w, h) = (snap.0, snap.1, snap.2 as u32, snap.3 as u32);
-            let (lo_x, lo_y) = (shape.x.round() as i32, shape.y.round() as i32);
+            let (lo_x, lo_y) = (bounds.0.round() as i32, bounds.1.round() as i32);
             let hi = |v: f32, lo: i32| (v.round() as i32).max(lo + 1);
-            let i = [[x0, y0, w as i32, h as i32], [lo_x, hi(shape.x + shape.w, lo_x), lo_y, hi(shape.y + shape.h, lo_y)], [p.mirror as i32, 0, 0, 0], [0; 4]];
+            let i = [[x0, y0, w as i32, h as i32], [lo_x, hi(bounds.2, lo_x), lo_y, hi(bounds.3, lo_y)], [p.mirror as i32, 0, 0, 0], [0; 4]];
             let o = self.slot(i, [[0.0; 4]; 4]);
             self.jobs.push((Job::Snapshot, o, (w, h)));
             radii_job(self, g::box_radii(p.sigma * s), w, h);
@@ -576,7 +586,7 @@ impl GlassGpu {
             let Some(sp) = plan else { continue };
             let k = if sp.f > 1 { 4 } else { 1 };
             let i = [[sp.gw as i32, sp.gh as i32, sp.f, k], [0; 4], [0; 4], [0; 4]];
-            let f = [[sp.gx0 as f32, sp.gy0 as f32, sp.shape[0], sp.shape[1]], [sp.shape[2], sp.shape[3], sp.r, 0.0], [0.0; 4], [0.0; 4]];
+            let f = [[sp.gx0 as f32, sp.gy0 as f32, sp.shape[0], sp.shape[1]], [sp.shape[2], sp.shape[3], sp.r, if sp.ellipse { 1.0 } else { 0.0 }], [0.0; 4], [0.0; 4]];
             let o = self.slot(i, f);
             self.jobs.push((Job::ShadowCov(which), o, (sp.gw, sp.gh)));
             let r = (sp.sigma_cells * 3.0).ceil() as i32;
@@ -597,19 +607,30 @@ impl GlassGpu {
         }
 
         // Composite uniform.
-        let flags = halo.is_some() as i32 | (glass.is_some() as i32) << 1 | (own.is_some() as i32) << 2 | (edge.is_some() as i32) << 3;
-        let (snap, shape, p, gs) = match &glass {
-            Some((gs, p, shape, snap)) => (*snap, [shape.x, shape.y, shape.w, shape.h, shape.r], Some(*p), Some(*gs)),
-            None => ((0, 0, 1, 1), [0.0; 5], None, None),
+        let skip_blur = glass.as_ref().is_some_and(|g| g.8);
+        let leader_ellipse = glass.as_ref().is_some_and(|g| g.0.ellipse);
+        let flags = halo.is_some() as i32
+            | (glass.is_some() as i32) << 1
+            | (own.is_some() as i32) << 2
+            | (edge.is_some() as i32) << 3
+            | (skip_blur as i32) << 4
+            | (leader_ellipse as i32) << 5;
+        let (snap, shape, p, gs, merge_k) = match &glass {
+            Some((gs, p, shape, _, _, merge_k, _, _, _, snap)) => (*snap, [shape.x, shape.y, shape.w, shape.h, shape.r], Some(*p), Some(*gs), *merge_k),
+            None => ((0, 0, 1, 1), [0.0; 5], None, None, 0.0),
         };
         let pr = p.unwrap_or_else(|| g::params(GlassVariant::Regular, dark, ios));
-        let (tint, tint_a) = match gs.and_then(|gs| gs.tint) {
+        let shift_tint = |t: Option<Color>| match t {
             Some(t) => {
                 let sh = pr.tint_shift * 255.0;
-                ([(t.r * 255.0 + sh).clamp(0.0, 255.0), (t.g * 255.0 + sh).clamp(0.0, 255.0), (t.b * 255.0 + sh).clamp(0.0, 255.0)], t.a.max(1e-6))
+                ([(t.r * 255.0 + sh).clamp(0.0, 255.0), (t.g * 255.0 + sh).clamp(0.0, 255.0), (t.b * 255.0 + sh).clamp(0.0, 255.0)], t.a)
             }
             None => ([0.0; 3], 0.0),
         };
+        let (tint, tint_a) = shift_tint(gs.and_then(|gs| gs.tint));
+        let shimmer = gs
+            .and_then(|gs| gs.shimmer)
+            .map_or([0.0; 4], |[tx, ty, intensity, radius]| [tx * s, ty * s, intensity, radius * s]);
         let hp = halo.as_ref();
         let op = own.as_ref();
         let (ep, ec) = (edge_f as i32, edge.map_or([0.0; 3], |e| [e.color.r * 255.0, e.color.g * 255.0, e.color.b * 255.0]));
@@ -625,6 +646,7 @@ impl GlassGpu {
                 hp.map_or([0; 4], |h| [h.gx0, h.gy0, h.gw as i32, h.gh as i32]),
                 op.map_or([0; 4], |h| [h.gx0, h.gy0, h.gw as i32, h.gh as i32]),
                 [hp.map_or(1, |h| h.f), op.map_or(1, |h| h.f), ebw as i32, ebh as i32],
+                [glass_members.len() as i32, 0, 0, 0],
             ],
         );
         let sh4 = |h: Option<&ShadowPlan>| h.map_or([0.0; 4], |h| [h.rgb[0], h.rgb[1], h.rgb[2], h.alpha]);
@@ -633,13 +655,16 @@ impl GlassGpu {
             &mut c_pos,
             &[
                 [shape[0], shape[1], shape[2], shape[3]],
-                [shape[4], pr.lens_d * s, (pr.lens_w * s).max(0.5), (pr.rim_w * s).max(1.0)],
+                [shape[4], pr.lens_d * s, 0.0, (pr.rim_w * s).max(1.0)],
                 [pr.sat, pr.mul, pr.add * 255.0, pr.rim_a],
                 [pr.rim_dir, opacity, tint_a, if pr.rim_vertical { 1.0 } else { 0.0 }],
                 [tint[0], tint[1], tint[2], pr.outline_a],
                 sh4(hp),
                 sh4(op),
                 [ec[0], ec[1], ec[2], pr.outline_w * s],
+                [pr.bevel_w * s, pr.ior, pr.dispersion, pr.sharp_rim],
+                [pr.magnify, pr.inner_edge_a, merge_k, if dark { 1.0 } else { 0.0 }],
+                shimmer,
             ],
         );
         debug_assert_eq!(c_pos as u64, C_SIZE);
@@ -648,6 +673,18 @@ impl GlassGpu {
         self.params_cpu.clear();
         for cl in clips {
             put_f(&mut self.params_cpu, &[[cl.x, cl.y, cl.w, cl.h], [cl.r, 0.0, 0.0, 0.0]]);
+        }
+        for gm in glass_members {
+            let mr = gm.shape.r.min(gm.shape.w * 0.5).min(gm.shape.h * 0.5).max(0.0);
+            let (mt, mta) = shift_tint(gm.tint);
+            put_f(
+                &mut self.params_cpu,
+                &[
+                    [gm.shape.x, gm.shape.y, gm.shape.w, gm.shape.h],
+                    [mr, gm.opacity, if gm.ellipse { 1.0 } else { 0.0 }, 0.0],
+                    [mt[0], mt[1], mt[2], mta],
+                ],
+            );
         }
         if let Some(e) = edge {
             for y in 0..edge_rows as usize {
